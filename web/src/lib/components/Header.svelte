@@ -216,7 +216,8 @@
 			justify-items: center;
 		}
 	}
-	@media (max-width: 680px) {
+	/* The layout stacks under 721 px (+layout.svelte), so the sidebar becomes a top bar there. */
+	@media (max-width: 720px) {
 		.hdr {
 			position: sticky;
 			height: auto;
