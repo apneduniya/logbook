@@ -10,12 +10,14 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/apneduniya/logbook/internal/agent/config"
 	"github.com/apneduniya/logbook/internal/agent/crediting"
 	"github.com/apneduniya/logbook/internal/agent/devicekey"
+	"github.com/apneduniya/logbook/internal/agent/localapi"
 	"github.com/apneduniya/logbook/internal/agent/localdb"
 	"github.com/apneduniya/logbook/internal/agent/status"
 	"github.com/apneduniya/logbook/internal/agent/version"
@@ -125,6 +127,11 @@ func printStatus(w *strings.Builder, s status.Snapshot, addr, key string) {
 		p("Agent:      running at http://%s (status page)", addr)
 	} else {
 		p("Agent:      not running; start it with `logbook run`")
+	}
+	if slices.Contains(s.Capabilities, localapi.CapabilityBrowserSubmit) {
+		p("Version:    %s (can submit hours from the Logbook website)", s.Version)
+	} else {
+		p("Version:    %s", s.Version)
 	}
 	signedIn := "no; run `logbook login --key <key>`"
 	if s.SignedIn {
