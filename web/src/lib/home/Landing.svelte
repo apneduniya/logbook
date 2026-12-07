@@ -129,10 +129,10 @@
 		<figure class="dashboard-preview" aria-labelledby="preview-caption">
 			<img
 				src="/logbook-dashboard-preview.png"
-				alt="Logbook dashboard with total coding time, project durations, language breakdown, editor breakdown, and sort controls."
+				alt="Example Logbook dashboard for a made-up account: total time, project durations, language and editor breakdowns, and sort controls."
 			/>
 			<figcaption id="preview-caption">
-				A Logbook dashboard with project, language, and editor breakdowns.
+				Example: the dashboard of a made-up account, with project, language and editor breakdowns.
 			</figcaption>
 		</figure>
 	</section>
