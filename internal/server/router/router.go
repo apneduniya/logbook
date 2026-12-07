@@ -20,6 +20,7 @@ import (
 	"github.com/apneduniya/logbook/internal/server/projects"
 	"github.com/apneduniya/logbook/internal/server/stats"
 	"github.com/apneduniya/logbook/internal/server/submissions"
+	"github.com/apneduniya/logbook/internal/server/submitgrant"
 )
 
 // Services are the built services whose routes the API serves. Every field
@@ -41,6 +42,9 @@ type Services struct {
 	ProgramAPI *programapi.Service
 	// Submissions serves submissions, review links and decisions (ADR 0020).
 	Submissions *submissions.Service
+	// SubmitGrants issues the grants the web app passes to the user's
+	// agent for a browser submission, and redeems them (ADR 0009).
+	SubmitGrants *submitgrant.Service
 	// Admin serves the read-only admin API and AdminKeys authenticates and
 	// audits its callers (ADR 0022).
 	Admin     *admin.Service
@@ -122,6 +126,10 @@ func Mux(s Services, opts Options) *http.ServeMux {
 		RequireSession: requireSession, RequireAPIKey: requireAPIKey,
 		RequireSubmissionsScope: s.OAuth.RequireScope(oauth.ScopeSubmissions), ClientKey: clientKey,
 	}).Register(mux)
+	// Grants for submissions the web app starts through the user's agent
+	// (ADR 0009): the page asks with its session, the agent redeems with
+	// its API key.
+	submitgrant.NewHandler(s.SubmitGrants, requireSession, requireAPIKey).Register(mux)
 
 	// Hackatime link, history import and trust refresh.
 	hackatime.NewHandler(s.Hackatime, requireSession, opts.Hackatime).Register(mux)
@@ -133,12 +141,13 @@ func Mux(s Services, opts Options) *http.ServeMux {
 }
 
 // corsSkip lists the /api/ paths browsers never call, which get no CORS
-// headers (ADR 0011): wakatime-cli and agent endpoints (API keys), the
-// program API, which program backends call with OAuth tokens or API keys,
-// a program's submission calls included, and the admin API (server-admin
-// keys or Fraud Squad OAuth tokens). The web UI's own routes under
-// /api/v1/users/{username}/ (profile, live), the review link and the
-// user's own submissions keep CORS.
+// headers (ADR 0011): wakatime-cli and agent endpoints (API keys), a
+// submission grant's redemption included, the program API, which program
+// backends call with OAuth tokens or API keys, a program's submission
+// calls included, and the admin API (server-admin keys or Fraud Squad
+// OAuth tokens). The web UI's own routes under /api/v1/users/{username}/
+// (profile, live), the review link, the user's own submissions and asking
+// for a submission grant keep CORS.
 var corsSkip = []string{
 	"/api/admin/",
 	"/api/hackatime/",
@@ -147,6 +156,7 @@ var corsSkip = []string{
 	"/api/v1/devices",
 	"/api/v1/submissions",
 	"/api/v1/me/submissions/plan",
+	"/api/v1/submission-grants/",
 	"/api/v1/authenticated/",
 	"/api/v1/my/",
 	"/api/v1/users/{id}/stats",

@@ -34,6 +34,7 @@ import (
 	"github.com/apneduniya/logbook/internal/server/store/seedtest"
 	"github.com/apneduniya/logbook/internal/server/store/storetest"
 	"github.com/apneduniya/logbook/internal/server/submissions"
+	"github.com/apneduniya/logbook/internal/server/submitgrant"
 )
 
 const (
@@ -100,6 +101,8 @@ func newServer(t *testing.T) *server {
 		Submissions: submissions.NewService(st, box, submissions.Options{ReviewBaseURL: webOrigin, Members: oauthSvc, Now: clock}),
 		Admin:       admin.NewService(st, checker, clock),
 		AdminKeys:   adminKeys,
+
+		SubmitGrants: submitgrant.NewService(st, clock),
 	}, router.Options{WebOrigin: webOrigin})
 	return &server{t: t, st: st, h: h, box: box, adminKeys: adminKeys, oauthSvc: oauthSvc}
 }
