@@ -1,7 +1,7 @@
 // Package stats computes a user's dashboard aggregates (totals per project,
-// language, editor, category and local day, plus streaks) from the
-// user_minutes rollup, and serves them on /api/v1/me/summary and
-// /api/v1/me/today.
+// language, editor, operating system, category, local day and local weekday
+// hour, plus streaks) from the user_minutes rollup, and serves them on
+// /api/v1/me/summary and /api/v1/me/today.
 //
 // Summaries are bounded by their range (at most 366 days). Streaks need all
 // of a user's history, so Service caches each user's qualifying days and,
@@ -17,5 +17,7 @@
 //     plain "seconds" field, with agent and idle time under labels;
 //   - credited time, from the agent's labelled minutes in credited_minutes:
 //     the credited_* fields, capped at 60 s per minute across a user's
-//     devices, and null for users who have never registered a device.
+//     devices, and null for users who have never registered a device. The
+//     agent's minutes also give agent time (60 s per agent-labelled minute)
+//     per project, per day and per AI tool, in the ai_* fields.
 package stats
