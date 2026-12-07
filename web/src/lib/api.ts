@@ -18,6 +18,7 @@ import type {
 	HackatimeLink,
 	InboxQuery,
 	IntegrityReport,
+	BanTarget,
 	BannedAccount,
 	NewApiKey,
 	OAuthAppReview,
@@ -435,16 +436,13 @@ export class Api {
 		return r.accounts;
 	}
 
-	banUser(slackId: string, reason: string, reportId?: string): Promise<{ account: BannedAccount }> {
-		return this.#call('POST', '/api/v1/review/users/ban', {
-			slack_id: slackId,
-			reason,
-			report_id: reportId
-		});
+	/** Bans the account target names; its keys, tokens and codes are revoked for good. */
+	banUser(target: BanTarget, reason: string): Promise<{ account: BannedAccount }> {
+		return this.#call('POST', '/api/v1/review/users/ban', { ...target, reason });
 	}
 
-	unbanUser(slackId: string): Promise<void> {
-		return this.#call('POST', '/api/v1/review/users/unban', { slack_id: slackId });
+	unbanUser(target: { username: string } | { slack_id: string }): Promise<void> {
+		return this.#call('POST', '/api/v1/review/users/unban', target);
 	}
 
 	dismissIntegrityReport(id: string, note: string): Promise<void> {

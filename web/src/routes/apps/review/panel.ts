@@ -1,0 +1,47 @@
+// The maker Admin panel's words (docs/web.md, "/apps/review"; ADR 0024):
+// how a report reads, how an account is named, and what each action asks
+// before it acts. Pure, so it is unit-tested; the page makes the calls.
+
+import type { IntegrityReport } from '#lib/types.ts';
+
+/** A report's finding in plain words, without the detector's details. */
+export function findingSummary(r: Pick<IntegrityReport, 'finding' | 'mismatch_minutes'>): string {
+	if (r.finding === 'minute_mismatch') {
+		const n = r.mismatch_minutes;
+		return `${n.toLocaleString('en-US')} counted ${n === 1 ? 'minute' : 'minutes'} came out differently when the server replayed the device’s signed log`;
+	}
+	return 'The evidence sent didn’t match the device’s signed records';
+}
+
+/** An account as the panel names it: "orpheus", or "orpheus · U0123ABCD45". */
+export function accountName(a: { username: string; slack_id: string }): string {
+	return a.slack_id ? `${a.username} · ${a.slack_id}` : a.username;
+}
+
+/** What a ban asks before it acts: it names the account and what can't be undone. */
+export function banAsk(account: string): string {
+	return `Ban ${account}? Their API keys, OAuth tokens and unused sign-in codes are revoked for good; an unban doesn’t restore them.`;
+}
+
+/** What an unban asks before it acts. */
+export function unbanAsk(account: string): string {
+	return `Unban ${account}? They can use Logbook again, but must make new API keys and allow their apps again.`;
+}
+
+/** What verifying or rejecting an app asks before it acts. */
+export function appAsk(name: string, status: 'verified' | 'rejected'): string {
+	return status === 'verified'
+		? `Verify ${name}? It can then ask people for read access, and take submissions if it is public.`
+		: `Reject ${name}? Every grant and token it holds is revoked.`;
+}
+
+/** What deciding a Fraud Squad application asks before it acts. */
+export function fraudAsk(
+	organization: string,
+	people: number,
+	status: 'approved' | 'rejected'
+): string {
+	return status === 'approved'
+		? `Approve ${organization}? ${people.toLocaleString('en-US')} ${people === 1 ? 'person' : 'people'} can then read investigation data through this app, each after consenting.`
+		: `Reject ${organization}’s application?`;
+}

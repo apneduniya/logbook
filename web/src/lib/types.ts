@@ -503,9 +503,12 @@ export interface IntegrityReport {
 	slack_id: string;
 	project: string;
 	mismatch_minutes: number;
-	finding: 'minute_mismatch' | 'recount_mismatch' | 'signed_evidence_mismatch';
+	finding: 'minute_mismatch' | 'signed_evidence_mismatch';
 	created_at: string;
 }
+
+/** The account a ban or unban names: one username, Slack ID or (ban only) open report. */
+export type BanTarget = { username: string } | { slack_id: string } | { report_id: string };
 
 export interface BannedAccount {
 	id: string;
