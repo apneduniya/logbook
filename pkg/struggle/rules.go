@@ -22,14 +22,40 @@ const (
 // than losing them on upload.
 const MaxProjectsPerMinute = 8
 
-// Legacy v1 thresholds. The v2 settings are passed to newTimeline by
-// Compute; docs/STRUGGLE-RULES.md explains both versions.
+// ruleSet is what differs between rules versions; every other threshold
+// below is shared. docs/STRUGGLE-RULES.md explains both versions. A version
+// is never changed once an agent has signed minutes with it: a change to
+// labelling, cuts, flags or thresholds makes a new version.
+type ruleSet struct {
+	version string
+	// presentIdle: a sample with OS idle time below this makes its minute
+	// present.
+	presentIdle time.Duration
+	// grace is how many minutes after a present minute the person still
+	// counts as present (thinking and reading time).
+	grace int
+	// browserNeedsSignal: browser focus counts only with one of the
+	// person's own signals in the same minute, instead of during an active
+	// session.
+	browserNeedsSignal bool
+}
+
+var (
+	// rulesV1 is what released v0.2.0 agents run. It is kept only to replay
+	// the minutes they computed, and must keep giving exactly their results
+	// (testdata/v1 pins it).
+	rulesV1 = ruleSet{version: RulesVersionV1, presentIdle: 60 * time.Second, grace: 3}
+	// rulesV2 is what Compute runs. There is no grace: a minute needs the
+	// person's input in it.
+	rulesV2 = ruleSet{version: RulesVersion, presentIdle: 30 * time.Second, browserNeedsSignal: true}
+)
+
+// Thresholds shared by every rules version.
 const (
-	// graceMinutes is retained only for v1 replay.
-	graceMinutes = 3
 	// activeSessionWindow is how recent one of the person's own signals (a
-	// human heartbeat, a prompt, a permission answer) must be for unknown-focus
-	// time to count, and how far back a minute looks for a project.
+	// human heartbeat, a prompt, a permission answer) must be for
+	// unknown-focus time (and, under v1, browser time) to count, and how far
+	// back a minute looks for a project.
 	activeSessionWindow = 15 * time.Minute
 	// turnTimeout ends a turn that has had no events for this long.
 	turnTimeout = 10 * time.Minute
@@ -101,8 +127,6 @@ const (
 	// positionMemory: a heartbeat's line or cursor is compared with the last
 	// human heartbeat on the same file within this long.
 	positionMemory = 30 * time.Minute
-	// presentIdle is retained only for v1 replay.
-	presentIdle = 60 * time.Second
 
 	// MaxWindow caps the window Compute evaluates, bounding memory and time.
 	// A longer window is cut to its first MaxWindow.
