@@ -11,9 +11,9 @@
 }
 
 /*
- * Design tokens, copied from the Doop canvas "Logbook web UI" (see web/DESIGN.md).
- * Light is ledger paper; dark is near-black, never navy. The accent is used only
- * for live state and today's cell.
+ * Design tokens (web/DESIGN.md): the default slate palette in dark mode, so the
+ * first paint matches. #lib/appearance.ts sets the palette the person picked
+ * over these when the page loads.
  */
 :root {
 	--color-ground: #171b23;
@@ -266,8 +266,8 @@
 	}
 }
 
-/* Hackatime-inspired app skin, scoped to signed-in pages so the Logbook
-   landing page keeps its own paper-and-ink design. */
+/* The signed-in skin: rounded controls and the accent. Public pages (a review
+   link signed out, consent) keep the plain ink controls above. */
 .wrap.authenticated .mk-y {
 	background: var(--color-accent);
 }
