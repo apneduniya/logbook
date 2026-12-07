@@ -1,6 +1,6 @@
 # 0010: Minute crediting, device keys and the signed evidence chain
 
-- Status: accepted (the submission part is replaced by ADR 0020; the content hash by ADR 0019)
+- Status: accepted (the submission part is replaced by ADR 0020; the content hash by ADR 0019; rules versions amended 2026-12-08)
 - Date: 2026-11-20
 
 ## Context
@@ -16,9 +16,11 @@ The rules themselves are in `docs/STRUGGLE-RULES.md`.
 
 **Engine.** `pkg/struggle` is pure and deterministic: the same `Input` and `Rules` version always give the same `[]Minute`. Its types are in `pkg/struggle/types.go`. The agent runs it every minute over a sliding window (the last 60 minutes, so late events are included). A minute is final once it's 30 minutes old.
 
+**Rules versions** (amended 2026-12-08). Every minute carries the rules version that computed it, and is always re-checked with that version. So `pkg/struggle` keeps the engine of every version an agent has shipped, giving exactly the results that agent signed, and the server accepts each such version: rules v1 for agent v0.2.0 (`struggle.ComputeV1`, pinned by golden files that are never rewritten), and rules v2, accepted by the owner on 2026-12-08, for later agents (`struggle.Compute`). A change to a shipped version's results is a bug; a change to the rules is a new version. `docs/STRUGGLE-RULES.md` ("Rules versions") lists the differences.
+
 **Raw time and credited time are kept separate on the server.**
 - `user_minutes` stays the raw, Hackatime-equivalent rollup from heartbeats. It's what `total_seconds` means for compatibility.
-- A new `credited_minutes` table holds the agent's labelled minutes, keyed by user, device, minute and project. It stores label, credited seconds, cut and flag codes, and rules version.
+- A new `credited_minutes` table holds the agent's labelled minutes, keyed by user, device, minute and project. It stores label, credited seconds, cut and flag codes, rules version and, for an agent minute, the AI harness that worked in it.
 - Stats show both. A user without the agent has raw time only and no evidence; programs can see that.
 
 **Device keys.**
