@@ -58,7 +58,7 @@ Same paths, parameters and response shapes as Hackatime for what programs actual
 
 **Counted time is per project.** Credited minutes have no language or editor, so counted figures exist for totals and projects only. Language, editor and category breakdowns are always time at the keyboard, and the response says so.
 
-**Trust:** `trust_factor` carries the user's Hackatime trust level when linked, masked as Hackatime masks it publicly (`yellow` reads as `blue`), and `blue` when not linked or unreadable (`red` is sticky), so programs that gate on Hackatime bans keep working. Banned users can't submit (ADR 0020). Logbook doesn't run its own ban list in V1.
+**Trust:** `trust_factor` carries the user's Hackatime trust level when linked, masked as Hackatime masks it publicly (`yellow` reads as `blue`), and `blue` when not linked or unreadable (`red` is sticky), so programs that gate on Hackatime bans keep working. Banned users can't submit (ADR 0020). Logbook also bans accounts for evidence of a modified client (ADR 0024); `trust_factor` doesn't show those bans.
 
 ### Rate limits
 
