@@ -1,10 +1,17 @@
-<!-- Hackatime-style app navigation, with Logbook's real routes and account. -->
+<!--
+  The signed-in sidebar (a top bar on phones): the user's photo and name,
+  linking to their public profile, then the sections (#lib/sections.ts), the
+  agent's state and Logout. The photo is the Slack profile photo, through
+  Cachet by Slack ID (web/DESIGN.md, Avatars); without one, or if it fails to
+  load, the identicon.
+-->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import type { Snippet } from 'svelte';
 	import { app } from '#lib/app.svelte.ts';
+	import { currentSection, sections } from '#lib/sections.ts';
 	import Identicon from './Identicon.svelte';
 
 	const user = $derived(app.user!);
@@ -18,43 +25,8 @@
 	const profileHref = $derived(
 		resolve('/u/[username]', { username: encodeURIComponent(user.username) })
 	);
-	const tabs = $derived([
-		{ href: resolve('/'), label: 'Home', icon: '⌂', match: (p: string) => p === '/' },
-		{
-			href: resolve('/projects'),
-			label: 'Projects',
-			icon: '▦',
-			match: (p: string) => p.startsWith('/projects')
-		},
-		{
-			href: resolve('/docs'),
-			label: 'Docs',
-			icon: '▤',
-			match: (p: string) => p.startsWith('/docs')
-		},
-		{
-			href: resolve('/settings'),
-			label: 'Settings',
-			icon: '⚙',
-			match: (p: string) => p.startsWith('/settings')
-		},
-		...(app.session?.admin_panel_access
-			? [
-					{
-						href: resolve('/apps/review'),
-						label: 'Admin',
-						icon: '✓',
-						match: (p: string) => p.startsWith('/apps/review')
-					}
-				]
-			: []),
-		{
-			href: resolve('/apps'),
-			label: 'My OAuth Apps',
-			icon: '⌘',
-			match: (p: string) => p.startsWith('/apps')
-		}
-	]);
+	const tabs = $derived(sections(!!app.session?.admin_panel_access));
+	const current = $derived(currentSection(tabs, page.url.pathname));
 
 	let { status }: { status?: Snippet } = $props();
 	let signingOut = $state(false);
@@ -85,16 +57,12 @@
 	</a>
 
 	<nav class="tabs" aria-label="Sections">
-		{#each tabs as tab (tab.href)}
-			{@const current = tab.match(page.url.pathname)}
+		{#each tabs as tab (tab.path)}
 			<a
 				class="tab"
-				class:external={'external' in tab && tab.external}
-				href={tab.href}
+				href={resolve(tab.path)}
 				title={tab.label}
-				aria-current={current ? 'page' : undefined}
-				target={'external' in tab && tab.external ? '_blank' : undefined}
-				rel={'external' in tab && tab.external ? 'noreferrer' : undefined}
+				aria-current={tab === current ? 'page' : undefined}
 			>
 				<span class="nav-icon" aria-hidden="true">{tab.icon}</span>
 				<span class="nav-text">{tab.label}</span>
