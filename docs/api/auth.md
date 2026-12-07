@@ -126,7 +126,7 @@ The signed-in user and the CSRF token. The UI calls this on load to decide wheth
 
 `admin_panel_access` is true when the account has the `admin` role or its linked Slack ID is present in `LOGBOOK_ADMIN_PANEL_SLACK_IDS`. It grants access to the maker Admin panel for OAuth app verification and separate Fraud Squad application decisions. Panel access does not add the account to a Fraud Squad member roster or grant it an investigator OAuth scope; each selected investigator must still authorize the approved app. A maker admin can't decide on an app they belong to or an application that involves them ([programs.md](programs.md#oauth-app-verification-and-fraud-squad-requests)).
 
-When `banned` is true, session status and sign-out remain available, but other session-protected endpoints return `403`. The web app sends the signed-in account to `/banned`. API keys and OAuth user tokens are revoked by the admin restriction workflow.
+When `banned` is true, session status and sign-out remain available, but other session-protected endpoints return `403`, and routes where a session is optional (`GET /oauth/authorize`) treat the browser as signed out. The web app sends the signed-in account to `/banned`. The ban revokes the account's API keys, OAuth grants, unused codes and tokens. While it lasts, nothing issues the account a new API key, grant, code or token: each of those reads the ban under a lock the ban also takes, so a request already in flight when the ban is applied can't leave one behind. An unban restores none of them.
 
 ### `DELETE /api/v1/session`
 

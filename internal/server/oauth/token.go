@@ -140,9 +140,10 @@ func (s *Service) exchangeCode(ctx context.Context, app db.OAuthAppByIDRow, req 
 	var out TokenResponse
 	var failure *TokenError
 	err := s.st.InTx(ctx, func(q *db.Queries) error {
-		// The family is locked before the code row, the order cleanup takes
-		// them in (family lock, then codes), so the two can't deadlock.
-		family, err := q.OAuthCodeFamily(ctx, hash(req.Code))
+		// The user is locked first (lockUnbanned), then the family before
+		// the code row, the order cleanup takes them in (family lock, then
+		// codes), so none of them can deadlock.
+		owner, err := q.OAuthCodeOwner(ctx, hash(req.Code))
 		if store.IsNotFound(err) {
 			failure = errBadCode
 			return nil
@@ -150,7 +151,15 @@ func (s *Service) exchangeCode(ctx context.Context, app db.OAuthAppByIDRow, req 
 		if err != nil {
 			return fmt.Errorf("reading code: %w", err)
 		}
-		if err := q.OAuthFamilyLock(ctx, family); err != nil {
+		ok, err := lockUnbanned(ctx, q, owner.UserID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			failure = errBadCode
+			return nil
+		}
+		if err := q.OAuthFamilyLock(ctx, owner.FamilyID); err != nil {
 			return fmt.Errorf("locking token family: %w", err)
 		}
 		now := s.now()
@@ -250,8 +259,9 @@ func scopesUsable(ctx context.Context, q db.Querier, app db.OAuthAppByIDRow, use
 // tokens are revoked and a new pair is issued with the same or fewer
 // scopes. A refresh token presented after it was rotated revokes its family.
 //
-// The grant is locked (FOR SHARE) before the token, the same order as
-// RevokeGrant and app deletion take them. A revocation in flight therefore
+// The user is locked first (lockUnbanned), so a ban either sees the new
+// pair or refuses it. The grant is locked (FOR SHARE) before the token, the
+// same order as RevokeGrant and app deletion take them. A revocation in flight therefore
 // either commits first, and the refresh sees the grant revoked, or waits for
 // the refresh to commit, and its token UPDATE then sees the new pair.
 //
@@ -280,6 +290,14 @@ func (s *Service) refresh(ctx context.Context, app db.OAuthAppByIDRow, req Token
 			return fmt.Errorf("reading refresh token: %w", err)
 		}
 		user := fromPG(owner.UserID)
+		ok, err := lockUnbanned(ctx, q, user)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			failure = errBadRefresh
+			return nil
+		}
 		grant, active, err := lockGrant(ctx, q, user, app.ID)
 		if err != nil {
 			return err

@@ -118,3 +118,37 @@ func TestOnlyVerifiedAppsArePrograms(t *testing.T) {
 	}
 	s.expect(request{method: http.MethodPost, target: "/oauth/token", form: clientCredentials, basic: a.creds()}, http.StatusBadRequest)
 }
+
+// A ban ends a user's OAuth access for good: their tokens stop working and
+// their grants are revoked, a signed-in banned browser can't get a code
+// from GET /oauth/authorize, and after an unban every app asks for consent
+// again (oauth-10, integrity-11).
+func TestBanEndsOAuthAccess(t *testing.T) {
+	s := newServer(t)
+	owner, orpheus := s.signIn("fiona"), s.signIn("orpheus")
+	s.setSlackID(orpheus, "U0ORPHEUS01")
+	a := s.registerApp(owner, "terra")
+	tok := s.exchange(a, s.authorize(orpheus, a, "profile read"))
+	if loc := s.authorizeRedirect(orpheus, a, "profile read"); loc.Query().Get("code") == "" {
+		t.Fatalf("before the ban the grant didn't approve without asking: %s", loc)
+	}
+
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/users/ban", browser: s.maker(),
+		body: `{"slack_id": "U0ORPHEUS01", "reason": "Modified client"}`}, http.StatusOK)
+	s.expect(request{target: "/api/v1/authenticated/me", bearer: tok.AccessToken}, http.StatusUnauthorized)
+	if n := s.count(`SELECT count(*) FROM oauth_grants WHERE user_id = $1 AND revoked_at IS NULL`, orpheus.id); n != 0 {
+		t.Fatalf("a banned user has %d live grants", n)
+	}
+	loc := s.authorizeRedirect(orpheus, a, "profile read")
+	if loc.Query().Get("code") != "" || loc.Query().Get("request") == "" {
+		t.Fatalf("a banned user's authorize went to %s, want the consent page", loc)
+	}
+	s.expect(request{target: "/api/v1/oauth/requests/" + loc.Query().Get("request"), browser: orpheus}, http.StatusForbidden)
+
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/users/unban", browser: s.maker(),
+		body: `{"slack_id": "U0ORPHEUS01"}`}, http.StatusOK)
+	s.expect(request{target: "/api/v1/authenticated/me", bearer: tok.AccessToken}, http.StatusUnauthorized)
+	if loc := s.authorizeRedirect(orpheus, a, "profile read"); loc.Query().Get("code") != "" {
+		t.Fatalf("after the unban the old grant approved without asking: %s", loc)
+	}
+}

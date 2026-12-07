@@ -130,27 +130,51 @@ func (s *Service) Authorize(ctx context.Context, p AuthorizeParams, user uuid.UU
 }
 
 // authorizeGranted issues a code without asking when user already granted
-// at least these scopes to the app. granted is false when consent is needed.
+// at least these scopes to the app. granted is false when consent is needed,
+// and always while a ban is applied to user: the grant is read under the
+// user's lock, so one a ban revoked is never used.
 func (s *Service) authorizeGranted(ctx context.Context, user uuid.UUID, p db.OAuthRequestInsertParams) (redirect string, granted bool, err error) {
-	g, err := s.st.OAuthGrantActive(ctx, db.OAuthGrantActiveParams{UserID: user, AppID: p.AppID})
-	if store.IsNotFound(err) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("reading grant: %w", err)
-	}
-	if !covers(g.Scopes, p.Scopes) {
-		return "", false, nil
-	}
-	var code string
 	err = s.st.InTx(ctx, func(q *db.Queries) error {
-		code, err = s.issueCode(ctx, q, user, p)
-		return err
+		ok, err := lockUnbanned(ctx, q, user)
+		if err != nil || !ok {
+			return err
+		}
+		g, err := q.OAuthGrantActive(ctx, db.OAuthGrantActiveParams{UserID: user, AppID: p.AppID})
+		if store.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading grant: %w", err)
+		}
+		if !covers(g.Scopes, p.Scopes) {
+			return nil
+		}
+		code, err := s.issueCode(ctx, q, user, p)
+		if err != nil {
+			return err
+		}
+		redirect, granted = codeRedirect(p.RedirectUri, code, p.State), true
+		return nil
 	})
 	if err != nil {
 		return "", false, err
 	}
-	return codeRedirect(p.RedirectUri, code, p.State), true, nil
+	return redirect, granted, nil
+}
+
+// lockUnbanned locks user against a ban until the transaction ends
+// (OAuthUserLockForIssue) and reports whether they may be given a grant,
+// code or token: false while a ban is applied, or once the account is gone.
+// Every issue takes it before any grant, family, code or token lock.
+func lockUnbanned(ctx context.Context, q *db.Queries, user uuid.UUID) (bool, error) {
+	banned, err := q.OAuthUserLockForIssue(ctx, user)
+	if store.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("locking user: %w", err)
+	}
+	return !banned, nil
 }
 
 // issueCode stores a new authorization code for an approved request.
@@ -296,6 +320,15 @@ func (s *Service) Decide(ctx context.Context, user uuid.UUID, id string, approve
 	}
 	var redirect string
 	err := s.st.InTx(ctx, func(q *db.Queries) error {
+		// A banned user can't decide: RequireSession refuses them, and this
+		// covers a ban applied since.
+		ok, err := lockUnbanned(ctx, q, user)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotFound
+		}
 		r, err := q.OAuthRequestConsume(ctx, db.OAuthRequestConsumeParams{IDHash: h, Now: s.now(), UserID: pgUUID(user)})
 		if store.IsNotFound(err) {
 			return ErrNotFound

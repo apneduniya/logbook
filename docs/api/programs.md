@@ -94,7 +94,7 @@ On the API origin; no CORS. Query: `client_id`, `redirect_uri` (required), `resp
 
 - Unknown or deleted client, or a `redirect_uri` that isn't exactly one of the app's: `302` to the web UI's error page `{LOGBOOK_WEB_URL}/oauth/authorize?error=invalid_client` (or `invalid_redirect_uri`). Never to the unverified URI.
 - Other errors: `302` to `redirect_uri` with `error`, `error_description` and `state` (RFC 6749 §4.1.2.1): `unsupported_response_type`, `invalid_scope`, or `invalid_request` (a public client without `code_challenge`; a method other than `S256`, including a challenge without a method, which RFC 7636 reads as `plain`; a malformed challenge; `state` over 2048 bytes).
-- If the browser has a session whose user already granted at least these scopes to this app, the code is issued straight away (`302` to `redirect_uri?code=…&state=…`), as Doorkeeper does.
+- If the browser has a session whose user already granted at least these scopes to this app, the code is issued straight away (`302` to `redirect_uri?code=…&state=…`), as Doorkeeper does. A banned account's session counts as signed out here, and a banned account is never issued a code or token (auth.md).
 - Otherwise `302` to `{LOGBOOK_WEB_URL}/oauth/authorize?request=<id>`: a 10-minute pending request, stored server side. If the user is signed out, the web UI sends them to sign in first. A request started with a session belongs to that user; one started signed out belongs to the first signed-in user who opens it. Nobody else can read or decide it (`404`).
 
 ### `GET /api/v1/oauth/requests/{id}`

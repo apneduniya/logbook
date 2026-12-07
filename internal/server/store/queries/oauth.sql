@@ -322,10 +322,18 @@ VALUES (sqlc.arg(code_hash), sqlc.arg(app_id), sqlc.arg(user_id), sqlc.arg(redir
         sqlc.arg(scopes)::text[], sqlc.arg(code_challenge), sqlc.arg(code_challenge_method),
         sqlc.arg(family_id), sqlc.arg(created_at), sqlc.arg(expires_at));
 
--- name: OAuthCodeFamily :one
--- A code's family, read without a lock so the family can be locked before
--- the code.
-SELECT family_id FROM oauth_codes WHERE code_hash = $1;
+-- name: OAuthCodeOwner :one
+-- A code's user and family, read without a lock so the user and the family
+-- can be locked before the code.
+SELECT user_id, family_id FROM oauth_codes WHERE code_hash = $1;
+
+-- name: OAuthUserLockForIssue :one
+-- Locks the user against a ban until the transaction ends, and says whether
+-- one is applied. Every grant, code and token issued for a user takes it
+-- first, before any grant, family, code or token lock: a ban takes the
+-- user FOR UPDATE, so it either waits for the issue to commit and then
+-- revokes what it issued, or commits first and the issue sees the ban.
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE;
 
 -- name: OAuthCodeForUpdate :one
 SELECT * FROM oauth_codes WHERE code_hash = $1 FOR UPDATE;
@@ -385,6 +393,12 @@ LEFT JOIN users u ON u.id = t.user_id
 WHERE t.access_hash = sqlc.arg(access_hash) AND t.revoked_at IS NULL
   AND t.expires_at > sqlc.arg(now)::timestamptz
   AND (t.user_id IS NULL OR u.banned_at IS NULL);
+
+-- name: OAuthGrantsRevokeUser :execrows
+-- Every grant the user gave, for a ban: after an unban the user consents
+-- again before an app gets a code without asking.
+UPDATE oauth_grants SET revoked_at = sqlc.arg(revoked_at)::timestamptz
+WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
 
 -- name: OAuthTokensRevokeUser :execrows
 UPDATE oauth_tokens SET revoked_at = sqlc.arg(revoked_at)::timestamptz

@@ -1353,19 +1353,6 @@ func (q *Queries) OAuthCleanupFamilies(ctx context.Context, arg OAuthCleanupFami
 	return items, nil
 }
 
-const oAuthCodeFamily = `-- name: OAuthCodeFamily :one
-SELECT family_id FROM oauth_codes WHERE code_hash = $1
-`
-
-// A code's family, read without a lock so the family can be locked before
-// the code.
-func (q *Queries) OAuthCodeFamily(ctx context.Context, codeHash []byte) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, oAuthCodeFamily, codeHash)
-	var family_id uuid.UUID
-	err := row.Scan(&family_id)
-	return family_id, err
-}
-
 const oAuthCodeForUpdate = `-- name: OAuthCodeForUpdate :one
 SELECT code_hash, app_id, user_id, redirect_uri, scopes, code_challenge, code_challenge_method, family_id, created_at, expires_at, used_at FROM oauth_codes WHERE code_hash = $1 FOR UPDATE
 `
@@ -1439,6 +1426,24 @@ type OAuthCodeMarkUsedParams struct {
 func (q *Queries) OAuthCodeMarkUsed(ctx context.Context, arg OAuthCodeMarkUsedParams) error {
 	_, err := q.db.Exec(ctx, oAuthCodeMarkUsed, arg.UsedAt, arg.CodeHash)
 	return err
+}
+
+const oAuthCodeOwner = `-- name: OAuthCodeOwner :one
+SELECT user_id, family_id FROM oauth_codes WHERE code_hash = $1
+`
+
+type OAuthCodeOwnerRow struct {
+	UserID   uuid.UUID
+	FamilyID uuid.UUID
+}
+
+// A code's user and family, read without a lock so the user and the family
+// can be locked before the code.
+func (q *Queries) OAuthCodeOwner(ctx context.Context, codeHash []byte) (OAuthCodeOwnerRow, error) {
+	row := q.db.QueryRow(ctx, oAuthCodeOwner, codeHash)
+	var i OAuthCodeOwnerRow
+	err := row.Scan(&i.UserID, &i.FamilyID)
+	return i, err
 }
 
 const oAuthCodesBurnForApp = `-- name: OAuthCodesBurnForApp :exec
@@ -1796,6 +1801,26 @@ type OAuthGrantsRevokeAppParams struct {
 func (q *Queries) OAuthGrantsRevokeApp(ctx context.Context, arg OAuthGrantsRevokeAppParams) error {
 	_, err := q.db.Exec(ctx, oAuthGrantsRevokeApp, arg.RevokedAt, arg.AppID)
 	return err
+}
+
+const oAuthGrantsRevokeUser = `-- name: OAuthGrantsRevokeUser :execrows
+UPDATE oauth_grants SET revoked_at = $1::timestamptz
+WHERE user_id = $2 AND revoked_at IS NULL
+`
+
+type OAuthGrantsRevokeUserParams struct {
+	RevokedAt time.Time
+	UserID    uuid.UUID
+}
+
+// Every grant the user gave, for a ban: after an unban the user consents
+// again before an app gets a code without asking.
+func (q *Queries) OAuthGrantsRevokeUser(ctx context.Context, arg OAuthGrantsRevokeUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, oAuthGrantsRevokeUser, arg.RevokedAt, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const oAuthRequestClaim = `-- name: OAuthRequestClaim :one
@@ -2172,6 +2197,22 @@ func (q *Queries) OAuthTokensRevokeUser(ctx context.Context, arg OAuthTokensRevo
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const oAuthUserLockForIssue = `-- name: OAuthUserLockForIssue :one
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE
+`
+
+// Locks the user against a ban until the transaction ends, and says whether
+// one is applied. Every grant, code and token issued for a user takes it
+// first, before any grant, family, code or token lock: a ban takes the
+// user FOR UPDATE, so it either waits for the issue to commit and then
+// revokes what it issued, or commits first and the issue sees the ban.
+func (q *Queries) OAuthUserLockForIssue(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, oAuthUserLockForIssue, id)
+	var banned bool
+	err := row.Scan(&banned)
+	return banned, err
 }
 
 const publicPrograms = `-- name: PublicPrograms :many

@@ -269,6 +269,19 @@ func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const lockUserBanned = `-- name: LockUserBanned :one
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR UPDATE
+`
+
+// LockUser that also says whether a ban is applied, read under the lock: a
+// ban takes the same lock, so a key created here can't outlive one.
+func (q *Queries) LockUserBanned(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, lockUserBanned, id)
+	var banned bool
+	err := row.Scan(&banned)
+	return banned, err
+}
+
 const revokeAPIKey = `-- name: RevokeAPIKey :one
 UPDATE api_keys
 SET revoked_at = $3::timestamptz

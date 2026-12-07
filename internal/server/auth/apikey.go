@@ -86,9 +86,15 @@ func (s *Service) CreateAPIKey(ctx context.Context, userID uuid.UUID, name strin
 	key := id.String()
 	var created db.ApiKey
 	err = s.st.InTx(ctx, func(q *db.Queries) error {
-		// Serialise key creation per user so the cap can't be raced.
-		if err := q.LockUser(ctx, userID); err != nil {
+		// Serialise key creation per user so the cap can't be raced, and
+		// with a ban, which takes the same lock: a request that passed
+		// RequireSession just before a ban can't leave a key behind it.
+		banned, err := q.LockUserBanned(ctx, userID)
+		if err != nil {
 			return fmt.Errorf("locking user: %w", err)
+		}
+		if banned {
+			return errAccountRestricted
 		}
 		n, err := q.CountActiveAPIKeys(ctx, userID)
 		if err != nil {

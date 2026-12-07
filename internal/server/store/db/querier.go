@@ -265,6 +265,9 @@ type Querier interface {
 	// trust refresh can't change it between a check and a write.
 	LockHackatimeLink(ctx context.Context, userID uuid.UUID) (HackatimeLink, error)
 	LockUser(ctx context.Context, id uuid.UUID) error
+	// LockUser that also says whether a ban is applied, read under the lock: a
+	// ban takes the same lock, so a key created here can't outlive one.
+	LockUserBanned(ctx context.Context, id uuid.UUID) (bool, error)
 	// Queries for internal/server/ingest. Every query is scoped to one user_id.
 	// Serialises ingest batches for one user until the transaction ends.
 	// 1001 namespaces the lock so it can't collide with other advisory locks.
@@ -314,12 +317,12 @@ type Querier interface {
 	// (both halves expired, or revoked) since before token_before: the
 	// candidates for cleanup, which decides each one under its family lock.
 	OAuthCleanupFamilies(ctx context.Context, arg OAuthCleanupFamiliesParams) ([]uuid.UUID, error)
-	// A code's family, read without a lock so the family can be locked before
-	// the code.
-	OAuthCodeFamily(ctx context.Context, codeHash []byte) (uuid.UUID, error)
 	OAuthCodeForUpdate(ctx context.Context, codeHash []byte) (OauthCode, error)
 	OAuthCodeInsert(ctx context.Context, arg OAuthCodeInsertParams) error
 	OAuthCodeMarkUsed(ctx context.Context, arg OAuthCodeMarkUsedParams) error
+	// A code's user and family, read without a lock so the user and the family
+	// can be locked before the code.
+	OAuthCodeOwner(ctx context.Context, codeHash []byte) (OAuthCodeOwnerRow, error)
 	OAuthCodesBurnForApp(ctx context.Context, arg OAuthCodesBurnForAppParams) error
 	// Marks the user's unused codes for the app as used, so none can be exchanged.
 	OAuthCodesBurnForGrant(ctx context.Context, arg OAuthCodesBurnForGrantParams) error
@@ -356,6 +359,9 @@ type Querier interface {
 	// The user's active grants to live apps, newest first.
 	OAuthGrantsForUser(ctx context.Context, userID uuid.UUID) ([]OAuthGrantsForUserRow, error)
 	OAuthGrantsRevokeApp(ctx context.Context, arg OAuthGrantsRevokeAppParams) error
+	// Every grant the user gave, for a ban: after an unban the user consents
+	// again before an app gets a code without asking.
+	OAuthGrantsRevokeUser(ctx context.Context, arg OAuthGrantsRevokeUserParams) (int64, error)
 	// Returns an unexpired pending request for user_id, binding it to that user
 	// if nobody has opened it yet. No row: unknown, expired or another user's.
 	OAuthRequestClaim(ctx context.Context, arg OAuthRequestClaimParams) (OauthRequest, error)
@@ -383,6 +389,12 @@ type Querier interface {
 	OAuthTokensRevokeFraudReview(ctx context.Context, arg OAuthTokensRevokeFraudReviewParams) (int64, error)
 	OAuthTokensRevokeGrant(ctx context.Context, arg OAuthTokensRevokeGrantParams) (int64, error)
 	OAuthTokensRevokeUser(ctx context.Context, arg OAuthTokensRevokeUserParams) (int64, error)
+	// Locks the user against a ban until the transaction ends, and says whether
+	// one is applied. Every grant, code and token issued for a user takes it
+	// first, before any grant, family, code or token lock: a ban takes the
+	// user FOR UPDATE, so it either waits for the issue to commit and then
+	// revokes what it issued, or commits first and the issue sees the ban.
+	OAuthUserLockForIssue(ctx context.Context, id uuid.UUID) (bool, error)
 	ProfileGetByID(ctx context.Context, id uuid.UUID) (ProfileGetByIDRow, error)
 	// Locks the user row until the transaction ends (see ProjectsSettingsGetForUpdate).
 	ProfileGetByIDForUpdate(ctx context.Context, id uuid.UUID) (ProfileGetByIDForUpdateRow, error)
