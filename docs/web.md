@@ -21,14 +21,14 @@ The browser app at `https://logbook.boogles.dev`. Code: `web/`. Design: the B3 "
   - A `401` from any `/api/v1/me` call means the session ended: the app clears its user and shows the signed-out home.
   - A `429` shows "too many requests, try again in N s" from `Retry-After`.
   - Any other error shows the server's `{"error"}` message in the panel that asked. Nothing fails silently.
-- **Live:** `EventSource` on `/api/v1/me/live` (with credentials) while the tab is visible, closed when hidden. Each `minutes` event refetches what the page shows, at most once every 5 seconds.
+- **Live:** `EventSource` on `/api/v1/me/live` (with credentials) while the tab is visible, closed when hidden. Each `minutes` event refetches what the page shows, at most once every 5 seconds. Home reuses summaries that end before today, and the project list, for 5 minutes, so a refresh asks only for today, the summary ending today and the current week.
 
 ## Pages
 
 | Path | Who | Shows | API |
 |---|---|---|---|
 | `/` signed out | anyone | What Logbook does; "Sign in with Hack Club"; an example hour cut minute by minute (illustrative, labelled "example") | none |
-| `/` signed in | user | Dashboard for every account, including accounts with no tracked time yet: range and editor metadata filters; total time and top project, language, OS, editor and category; project, language, OS and category breakdowns; agent status | `GET /api/v1/me/today`, `GET /api/v1/me/summary`, `GET /api/v1/me/projects`, `GET /api/v1/me/devices`, live |
+| `/` signed in | user | The dashboard, for every account: Total time ("Words" below); a filter menu (date range, project, language, OS, editor, category); project durations; language, editor, OS and category pies; the project timeline (12 weeks); the coding streak; the coding rhythm. The range is All Time (the default: from the first day with data, at most back to 1 January 2024, where Logbook's history starts), the last 7 or 30 days, or the last year. Until the first device registers, an "Install the agent" panel with the install command | `GET /api/v1/me/today`, `GET /api/v1/me/summary` (All Time: one per calendar year; the timeline: one for its past weeks, then one per week with time), `GET /api/v1/me/projects`, `GET /api/v1/me/devices`, `POST /api/v1/api_keys`, live |
 | `/docs` | anyone | Logbook setup steps, searchable list of editors published in Hackatime's docs, editor setup guides and FAQs | none |
 | `/projects` | user | All projects: total tracked (human + AI) and keyboard time, last active, hidden or archived | `GET /api/v1/me/projects` |
 | `/projects/[name]` | user | One project: total tracked, human, AI and keyboard time; the all-time keyboard total split into Hackatime-imported and Logbook-tracked seconds; the last 30 days by day, languages; "Submit these hours" ("Submissions" below); settings (GitHub repo, hidden, archived) | `GET /api/v1/me/projects/{name}`, `GET /api/v1/me/summary?project=`, `GET /api/v1/programs`, local agent submission routes, `PATCH` |
@@ -124,17 +124,20 @@ The pure logic behind them is unit-tested: `#lib/strip.ts` (runs), `#lib/review.
 
 ## Words
 
-These match the API's two kinds of time (ADR 0014):
+These match the API's kinds of time (ADR 0014, [docs/api/stats.md](api/stats.md)):
 
 - **Counted** is credited time from the agent (`credited_*`).
 - **At the keyboard** is raw time from editor heartbeats (`seconds`, `total_seconds`).
 - **Agent alone** and **idle** are the agent's `agent` and `idle` minutes (`credited_labels`).
+- **Imported** is Hackatime history: a project's `hackatime_seconds`, the minutes that only imported heartbeats reach. It never includes a minute Logbook received a heartbeat for.
 
-When `credited_*` is `null` (no device ever registered), the UI never shows counted zeros:
+**Total time** on Home is counted time plus agent-alone time, each minute once, and on All Time imported time as well. "Today, you've logged" is the same sum for today, without the import. A cut minute keeps its `you` label but counts 0, so these read `credited_seconds`, not the labels. Accepted by the owner on 2026-12-08.
 
-- **With history** (any time at the keyboard in the last year, for example from a Hackatime import), it shows that history, labelled "at the keyboard", with the install strip on top. A teen sees their own work in the first seconds, and nothing raw is ever called counted.
-- **Without history**, it shows the set-up steps. While a Hackatime import is still fetching its first 30 days, there is nothing to show yet, so the set-up steps (with the import's progress) stay until the history arrives.
-- The streak and Today panels need counted time, so they appear only once a device registers.
+When `credited_*` is `null` (no device ever registered), nothing is counted yet:
+
+- Total time and "you've logged" are time at the keyboard, which already includes any imported history, so nothing raw is called counted.
+- Home shows an "Install the agent" panel above the dashboard, with the install command. It waits for the agent's first upload, then the home reloads without it.
+- The streak counts days with 15 minutes at the keyboard, so it shows without a device too.
 
 ## Security (threat-model delta)
 
