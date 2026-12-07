@@ -610,6 +610,17 @@ type Querier interface {
 	// decision is no filter; decision 'none' matches submissions without one.
 	SubmissionsOfProgram(ctx context.Context, arg SubmissionsOfProgramParams) ([]Submission, error)
 	SubmissionsOfUser(ctx context.Context, userID uuid.UUID) ([]Submission, error)
+	// Queries for internal/server/submitgrant: the short-lived grants the web
+	// app gets for one browser submission step and the user's agent redeems
+	// (ADR 0009, "Browser submissions").
+	SubmitGrantInsert(ctx context.Context, arg SubmitGrantInsertParams) error
+	// The user a grant was issued to, to tell a grant of another account
+	// apart from one that is unknown, used or expired.
+	SubmitGrantOwner(ctx context.Context, tokenHash []byte) (uuid.UUID, error)
+	// Spends a grant: one that this user holds for exactly this action and
+	// request, not yet redeemed and not expired. 0 rows otherwise.
+	SubmitGrantRedeem(ctx context.Context, arg SubmitGrantRedeemParams) (int64, error)
+	SubmitGrantsDeleteExpired(ctx context.Context, now time.Time) (int64, error)
 	// Totals a user's 'you' seconds in [start_time, end_time) per rollup group.
 	SumUserMinutesByGroup(ctx context.Context, arg SumUserMinutesByGroupParams) ([]SumUserMinutesByGroupRow, error)
 	TouchAPIKey(ctx context.Context, arg TouchAPIKeyParams) error
