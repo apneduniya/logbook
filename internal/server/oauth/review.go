@@ -97,7 +97,8 @@ func (s *Service) RequestOAuthAppVerification(ctx context.Context, owner, appID 
 	return out, err
 }
 
-// ReviewOAuthApp records a verification decision and who made it.
+// ReviewOAuthApp records a verification decision and who made it. A maker
+// admin can't decide on an app they own or review for (ErrOwnDecision).
 func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID, status, note string) error {
 	status, note, err := reviewDecision(status, note)
 	if err != nil {
@@ -108,6 +109,9 @@ func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID,
 	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		if err := notAMember(ctx, q, reviewer, appID); err != nil {
+			return err
+		}
 		app, err := q.OAuthAppSetVerification(ctx, db.OAuthAppSetVerificationParams{
 			ID: appID, Status: status, Note: note, ReviewerID: pgUUID(reviewer), ReviewedAt: now,
 		})
@@ -235,6 +239,8 @@ func (s *Service) FraudApplicationQueue(ctx context.Context) ([]FraudRequest, er
 
 // ReviewFraudApplication records a staff decision. Approval atomically
 // grants the app's fraud_review scope and replaces its Slack-ID membership.
+// A maker admin can't decide on an application they sent, for an app they
+// belong to, or naming their own Slack ID (ErrOwnDecision).
 func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestID uuid.UUID, status, note string) error {
 	status, note, err := reviewDecision(status, note)
 	if err != nil {
@@ -245,6 +251,26 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		pending, err := q.FraudApplicationForDecision(ctx, requestID)
+		if store.IsNotFound(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("reading Fraud Squad application: %w", err)
+		}
+		if pending.SubmittedBy == reviewer {
+			return ErrOwnDecision
+		}
+		if err := notAMember(ctx, q, reviewer, pending.AppID); err != nil {
+			return err
+		}
+		mine, err := q.UserSlackID(ctx, reviewer)
+		if err != nil {
+			return fmt.Errorf("reading the reviewer's Slack ID: %w", err)
+		}
+		if mine != "" && slices.Contains(pending.RequestedSlackIds, strings.ToUpper(mine)) {
+			return ErrOwnDecision
+		}
 		r, err := q.FraudApplicationSetDecision(ctx, db.FraudApplicationSetDecisionParams{
 			ID: requestID, Status: status, Note: note, ReviewerID: pgUUID(reviewer), ReviewedAt: &now,
 		})
@@ -298,6 +324,18 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 			"application_id": r.ID, "status": status, "note": note, "slack_ids": r.RequestedSlackIds,
 		})
 	})
+}
+
+// notAMember is ErrOwnDecision when user owns or reviews for the app.
+func notAMember(ctx context.Context, q db.Querier, user, appID uuid.UUID) error {
+	_, err := q.OAuthAppForMember(ctx, db.OAuthAppForMemberParams{UserID: user, ID: appID})
+	switch {
+	case err == nil:
+		return ErrOwnDecision
+	case store.IsNotFound(err):
+		return nil
+	}
+	return fmt.Errorf("checking the reviewer's membership: %w", err)
 }
 
 // AuditFraudRead records one read through a Fraud Squad OAuth token. Values

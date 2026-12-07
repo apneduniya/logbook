@@ -480,6 +480,9 @@ func mapError(err error) error {
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrUserAlreadyBanned.Error())
 	case errors.Is(err, ErrUserNotBanned):
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrUserNotBanned.Error())
+	case errors.Is(err, ErrOwnDecision):
+		return httpapi.Errorf(http.StatusForbidden, err,
+			"another maker admin must decide: this app, application or roster involves you")
 	case errors.Is(err, ErrCannotBanAdmin):
 		return httpapi.Errorf(http.StatusForbidden, err, "%s", ErrCannotBanAdmin.Error())
 	}

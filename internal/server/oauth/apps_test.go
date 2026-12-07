@@ -258,7 +258,7 @@ func TestMembers(t *testing.T) {
 		t.Fatalf("removed reviewer reads members = %d", rec.Code)
 	}
 	got := actions(t, e.st, owner)
-	if strings.Join(got, ",") != "app.create,oauth_app.verification_request,oauth_app.verify,app.member_add,app.member_remove" {
+	if strings.Join(got, ",") != "app.create,oauth_app.verification_request,app.member_add,app.member_remove" {
 		t.Fatalf("audit = %v", got)
 	}
 }

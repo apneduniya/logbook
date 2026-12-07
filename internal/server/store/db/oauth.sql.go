@@ -151,6 +151,31 @@ func (q *Queries) FraudAPIReadInsert(ctx context.Context, arg FraudAPIReadInsert
 	return err
 }
 
+const fraudApplicationForDecision = `-- name: FraudApplicationForDecision :one
+SELECT id, app_id, organization, purpose, requested_slack_ids, submitted_by, status, decision_note, reviewed_by, created_at, reviewed_at FROM fraud_squad_applications WHERE id = $1 AND status = 'pending' FOR UPDATE
+`
+
+// A pending application, locked until the transaction ends so its decision
+// is made on what was read.
+func (q *Queries) FraudApplicationForDecision(ctx context.Context, id uuid.UUID) (FraudSquadApplication, error) {
+	row := q.db.QueryRow(ctx, fraudApplicationForDecision, id)
+	var i FraudSquadApplication
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Organization,
+		&i.Purpose,
+		&i.RequestedSlackIds,
+		&i.SubmittedBy,
+		&i.Status,
+		&i.DecisionNote,
+		&i.ReviewedBy,
+		&i.CreatedAt,
+		&i.ReviewedAt,
+	)
+	return i, err
+}
+
 const fraudApplicationForOwner = `-- name: FraudApplicationForOwner :one
 SELECT f.id, f.app_id, f.organization, f.purpose, f.requested_slack_ids, f.submitted_by, f.status, f.decision_note, f.reviewed_by, f.created_at, f.reviewed_at FROM fraud_squad_applications f
 JOIN oauth_apps a ON a.id = f.app_id

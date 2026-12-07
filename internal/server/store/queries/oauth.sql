@@ -101,6 +101,11 @@ JOIN app_members m ON m.app_id = a.id AND m.user_id = sqlc.arg(user_id) AND m.ro
 WHERE f.app_id = sqlc.arg(app_id) AND a.deleted_at IS NULL
 ORDER BY f.created_at DESC LIMIT 1;
 
+-- name: FraudApplicationForDecision :one
+-- A pending application, locked until the transaction ends so its decision
+-- is made on what was read.
+SELECT * FROM fraud_squad_applications WHERE id = $1 AND status = 'pending' FOR UPDATE;
+
 -- name: FraudApplicationSetDecision :one
 UPDATE fraud_squad_applications
 SET status = sqlc.arg(status), decision_note = sqlc.arg(note),

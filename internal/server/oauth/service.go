@@ -77,6 +77,9 @@ var (
 	ErrNoSecret = errors.New("public clients have no secret")
 	// ErrUserNotFound: no user has the username.
 	ErrUserNotFound = errors.New("user not found")
+	// ErrOwnDecision: a maker admin tried to decide on an app they belong
+	// to, an application they sent, or a roster naming their Slack ID.
+	ErrOwnDecision = errors.New("maker admins can't decide on their own apps or rosters")
 	// ErrNotFraudMember: the user's Slack ID is not in this app's approved
 	// Fraud Squad membership.
 	ErrNotFraudMember = errors.New("not an approved Fraud Squad member")

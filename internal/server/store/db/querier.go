@@ -201,6 +201,9 @@ type Querier interface {
 	// non-empty partition via the (user_id, time) primary key.
 	FirstHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
 	FraudAPIReadInsert(ctx context.Context, arg FraudAPIReadInsertParams) error
+	// A pending application, locked until the transaction ends so its decision
+	// is made on what was read.
+	FraudApplicationForDecision(ctx context.Context, id uuid.UUID) (FraudSquadApplication, error)
 	FraudApplicationForOwner(ctx context.Context, arg FraudApplicationForOwnerParams) (FraudSquadApplication, error)
 	FraudApplicationInsert(ctx context.Context, arg FraudApplicationInsertParams) (FraudSquadApplication, error)
 	FraudApplicationSetDecision(ctx context.Context, arg FraudApplicationSetDecisionParams) (FraudSquadApplication, error)
