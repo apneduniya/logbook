@@ -128,6 +128,42 @@ func TestDecisionWhenBannedNow(t *testing.T) {
 	}
 }
 
+// While the submitter's Logbook account is banned, approving or adjusting
+// their hours is refused with the generic eligibility answer, which never
+// says why; rejecting stays allowed (ADR 0024).
+func TestDecisionWhenBannedOnLogbook(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	created, token := w.submit("terra")
+	w.verify(created.ID)
+	counted := w.counted(created.ID)
+	w.exec(`UPDATE users SET banned_at = $2, ban_reason = 'Modified client' WHERE id = $1`, w.alice, now)
+
+	for _, body := range []string{
+		`{"value": "approved"}`,
+		fmt.Sprintf(`{"value": "adjusted", "approved_seconds": %d, "reason": "x"}`, counted-60),
+	} {
+		got := string(w.decide(w.rita, token, body, http.StatusConflict))
+		if !strings.Contains(got, "current eligibility checks") || strings.Contains(strings.ToLower(got), "ban") {
+			t.Fatalf("refusal = %s", got)
+		}
+	}
+	if n := w.count(`SELECT count(*) FROM submission_decisions`); n != 0 {
+		t.Fatalf("%d decisions stored", n)
+	}
+	w.decide(w.rita, token, `{"value": "rejected", "reason": "Account restricted"}`, http.StatusOK)
+	// The review link shows nothing of the ban.
+	body := string(w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
+	if strings.Contains(body, "Modified client") || strings.Contains(body, "banned") {
+		t.Fatalf("the review link shows the ban: %s", body)
+	}
+
+	// Once unbanned, the hours can be approved again.
+	w.exec(`UPDATE users SET banned_at = NULL, ban_reason = '' WHERE id = $1`, w.alice)
+	w.clock = w.clock.Add(time.Minute)
+	w.decide(w.rita, token, `{"value": "approved"}`, http.StatusOK)
+}
+
 // A submission without a program takes no decisions; a program's deleted
 // app loses its members' right to decide.
 func TestDecisionNeedsALiveProgram(t *testing.T) {

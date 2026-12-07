@@ -1319,6 +1319,20 @@ func (q *Queries) SubmissionSetResults(ctx context.Context, arg SubmissionSetRes
 	return err
 }
 
+const submissionSubmitterBanned = `-- name: SubmissionSubmitterBanned :one
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE
+`
+
+// Whether a submitter has a Logbook ban, read with the account's row
+// locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
+// waits for a decision being recorded, or the decision sees the ban.
+func (q *Queries) SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, submissionSubmitterBanned, id)
+	var banned bool
+	err := row.Scan(&banned)
+	return banned, err
+}
+
 const submissionUserDevice = `-- name: SubmissionUserDevice :one
 SELECT id, name, os, public_key FROM devices
 WHERE id = $1 AND user_id = $2

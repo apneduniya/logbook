@@ -605,6 +605,10 @@ type Querier interface {
 	// objects with device_id, minute (RFC 3339), result, reason and, on a
 	// mismatch, server_label, server_credited and server_cuts.
 	SubmissionSetResults(ctx context.Context, arg SubmissionSetResultsParams) error
+	// Whether a submitter has a Logbook ban, read with the account's row
+	// locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
+	// waits for a decision being recorded, or the decision sees the ban.
+	SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error)
 	// One of the user's devices, revoked or not.
 	SubmissionUserDevice(ctx context.Context, arg SubmissionUserDeviceParams) (SubmissionUserDeviceRow, error)
 	SubmissionWithdraw(ctx context.Context, arg SubmissionWithdrawParams) error

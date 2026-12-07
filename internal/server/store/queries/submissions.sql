@@ -301,6 +301,12 @@ LEFT JOIN users u ON u.id = d.decided_by
 WHERE d.submission_id = ANY(sqlc.arg(ids)::uuid[])
 ORDER BY d.submission_id, d.decided_at DESC, d.id DESC;
 
+-- name: SubmissionSubmitterBanned :one
+-- Whether a submitter has a Logbook ban, read with the account's row
+-- locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
+-- waits for a decision being recorded, or the decision sees the ban.
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE;
+
 -- name: SubmissionDecisionInsert :one
 INSERT INTO submission_decisions (submission_id, value, approved_seconds, reason, decided_by, decided_at)
 VALUES (sqlc.arg(submission_id), sqlc.arg(value), sqlc.narg(approved_seconds), sqlc.arg(reason),

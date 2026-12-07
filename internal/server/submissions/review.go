@@ -193,17 +193,26 @@ func (in DecisionInput) check(counted int64) (string, error) {
 	return reason, nil
 }
 
+// errIneligible refuses approving or adjusting a submission whose
+// submitter is no longer eligible. It never says why: ordinary reviewers
+// don't see the submitter's Hackatime state or Logbook ban (ADR 0023).
+var errIneligible = fmt.Errorf("%w: current eligibility checks prevent approving or adjusting these hours; "+
+	"reject them or ask the submitter to contact program support", ErrConflict)
+
 // Decide records a program member's decision on the submission a review
 // token names (ADR 0020 "Decisions"). The reviewer must be a member (owner
 // or reviewer) of the submission's live program and not its submitter
 // (ErrForbidden); the submission must be ready, and still at the version
 // the reviewer read when the input gives one (ErrConflict). The
 // submitter's trust level is refreshed first when it is more than 24 hours
-// old, and approving or adjusting is ErrConflict while they are banned or,
-// when they were linked at submission, while they aren't linked to that
-// same Hackatime account now (unlinked, or switched to another account):
-// the level read now isn't the level of the account they submitted under.
-// Every decision is kept, the newest wins, and each is audited
+// old, and approving or adjusting is errIneligible while they are banned
+// on Hackatime or, when they were linked at submission, while they aren't
+// linked to that same Hackatime account now (unlinked, or switched to
+// another account): the level read now isn't the level of the account
+// they submitted under. It is errIneligible too while their Logbook
+// account is banned (ADR 0024), read under the account's lock so a ban
+// can't commit between that check and the decision. Rejecting stays
+// allowed. Every decision is kept, the newest wins, and each is audited
 // submission.decide. Membership is checked again in the transaction that
 // records the decision, under the submission's lock and then the
 // program's (lockMember), so a reviewer removed meanwhile can't decide;
@@ -241,15 +250,8 @@ func (s *Service) Decide(ctx context.Context, reviewer uuid.UUID, token string, 
 	if err != nil {
 		return Decision{}, err
 	}
-	if in.Value != DecisionRejected {
-		switch {
-		case trust.banned():
-			return Decision{}, fmt.Errorf("%w: current eligibility checks prevent approving or adjusting these hours; reject them or ask the submitter to contact program support", ErrConflict)
-		case switchedAccount(sub, trust) && !trust.Linked:
-			return Decision{}, fmt.Errorf("%w: current eligibility checks prevent approving or adjusting these hours; reject them or ask the submitter to contact program support", ErrConflict)
-		case switchedAccount(sub, trust):
-			return Decision{}, fmt.Errorf("%w: current eligibility checks prevent approving or adjusting these hours; reject them or ask the submitter to contact program support", ErrConflict)
-		}
+	if in.Value != DecisionRejected && (trust.banned() || switchedAccount(sub, trust)) {
+		return Decision{}, errIneligible
 	}
 	err = s.st.InTx(ctx, func(q *db.Queries) error {
 		cur, err := q.SubmissionLock(ctx, sub.ID)
@@ -261,6 +263,15 @@ func (s *Service) Decide(ctx context.Context, reviewer uuid.UUID, token string, 
 		}
 		if err := lockMember(ctx, q, app, reviewer); err != nil {
 			return err
+		}
+		if in.Value != DecisionRejected {
+			banned, err := q.SubmissionSubmitterBanned(ctx, sub.UserID)
+			if err != nil {
+				return fmt.Errorf("reading the submitter's Logbook ban: %w", err)
+			}
+			if banned {
+				return errIneligible
+			}
 		}
 		v := sub.PartsVersion
 		if in.Version != nil {
