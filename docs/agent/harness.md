@@ -19,6 +19,12 @@ Code: `internal/agent/harness/` (one package per harness, plus shared packages) 
 
 `Project` is the name of the git repository containing `cwd` (the directory holding `.git`, file or directory), or the base name of `cwd` outside a repository.
 
+## Coverage and limits
+
+Logbook currently has event-hook integrations for Claude Code, Codex, Gemini CLI, OpenCode, Cursor, and GitHub Copilot. `logbook install` installs the integrations it detects. These report AI session events so Logbook can label the tool and associate its work with a project. Desktop AI apps can also be recognized as the focused app by the activity sensor.
+
+This is not a universal recorder for every AI product or arbitrary command-line program. A tool must expose a supported hook/plugin or another documented event source before Logbook can identify its AI work reliably; generic terminal use is not enough to tell which command or model was involved. For Codex, `installed` means the hook configuration exists, not that Codex has trusted or run it. Review Logbook's hooks in Codex Settings > Hooks (or `/hooks` in the CLI), then start a new session. `logbook status` calls out the case where Codex is installed but no AI events arrived today.
+
 ### What is never recorded
 
 The parsers decode only the fields they need into typed structs. Prompt text is decoded only into `aievent.Prompt`, which keeps the rune count and the SHA-256 of the normalised text and drops the text inside its JSON decoder; it is never stored in a Go string field that leaves the parser (see Prompt hashes). These are never read into the event, and tests plant a sentinel in each of them and search every marshalled event and the spool for it:
@@ -139,7 +145,7 @@ Limitations: sessions started before install export nothing until Claude Code re
 Every Codex payload carries `model`. Ignored: `prompt`, `tool_input` (including `tool_input.description`), `tool_response`, `last_assistant_message`, `transcript_path`, `turn_id`.
 
 Limitations:
-- **Trust step.** Codex skips new or changed non-managed hooks until the user reviews and trusts them once in `/hooks` (CLI) or Settings > Hooks (app). Trust is pinned to the hook's hash, so the definitions stay stable across Logbook updates as long as the binary path doesn't change. `logbook install` should tell the user to do this.
+- **Trust step.** Codex skips new or changed non-managed hooks until the user reviews and trusts them once in `/hooks` (CLI) or Settings > Hooks (app). Trust is pinned to the hook's hash, so the definitions stay stable across Logbook updates as long as the binary path doesn't change. `logbook install` should tell the user to do this. An agent status of `installed` means the hook entries are present; it does not prove the active Codex session loaded or trusted them. Start a fresh Codex session after reviewing the Logbook hooks if no AI events appear.
 - **Inline hooks in `config.toml`.** Codex docs: "When a layer declares hooks in both `hooks.json` and `config.toml`, Codex loads both and warns at startup." If the user already has `[hooks]`/`[[hooks.<Event>]]` tables in `$CODEX_HOME/config.toml`, Logbook's `hooks.json` makes Codex print that warning on every launch (both sets still run). Logbook never edits `config.toml`; it reads it (a line scan for `[hooks…]` tables or a top-level `hooks` key) and the Codex installer's `Notes()` (the `harness.Noter` interface) returns a message for `logbook install` to print, suggesting the user move their inline hooks into `hooks.json`.
 - Subagent hooks report the parent's `session_id`. `PreModelRequest`/`PostModelRequest`, compaction and subagent events aren't installed.
 - Hosted tools (web search) don't run tool hooks. Codex Cloud doesn't run local hooks.

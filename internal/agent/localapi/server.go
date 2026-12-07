@@ -53,6 +53,9 @@ type Options struct {
 	OnEnqueue func()
 	// MirrorEnabled decides whether heartbeats also go to the mirror queue.
 	MirrorEnabled func(config.Config) bool
+	// Submit runs the local evidence preview or a user-confirmed submission.
+	// Requests are accepted only from config.WebOrigin(Settings().ServerURL).
+	Submit SubmissionRunner
 	Logger        *slog.Logger
 	Now           func() time.Time
 	// StatusBarTimeout and StatusBarTTL tune the proxy (defaults 3 s and 30 s).
@@ -110,11 +113,15 @@ func (s *Server) Handler(port int) http.Handler {
 	mux.HandleFunc("POST /local/v1/events", s.events)
 	mux.HandleFunc("GET /local/v1/status", s.statusJSON)
 	mux.HandleFunc("GET /{$}", s.statusPage)
+	if s.opt.Submit != nil {
+		mux.HandleFunc("POST /local/v1/submissions/preview", s.submitPreview)
+		mux.HandleFunc("POST /local/v1/submissions/confirm", s.submitConfirm)
+	}
 	if s.opt.OTLP != nil {
 		mux.Handle("POST /v1/metrics", s.opt.OTLP)
 		mux.Handle("POST /v1/logs", s.opt.OTLP)
 	}
-	return guard(port, mux)
+	return guard(port, s.opt.Settings, mux)
 }
 
 // Serve serves on ln until ctx is done, then shuts down gracefully.
@@ -123,11 +130,15 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	if !ok {
 		return fmt.Errorf("local API needs a TCP listener, got %T", ln.Addr())
 	}
+	writeTimeout := 30 * time.Second
+	if s.opt.Submit != nil {
+		writeTimeout = 25 * time.Minute
+	}
 	srv := &http.Server{
 		Handler:           s.Handler(addr.Port),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(s.opt.Logger.Handler(), slog.LevelWarn),
@@ -153,7 +164,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 
 // guard rejects requests that aren't from this machine or that a browser
 // sent on behalf of another site.
-func guard(port int, next http.Handler) http.Handler {
+func guard(port int, settings func() config.Config, next http.Handler) http.Handler {
 	p := strconv.Itoa(port)
 	hosts := []string{"127.0.0.1:" + p, "localhost:" + p}
 	origins := []string{"http://127.0.0.1:" + p, "http://localhost:" + p}
@@ -167,18 +178,64 @@ func guard(port int, next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "bad host")
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" && !matchesAny(o, origins) {
+		origin := r.Header.Get("Origin")
+		if isSubmitRoute(r.URL.Path) && origin == "" {
+			writeError(w, http.StatusForbidden, "browser origin is required")
+			return
+		}
+		browserSubmit := isSubmitRoute(r.URL.Path) && origin != "" &&
+			strings.EqualFold(origin, config.WebOrigin(settings().ServerURL))
+		if origin != "" && !matchesAny(origin, origins) && !browserSubmit {
 			writeError(w, http.StatusForbidden, "cross-origin requests are not allowed")
 			return
 		}
-		if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
+		if site := r.Header.Get("Sec-Fetch-Site"); (site == "cross-site" || site == "same-site") && !browserSubmit {
 			writeError(w, http.StatusForbidden, "cross-site requests are not allowed")
 			return
+		}
+		if r.Method == http.MethodOptions {
+			if !browserSubmit || r.Header.Get("Access-Control-Request-Method") != http.MethodPost {
+				writeError(w, http.StatusForbidden, "preflight not allowed")
+				return
+			}
+			asked := r.Header.Get("Access-Control-Request-Headers")
+			if !hasRequestedHeader(asked, "content-type") || !hasRequestedHeader(asked, "x-logbook-intent") {
+				writeError(w, http.StatusForbidden, "submission headers are required")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Methods", http.MethodPost)
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Logbook-Intent")
+			w.Header().Set("Access-Control-Allow-Private-Network", "true")
+			w.Header().Set("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if browserSubmit {
+			if r.Method != http.MethodPost || r.Header.Get("X-Logbook-Intent") != "user-action" {
+				writeError(w, http.StatusForbidden, "submission must be started from the Logbook page")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isSubmitRoute(path string) bool {
+	return path == "/local/v1/submissions/preview" || path == "/local/v1/submissions/confirm"
+}
+
+func hasRequestedHeader(list, name string) bool {
+	for _, item := range strings.Split(list, ",") {
+		if strings.EqualFold(strings.TrimSpace(item), name) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesAny(v string, allowed []string) bool {

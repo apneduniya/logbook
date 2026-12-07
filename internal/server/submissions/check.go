@@ -75,9 +75,10 @@ func NewChecker(st *store.Store, ev Evidence, opts CheckerOptions) *Checker {
 // outcome is what one re-check found: a failure reason, or every frozen
 // row's result and the packet.
 type outcome struct {
-	failed  string
-	results []submission.RowResult
-	packet  submission.Packet
+	failed           string
+	integrityFinding string
+	results          []submission.RowResult
+	packet           submission.Packet
 }
 
 // Verify re-checks a submission that is verifying (docs/api/submissions.md
@@ -185,14 +186,14 @@ func (c *Checker) check(ctx context.Context, sub db.Submission) (outcome, error)
 			return c.fail(ctx, sub.ID, failDeleted, "a part's raw rows were deleted", "device", id), nil
 		}
 		if failed != "" {
-			return c.fail(ctx, sub.ID, failPart(dev.Name), failed, "device", id), nil
+			return c.suspect(ctx, sub.ID, failPart(dev.Name), failed, "signed_evidence_mismatch", "device", id), nil
 		}
 		in.Results = append(in.Results, checked.Results...)
 		in.Revealed = append(in.Revealed, submission.DeviceRows{DeviceID: id.String(), Rows: checked.Revealed})
 	}
 	if err := submission.CheckCap(sub.Project, all, capped, inputs); err != nil {
 		if errors.Is(err, submission.ErrMalformed) {
-			return c.fail(ctx, sub.ID, failCounts, reason(err)), nil
+			return c.suspect(ctx, sub.ID, failCounts, reason(err), "recount_mismatch"), nil
 		}
 		return outcome{}, err
 	}
@@ -208,7 +209,7 @@ func (c *Checker) check(ctx context.Context, sub db.Submission) (outcome, error)
 	}
 	p, err := submission.BuildPacket(in)
 	if errors.Is(err, submission.ErrMalformed) {
-		return c.fail(ctx, sub.ID, failCounts, reason(err)), nil
+		return c.suspect(ctx, sub.ID, failCounts, reason(err), "recount_mismatch"), nil
 	}
 	if err != nil {
 		return outcome{}, fmt.Errorf("building packet: %w", err)
@@ -235,6 +236,12 @@ func (c *Checker) fail(ctx context.Context, id uuid.UUID, plain, detail string, 
 	c.log.InfoContext(ctx, "submission failed its check",
 		append([]any{"submission", id, "reason", plain, "detail", detail}, attrs...)...)
 	return outcome{failed: plain}
+}
+
+func (c *Checker) suspect(ctx context.Context, id uuid.UUID, plain, detail, finding string, attrs ...any) outcome {
+	out := c.fail(ctx, id, plain, detail, attrs...)
+	out.integrityFinding = finding
+	return out
 }
 
 // reason is a malformed-submission error without its generic prefix.
@@ -396,6 +403,14 @@ func (c *Checker) save(ctx context.Context, sub db.Submission, out outcome) erro
 			if err := q.SubmissionSetFailed(ctx, db.SubmissionSetFailedParams{ID: sub.ID, Error: out.failed, VerifiedAt: now}); err != nil {
 				return fmt.Errorf("marking submission failed: %w", err)
 			}
+			if out.integrityFinding != "" {
+				if err := q.SubmissionIntegrityReportCreate(ctx, db.SubmissionIntegrityReportCreateParams{
+					SubmissionID: sub.ID, UserID: sub.UserID, PartsVersion: sub.PartsVersion,
+					Finding: out.integrityFinding, CreatedAt: now,
+				}); err != nil {
+					return fmt.Errorf("creating integrity review report: %w", err)
+				}
+			}
 			return nil
 		}
 		if err := q.SubmissionSetResults(ctx, db.SubmissionSetResultsParams{SubmissionID: sub.ID, Rows: results}); err != nil {
@@ -409,6 +424,14 @@ func (c *Checker) save(ctx context.Context, sub db.Submission, out outcome) erro
 			CountedSeconds:  p.CountedSeconds, RawSeconds: p.RawSeconds,
 		}); err != nil {
 			return fmt.Errorf("marking submission ready: %w", err)
+		}
+		if p.Minutes.Mismatch > 0 {
+			if err := q.SubmissionIntegrityReportCreate(ctx, db.SubmissionIntegrityReportCreateParams{
+				SubmissionID: sub.ID, UserID: sub.UserID, PartsVersion: sub.PartsVersion,
+				MismatchMinutes: int32(p.Minutes.Mismatch), Finding: "minute_mismatch", CreatedAt: now, //nolint:gosec // submissions cover fewer than 92 days
+			}); err != nil {
+				return fmt.Errorf("creating integrity review report: %w", err)
+			}
 		}
 		return nil
 	})

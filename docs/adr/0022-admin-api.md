@@ -11,10 +11,10 @@ The strongest objection to client-side trackers is that their numbers are self-r
 
 ## Decision
 
-- **Who:** users with `role = 'admin'`. The role is set only from the server's command line (`logbook-server admin grant <username>` / `revoke`), never through the API. In V1 that's us and whoever HQ names for Fraud Squad.
-- **How:** admin keys are made only on the server's command line (`logbook-server admin key create <username> <name>`), printed once, stored as SHA-256 hashes, prefixed `lba_` so they can't be confused with user keys. `admin key list` and `admin key revoke` likewise. Requests use `Authorization: Bearer <key>`. Neither a browser session nor a user API key can call the admin API or create an admin key, so a stolen session gets nothing here.
+- **Who:** server-admin key users must have `role = 'admin'`, managed only through the server command line. A separate OAuth Fraud Squad path allows only app-approved Slack IDs to make read-only investigation calls; it does not grant the `admin` role or an admin key.
+- **How:** admin keys are made only on the server's command line (`logbook-server admin key create <username> <name>`), printed once, stored as SHA-256 hashes, prefixed `lba_` so they can't be confused with user keys. `admin key list` and `admin key revoke` likewise. Requests use `Authorization: Bearer <key>`. A separate `fraud_review` OAuth token is user-granted after the app passes verification and its organization application is approved; the server rechecks the user's selected Slack ID for every request. Neither path uses a browser session or a user tracking API key as a credential.
 - **Read-only in V1.** Bans stay in Hackatime. Nothing here changes a user's data.
-- **Every call is audited** (`admin.read`, with the admin, the endpoint and the subject user).
+- **Every call is audited:** admin-key calls write `admin.read`; Fraud Squad OAuth calls write `fraud_api_reads` with the user, app, token, endpoint, parameters, subjects and status.
 - **Endpoints** under `/api/admin/v1/` (shapes in `docs/api/admin.md`). Where Hackatime has the same call, the path, paging and field names match it, so Fraud Squad tools can point at us:
   - Hackatime's own calls, with its methods, parameters and envelopes: `user/info`, `user/info_batch`, `user/heartbeats`, `user/projects`, `user/trust_logs`, `user/get_user_by_email`, `user/search_fuzzy`. Fields we can't fill are `null`; our additions sit under a `logbook` key;
   - `user/devices`: devices, their evidence chains (days sealed, gaps, any conflicting upload refused);
@@ -28,5 +28,5 @@ The strongest objection to client-side trackers is that their numbers are self-r
 ## Consequences
 
 - Fraud Squad can rebuild any counted minute from the evidence itself, and see every case where the server's re-check disagreed with a device.
-- Admin keys are the most powerful credential we issue. They're hashed, revocable, separate from user keys, and every use is logged.
+- Admin keys remain the most powerful credential we issue. They're hashed, revocable, separate from user keys, and every use is logged. The Fraud Squad OAuth path is scoped to read-only investigation, limited to selected Slack IDs, and independently audited.
 - Write actions (for example marking a submission as fraudulent) are left for after the pilot, once Fraud Squad says what they need.

@@ -12,14 +12,23 @@ import (
 // slices. Events outside the window are context only. Minutes come sorted by
 // (minute, project); idle minutes with no project are left out.
 func Compute(in Input) Result {
+	return computeWithRules(in, RulesVersion, 0, 30*time.Second, true)
+}
+
+// ComputeV1 replays the original rules for records created before v2.
+func ComputeV1(in Input) Result {
+	return computeWithRules(in, RulesVersionV1, graceMinutes, presentIdle, false)
+}
+
+func computeWithRules(in Input, version string, grace int, idleThreshold time.Duration, browserNeedsSignal bool) Result {
 	p := prepare(in)
-	res := Result{RulesVersion: RulesVersion, Minutes: []Minute{}}
+	res := Result{RulesVersion: version, Minutes: []Minute{}}
 	if !p.to.After(p.from) {
 		return res
 	}
 	turns := buildTurns(p.ai, p.horizon)
 	markAutomated(turns, p.samples)
-	tl := newTimeline(p, turns)
+	tl := newTimeline(p, turns, grace, idleThreshold, browserNeedsSignal)
 
 	rows := make([][]Minute, tl.n) // per minute, sorted by project
 	for i := tl.first; i < tl.last; i++ {
@@ -86,7 +95,14 @@ func (tl *timeline) label(i int, events []projectEvent) []Minute {
 			Cuts: append([]string{}, cuts...), Flags: []string{}}
 	}
 
-	if tl.recentlyPresent(i) && tl.focusAllowed(i) {
+	// A recent input can cover thinking time during ordinary editing, but it
+	// must not make an agent's whole run look like the person was working.
+	// While an agent is busy, require input in this exact minute.
+	present := tl.recentlyPresent(i)
+	if tl.busy[i] {
+		present = tl.present[i]
+	}
+	if present && tl.focusAllowed(i) {
 		// Split the minute by the person's own signals; only without any,
 		// by every event (an agent's or editor's) that names a project.
 		counts := tl.humanProjects[i]

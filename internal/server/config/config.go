@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -46,7 +47,13 @@ type Config struct {
 	// set by the reverse proxy in front of the server. Enable it only when
 	// such a proxy always overwrites or appends that header.
 	TrustProxy bool `env:"LOGBOOK_TRUST_PROXY" envDefault:"false"`
+
+	// AdminPanelSlackIDs are linked Slack IDs allowed to verify OAuth apps
+	// and decide Fraud Squad applications in the maker Admin panel.
+	AdminPanelSlackIDs []string `env:"LOGBOOK_ADMIN_PANEL_SLACK_IDS" envSeparator:","`
 }
+
+var slackUserID = regexp.MustCompile(`^U[A-Z0-9]{8,12}$`)
 
 // DevWebURL is the web UI's origin in development (the SvelteKit dev server).
 const DevWebURL = "http://localhost:5173"
@@ -104,6 +111,12 @@ func (c Config) EncryptionKeyBytes() ([]byte, error) {
 }
 
 func (c Config) validate() error {
+	for _, id := range c.AdminPanelSlackIDs {
+		id = strings.ToUpper(strings.TrimSpace(id))
+		if id != "" && !slackUserID.MatchString(id) {
+			return errors.New("LOGBOOK_ADMIN_PANEL_SLACK_IDS contains an invalid Slack user ID")
+		}
+	}
 	if _, err := c.EncryptionKeyBytes(); err != nil {
 		return err
 	}

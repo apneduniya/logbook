@@ -4,10 +4,12 @@ Read-only investigation endpoints (ADR 0022). Package: `internal/server/admin` (
 
 ## Auth
 
-- `Authorization: Bearer lba_…`, an admin key. Nothing else is read: no cookie, no `api_key` query parameter, no Basic credentials, no other scheme.
-- Session cookies, user API keys, OAuth access, refresh and client-credentials tokens, revoked keys and keys of a user whose role is no longer `admin` all get `401 {"error": "HTTP Token: Access denied."}` (Hackatime's text) with `WWW-Authenticate: Bearer realm="Logbook admin"`. Failed authentications are limited per client: a burst of 30, refilled at one every two seconds, then `429`. A valid key is never held back by them.
+- `Authorization: Bearer lba_…`, a server-issued admin key, or a user-granted `lbo_…` OAuth token with `fraud_review` from an app approved for Fraud Squad and a user Slack ID selected by that app's approved application. Cookies, query keys, Basic credentials and refresh/client-credentials tokens are never accepted.
+- Admin keys retain their server-admin authorization. Fraud Squad OAuth access is read-only and restricted to the selected Slack IDs; Logbook checks app verification, scope and current membership on each request. Missing or invalid credentials return `401`; a token without Fraud Squad authorization returns `403`.
+- Failed authentications are limited per client: a burst of 30, refilled at one every two seconds, then `429`. A valid credential is never held back by that failed-authentication limit.
 - A key is `lba_` plus 256 random bits in unpadded base64url (47 characters). Only its SHA-256 is stored (`admin_keys`, migration `00010`), with the first 16 characters (`lba_` and 12 more) in clear as its **prefix**: the key is looked up by its prefix and its hash compared in constant time. The key itself is printed once and never stored, logged or audited.
 - Rate limit per key: a burst of 300, refilled at 300 per minute (`429` with `Retry-After`).
+- Fraud Squad OAuth calls use a separate per-user-and-app limit with the same burst/refill budget. Each read is recorded in `fraud_api_reads`, including the user, app, token, requested parameters, target users and response status; admin-key reads remain in `admin.read`.
 - No CORS (`/api/admin/` is on the router's skip list) and `Cache-Control: no-store` on every answer.
 
 ### The command line
@@ -30,7 +32,7 @@ Every request with a live key writes `admin.read` audit rows before anything is 
 
 ### Read-only
 
-No admin endpoint changes user data. The routes read only through `admin.Reads`, whose queries (`store/queries/admin.sql`) are all `SELECT`s, and through the submissions package's `CheckBundle`, `WriteBundle` and `PartRows`, which read. The only writes a request makes are its audit rows and its key's `last_used_at`. Tests check the query file, and that calling every endpoint (writes and unknown paths included) leaves every other table unchanged.
+No admin endpoint changes user data. The routes read only through `admin.Reads`, whose queries (`store/queries/admin.sql`) are all `SELECT`s, and through the submissions package's `CheckBundle`, `WriteBundle` and `PartRows`, which read. The only request writes are the appropriate audit row and, for an admin key, its throttled `last_used_at` update. Tests check the query file and that calls leave every other table unchanged.
 
 ## Hackatime-compatible calls
 

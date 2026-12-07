@@ -34,6 +34,7 @@ type signInIdentity struct {
 	randomSuffix bool
 	displayName  string
 	email        string
+	slackID      string
 }
 
 func signInFromHCA(id hcaIdentity) signInIdentity {
@@ -44,6 +45,7 @@ func signInFromHCA(id hcaIdentity) signInIdentity {
 		randomSuffix: base == fallbackUsername,
 		displayName:  clip(strings.TrimSpace(id.FirstName+" "+id.LastName), maxDisplayName),
 		email:        clip(strings.ToLower(strings.TrimSpace(id.PrimaryEmail)), maxEmail),
+		slackID:      strings.TrimSpace(id.SlackID),
 	}
 }
 
@@ -65,11 +67,11 @@ func (s *Service) upsertUser(ctx context.Context, in signInIdentity) (db.User, e
 	u, err := s.st.GetUserByHCAID(ctx, in.hcaID)
 	switch {
 	case err == nil:
-		if u.DisplayName == in.displayName && u.Email == in.email {
+		if u.DisplayName == in.displayName && u.Email == in.email && u.SlackID == in.slackID {
 			return u, nil
 		}
 		u, err = s.st.UpdateSignInProfile(ctx, db.UpdateSignInProfileParams{
-			ID: u.ID, DisplayName: in.displayName, Email: in.email,
+			ID: u.ID, DisplayName: in.displayName, Email: in.email, SlackID: in.slackID,
 		})
 		if err != nil {
 			return db.User{}, fmt.Errorf("updating user profile: %w", err)
@@ -99,7 +101,7 @@ func (s *Service) upsertUser(ctx context.Context, in signInIdentity) (db.User, e
 			continue
 		}
 		u, err := s.st.InsertSignInUser(ctx, db.InsertSignInUserParams{
-			HcaID: in.hcaID, Username: name, DisplayName: in.displayName, Email: in.email,
+			HcaID: in.hcaID, Username: name, DisplayName: in.displayName, Email: in.email, SlackID: in.slackID,
 		})
 		if isUsernameConflict(err) {
 			continue // lost a race for this name; try the next one

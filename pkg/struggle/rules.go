@@ -22,16 +22,14 @@ const (
 // than losing them on upload.
 const MaxProjectsPerMinute = 8
 
-// Thresholds of rules v1. docs/STRUGGLE-RULES.md explains each one; changing
-// any of them changes credited time, so it needs a new RulesVersion.
+// Legacy v1 thresholds. The v2 settings are passed to newTimeline by
+// Compute; docs/STRUGGLE-RULES.md explains both versions.
 const (
-	// graceMinutes is how many minutes after the last input a person still
-	// counts as engaged (thinking and reading time).
+	// graceMinutes is retained only for v1 replay.
 	graceMinutes = 3
 	// activeSessionWindow is how recent one of the person's own signals (a
-	// human heartbeat, a prompt, a permission answer) must be for browser or
-	// unknown-focus time to count, and how far back a minute looks for a
-	// project.
+	// human heartbeat, a prompt, a permission answer) must be for unknown-focus
+	// time to count, and how far back a minute looks for a project.
 	activeSessionWindow = 15 * time.Minute
 	// turnTimeout ends a turn that has had no events for this long.
 	turnTimeout = 10 * time.Minute
@@ -103,8 +101,7 @@ const (
 	// positionMemory: a heartbeat's line or cursor is compared with the last
 	// human heartbeat on the same file within this long.
 	positionMemory = 30 * time.Minute
-	// presentIdle: a sample with OS idle time below this makes its minute
-	// present.
+	// presentIdle is retained only for v1 replay.
 	presentIdle = 60 * time.Second
 
 	// MaxWindow caps the window Compute evaluates, bounding memory and time.

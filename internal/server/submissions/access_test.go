@@ -136,8 +136,7 @@ func TestAccessIsScoped(t *testing.T) {
 	// The program's members see it in the app's inbox; others don't.
 	for _, u := range []uuid.UUID{w.fiona, w.rita} {
 		got := decode[map[string][]detail](t, w.expect(call{target: "/api/v1/me/apps/" + w.terra.String() + "/submissions", user: u}, http.StatusOK))["submissions"]
-		if len(got) != 1 || got[0].ID != created.ID || got[0].ReviewURL == nil || got[0].User == nil ||
-			(*got[0].User)["username"] != "alice" || got[0].Error != "" {
+		if len(got) != 1 || got[0].ID != created.ID || got[0].ReviewURL == nil || got[0].User != nil || got[0].Error != "" {
 			t.Fatalf("member's inbox = %+v", got)
 		}
 	}
@@ -153,7 +152,7 @@ func TestAccessIsScoped(t *testing.T) {
 		t.Fatalf("terra's list = %+v", got)
 	}
 	one := decode[detail](t, w.expect(call{target: "/api/v1/submissions/" + id, app: w.terra}, http.StatusOK))
-	if one.Packet == nil || one.Packet.Justification == "" || one.User == nil {
+	if one.Packet == nil || one.Packet.Justification == "" || one.User != nil || one.Packet.Trust.AtSubmission != "" {
 		t.Fatalf("terra's submission = %+v", one)
 	}
 	if got := decode[map[string][]detail](t, w.expect(call{target: "/api/v1/submissions", app: other}, http.StatusOK))["submissions"]; len(got) != 0 {

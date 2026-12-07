@@ -42,7 +42,7 @@ Starts sign-in. The UI navigates the browser here; don't call it with `fetch`.
 |---|---|
 | Auth | none |
 | Query | `next` (optional): a same-origin path such as `/projects?range=week` to land on afterwards. Anything else, including absolute URLs, `//host`, backslashes and control characters, is replaced by `/`. |
-| Response | `302` to `https://auth.hackclub.com/oauth/authorize` with `state`, `code_challenge` (S256) and `scope=email name`. Sets a 10-minute `logbook_oauth` cookie (`Path=/auth/`, `HttpOnly`) that holds the state, PKCE verifier and `next`, MAC'd with a key derived from the server key. |
+| Response | `302` to `https://auth.hackclub.com/oauth/authorize` with `state`, `code_challenge` (S256) and `scope=email name slack_id`. The HCA app must allow all requested scopes. Sets a 10-minute `logbook_oauth` cookie (`Path=/auth/`, `HttpOnly`) that holds the state, PKCE verifier and `next`, MAC'd with a key derived from the server key. |
 | Errors | `503` if HCA isn't configured (`LOGBOOK_HCA_CLIENT_ID` unset). `429` if rate-limited. |
 
 ### `GET /auth/callback`
@@ -53,7 +53,7 @@ HCA redirects here. Not for direct use.
 |---|---|
 | Auth | the `logbook_oauth` cookie from `/auth/login` |
 | Query | `code`, `state` (or `error` from HCA) |
-| Success | Creates the user on first sign-in, refreshes name and email on later ones, replaces any existing session on this browser with a new one, writes `auth.login` to the audit log, sets `logbook_session`, and responds `302` to `LOGBOOK_WEB_URL` plus the saved `next` path (default `/`). |
+| Success | Creates the user on first sign-in, refreshes name, email and Slack ID on later ones, replaces any existing session on this browser with a new one, writes `auth.login` to the audit log, sets `logbook_session`, and responds `302` to `LOGBOOK_WEB_URL` plus the saved `next` path (default `/`). |
 | Failure | `302` to `LOGBOOK_WEB_URL` + `/?auth_error=<code>`, with no session: |
 
 | `auth_error` | Meaning |
@@ -94,7 +94,7 @@ This route exists only when `LOGBOOK_DEV_LOGIN=true` **and** `LOGBOOK_BASE_URL` 
 
 ### `GET /api/v1/session`
 
-The signed-in user and the CSRF token. The UI calls this on load to decide whether to show the sign-in button.
+The signed-in user and the CSRF token. The UI calls this on load to decide whether to show the sign-in button. The user object includes `banned` and `ban_reason`; the reason is returned only to the signed-in account holder.
 
 | | |
 |---|---|
@@ -109,6 +109,7 @@ The signed-in user and the CSRF token. The UI calls this on load to decide wheth
     "username": "fiona-hackworth",
     "display_name": "Fiona Hackworth",
     "email": "fiona@example.com",
+    "slack_id": "U00000181",
     "avatar_url": "",
     "timezone": "UTC",
     "profile_public": true,
@@ -116,9 +117,16 @@ The signed-in user and the CSRF token. The UI calls this on load to decide wheth
     "created_at": "2026-11-20T12:00:00Z"
   },
   "csrf_token": "b64url…",
-  "expires_at": "2026-12-20T12:00:00Z"
+  "expires_at": "2026-12-20T12:00:00Z",
+  "admin_panel_access": false
 }
 ```
+
+`slack_id` is returned only in the signed-in user's own session response and is stored on the private account record. If the HCA app has not enabled the `slack_id` scope, this field is an empty string; enable the scope and sign in again to populate it. A Slack ID alone grants no access: maker Admin panel access uses a server-configured list, while Fraud Squad access requires separate app-specific approval and user consent.
+
+`admin_panel_access` is true when the account has the `admin` role or its linked Slack ID is present in `LOGBOOK_ADMIN_PANEL_SLACK_IDS`. It grants access to the maker Admin panel for OAuth app verification and separate Fraud Squad application decisions. Panel access does not add the account to a Fraud Squad member roster or grant it an investigator OAuth scope; each selected investigator must still authorize the approved app.
+
+When `banned` is true, session status and sign-out remain available, but other session-protected endpoints return `403`. The web app sends the signed-in account to `/banned`. API keys and OAuth user tokens are revoked by the admin restriction workflow.
 
 ### `DELETE /api/v1/session`
 

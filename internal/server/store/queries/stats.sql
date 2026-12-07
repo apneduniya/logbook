@@ -9,15 +9,17 @@ SELECT timezone FROM users WHERE id = $1;
 -- One pass over the range, returned as (dimension, key, seconds) rows.
 -- Days are local dates in the given IANA time zone.
 WITH m AS (
-    SELECT project, language, editor, category, label,
+    SELECT project, language, editor, operating_system, category, label,
            (minute AT TIME ZONE sqlc.arg(tz)::text)::date AS day,
+           EXTRACT(ISODOW FROM minute AT TIME ZONE sqlc.arg(tz)::text)::int AS weekday,
+           EXTRACT(HOUR FROM minute AT TIME ZONE sqlc.arg(tz)::text)::int AS hour,
            sum(seconds)::bigint AS seconds
     FROM user_minutes
     WHERE user_id = sqlc.arg(user_id)
       AND minute >= sqlc.arg(from_time)
       AND minute < sqlc.arg(to_time)
       AND (sqlc.narg(project)::text IS NULL OR project = sqlc.narg(project)::text)
-    GROUP BY 1, 2, 3, 4, 5, 6
+    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
 )
 SELECT 'label'::text AS dimension, m.label::text AS key, sum(m.seconds)::bigint AS seconds
 FROM m GROUP BY m.label
@@ -31,11 +33,17 @@ UNION ALL
 SELECT 'editor'::text, m.editor::text, sum(m.seconds)::bigint
 FROM m WHERE m.label = 'you' GROUP BY m.editor
 UNION ALL
+SELECT 'operating_system'::text, m.operating_system::text, sum(m.seconds)::bigint
+FROM m WHERE m.label = 'you' GROUP BY m.operating_system
+UNION ALL
 SELECT 'category'::text, m.category::text, sum(m.seconds)::bigint
 FROM m WHERE m.label = 'you' GROUP BY m.category
 UNION ALL
 SELECT 'day'::text, to_char(m.day, 'YYYY-MM-DD'), sum(m.seconds)::bigint
-FROM m WHERE m.label = 'you' GROUP BY m.day;
+FROM m WHERE m.label = 'you' GROUP BY m.day
+UNION ALL
+SELECT 'rhythm'::text, ((m.weekday - 1) * 24 + m.hour)::text, sum(m.seconds)::bigint
+FROM m WHERE m.label = 'you' GROUP BY m.weekday, m.hour;
 
 -- name: StatsQualifyingDays :many
 -- Local dates on which the user was credited at least min_seconds.
@@ -67,6 +75,57 @@ FROM user_minutes
 WHERE user_id = sqlc.arg(user_id)
   AND (sqlc.narg(project)::text IS NULL OR project = sqlc.narg(project)::text)
 GROUP BY project, language;
+
+-- name: ProjectsSourceTotals :many
+-- Compute the imported share of a project's raw activity. The project page
+-- applies this ratio to the minute-capped total so source amounts still add
+-- up exactly when several projects overlap a minute's 60-second cap.
+WITH intervals AS (
+    SELECT (CASE WHEN heartbeat.project = '' THEN 'Unknown' ELSE heartbeat.project END)::text AS project,
+           heartbeat.source,
+           extract(epoch FROM heartbeat.time -
+               greatest(previous.time, heartbeat.time - interval '2 minutes')) AS seconds
+    FROM heartbeats AS heartbeat
+    CROSS JOIN LATERAL (
+        SELECT prior.time
+        FROM heartbeats AS prior
+        WHERE prior.user_id = heartbeat.user_id
+          AND (prior.time, prior.fields_hash) < (heartbeat.time, heartbeat.fields_hash)
+        ORDER BY prior.time DESC, prior.fields_hash DESC
+        LIMIT 1
+    ) AS previous
+    WHERE heartbeat.user_id = sqlc.arg(user_id)::uuid
+      AND (CASE WHEN heartbeat.project = '' THEN 'Unknown' ELSE heartbeat.project END) = sqlc.arg(project)::text
+      AND heartbeat.time > previous.time
+)
+SELECT project,
+       coalesce(sum(seconds) FILTER (WHERE source = 'import') / nullif(sum(seconds), 0), 0)::float8
+           AS imported_fraction
+FROM intervals
+GROUP BY project;
+
+-- name: ProjectsAllSourceTotals :many
+-- The same source split for every project in one pass, for the dashboard's
+-- project list. Previous heartbeat is global to the user, matching the
+-- per-project query above.
+WITH ordered AS (
+    SELECT (CASE WHEN project = '' THEN 'Unknown' ELSE project END)::text AS project, source, time,
+           lag(time) OVER (ORDER BY time, fields_hash) AS previous_time
+    FROM heartbeats
+    WHERE user_id = sqlc.arg(user_id)::uuid
+), intervals AS (
+    SELECT project, source,
+           extract(epoch FROM time -
+               greatest(previous_time, time - interval '2 minutes')) AS seconds
+    FROM ordered
+    WHERE previous_time IS NOT NULL
+      AND time > previous_time
+)
+SELECT project,
+       coalesce(sum(seconds) FILTER (WHERE source = 'import') / nullif(sum(seconds), 0), 0)::float8
+           AS imported_fraction
+FROM intervals
+GROUP BY project;
 
 -- name: ProjectsSettingsList :many
 SELECT * FROM projects WHERE user_id = $1;
@@ -172,8 +231,20 @@ lm AS (
     GROUP BY c.minute
 ),
 labelled AS (
-    SELECT CASE WHEN lm.has_you THEN 'you' WHEN lm.has_agent THEN 'agent' ELSE 'idle' END AS label
+    SELECT lm.minute,
+           CASE WHEN lm.has_you THEN 'you' WHEN lm.has_agent THEN 'agent' ELSE 'idle' END AS label
     FROM lm
+),
+ai_editor AS (
+    SELECT DISTINCT ON (c.minute) c.minute, c.ai_harness
+    FROM credited_minutes c
+    WHERE c.user_id = sqlc.arg(user_id)
+      AND c.minute >= sqlc.arg(from_time)
+      AND c.minute < sqlc.arg(to_time)
+      AND c.label = 'agent'
+      AND c.ai_harness <> ''
+      AND (sqlc.narg(project)::text IS NULL OR c.project = sqlc.narg(project)::text)
+    ORDER BY c.minute, c.updated_at DESC, c.ai_harness
 )
 SELECT 'credited'::text AS dimension, ''::text AS key, coalesce(sum(cp.seconds), 0)::bigint AS seconds
 FROM cp
@@ -184,11 +255,34 @@ UNION ALL
 SELECT 'day'::text, to_char((cp.minute AT TIME ZONE sqlc.arg(tz)::text)::date, 'YYYY-MM-DD'), sum(cp.seconds)::bigint
 FROM cp GROUP BY (cp.minute AT TIME ZONE sqlc.arg(tz)::text)::date
 UNION ALL
+SELECT 'ai_project'::text, c.project::text, count(DISTINCT c.minute) * 60::bigint
+FROM credited_minutes c
+WHERE c.user_id = sqlc.arg(user_id)
+  AND c.minute >= sqlc.arg(from_time)
+  AND c.minute < sqlc.arg(to_time)
+  AND c.label = 'agent'
+  AND (sqlc.narg(project)::text IS NULL OR c.project = sqlc.narg(project)::text)
+GROUP BY c.project
+UNION ALL
+SELECT 'ai_day'::text,
+       to_char((c.minute AT TIME ZONE sqlc.arg(tz)::text)::date, 'YYYY-MM-DD'),
+       (count(DISTINCT c.minute) * 60)::bigint
+FROM credited_minutes c
+WHERE c.user_id = sqlc.arg(user_id)
+  AND c.minute >= sqlc.arg(from_time)
+  AND c.minute < sqlc.arg(to_time)
+  AND c.label = 'agent'
+  AND (sqlc.narg(project)::text IS NULL OR c.project = sqlc.narg(project)::text)
+GROUP BY (c.minute AT TIME ZONE sqlc.arg(tz)::text)::date
+UNION ALL
 SELECT 'label'::text, labelled.label::text, (count(*) * 60)::bigint
 FROM labelled GROUP BY labelled.label
 UNION ALL
 SELECT 'multi_device'::text, ''::text, count(*)::bigint
-FROM lm WHERE lm.you_devices >= 2;
+FROM lm WHERE lm.you_devices >= 2
+UNION ALL
+SELECT 'ai_editor'::text, ai_editor.ai_harness::text, (count(*) * 60)::bigint
+FROM ai_editor GROUP BY ai_editor.ai_harness;
 
 -- name: StatsUserHasDevices :one
 -- Whether the user has ever registered a device. Without one there is no
@@ -196,14 +290,35 @@ FROM lm WHERE lm.you_devices >= 2;
 SELECT EXISTS (SELECT 1 FROM devices WHERE user_id = $1) AS has_devices;
 
 -- name: ProjectsCreditedTotals :many
--- All-time capped credited seconds per project (ADR 0014), and the last
--- minute any device reported for it.
-SELECT v.project, coalesce(sum(v.seconds), 0)::bigint AS seconds,
-       max(v.minute)::timestamptz AS last_minute
-FROM credited_project_minutes v
-WHERE v.user_id = sqlc.arg(user_id)
-  AND (sqlc.narg(project)::text IS NULL OR v.project = sqlc.narg(project)::text)
-GROUP BY v.project;
+-- All-time human-credit seconds and agent-only minutes per project, plus the
+-- last minute any device reported for it.
+WITH human AS (
+    SELECT v.project, coalesce(sum(v.seconds), 0)::bigint AS seconds,
+           max(v.minute)::timestamptz AS last_minute
+    FROM credited_project_minutes v
+    WHERE v.user_id = sqlc.arg(user_id)
+      AND (sqlc.narg(project)::text IS NULL OR v.project = sqlc.narg(project)::text)
+    GROUP BY v.project
+), ai AS (
+    SELECT c.project, (count(DISTINCT c.minute) * 60)::bigint AS ai_seconds,
+           max(c.minute)::timestamptz AS last_minute
+    FROM credited_minutes c
+    WHERE c.user_id = sqlc.arg(user_id)
+      AND c.label = 'agent'
+      AND (sqlc.narg(project)::text IS NULL OR c.project = sqlc.narg(project)::text)
+    GROUP BY c.project
+), projects AS (
+    SELECT project FROM human
+    UNION
+    SELECT project FROM ai
+)
+SELECT projects.project,
+       coalesce(human.seconds, 0)::bigint AS seconds,
+       coalesce(ai.ai_seconds, 0)::bigint AS ai_seconds,
+       greatest(human.last_minute, ai.last_minute)::timestamptz AS last_minute
+FROM projects
+LEFT JOIN human USING (project)
+LEFT JOIN ai USING (project);
 
 -- name: ProfilePublicCredited :many
 -- Per-project capped credited seconds for a public profile, all time and

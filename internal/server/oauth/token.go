@@ -222,7 +222,17 @@ func grantCovers(ctx context.Context, q *db.Queries, user, appID uuid.UUID, scop
 	if err != nil {
 		return false, fmt.Errorf("reading grant: %w", err)
 	}
-	return covers(g.Scopes, scopes), nil
+	if !covers(g.Scopes, scopes) {
+		return false, nil
+	}
+	if slices.Contains(scopes, ScopeFraudReview) {
+		allowed, err := q.FraudMemberAllowed(ctx, db.FraudMemberAllowedParams{AppID: appID, UserID: user})
+		if err != nil {
+			return false, fmt.Errorf("checking Fraud Squad membership: %w", err)
+		}
+		return allowed, nil
+	}
+	return true, nil
 }
 
 // refresh redeems a refresh token (RFC 6749 §6): the old access and refresh

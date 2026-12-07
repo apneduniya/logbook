@@ -7,11 +7,11 @@ SELECT count(*) FROM oauth_apps WHERE owner_id = $1 AND deleted_at IS NULL;
 
 -- name: OAuthAppInsert :one
 -- Returns no row when the slug is taken (by any app, deleted ones included).
-INSERT INTO oauth_apps (owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash,
+INSERT INTO oauth_apps (owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, scopes,
                         secret_rotated_at, created_at, updated_at)
 VALUES (sqlc.arg(owner_id), sqlc.arg(name), sqlc.arg(slug), sqlc.arg(redirect_uris)::text[],
         sqlc.arg(homepage_url), sqlc.arg(public), sqlc.narg(secret_hash),
-        sqlc.narg(secret_rotated_at)::timestamptz, sqlc.arg(created_at), sqlc.arg(created_at))
+        sqlc.arg(scopes)::text[], sqlc.narg(secret_rotated_at)::timestamptz, sqlc.arg(created_at), sqlc.arg(created_at))
 ON CONFLICT (slug) DO NOTHING
 RETURNING *;
 
@@ -41,6 +41,98 @@ JOIN users o ON o.id = a.owner_id
 WHERE a.deleted_at IS NULL
 ORDER BY a.created_at DESC, a.id;
 
+-- name: OAuthAppReviewQueue :many
+SELECT a.id, a.name, a.slug, a.homepage_url, a.redirect_uris, a.scopes,
+       a.created_at, a.verification_status, a.verification_note,
+       u.username AS owner_username, u.email AS owner_email
+FROM oauth_apps a
+JOIN users u ON u.id = a.owner_id
+WHERE a.deleted_at IS NULL AND a.verification_status = 'pending'
+ORDER BY a.created_at, a.id;
+
+-- name: OAuthAppSetVerification :one
+UPDATE oauth_apps
+SET verification_status = sqlc.arg(status), verification_note = sqlc.arg(note),
+    verified_by = sqlc.narg(reviewer_id),
+    verified_at = CASE WHEN sqlc.arg(status) = 'verified' THEN sqlc.arg(reviewed_at)::timestamptz ELSE NULL END,
+    updated_at = sqlc.arg(reviewed_at)::timestamptz
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL AND verification_status = 'pending'
+RETURNING *;
+
+-- name: OAuthAppRequestVerification :one
+UPDATE oauth_apps
+SET verification_status = 'pending', verification_note = '', verified_by = NULL,
+    verified_at = NULL, updated_at = sqlc.arg(requested_at)::timestamptz
+WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
+  AND verification_status IN ('unverified', 'rejected')
+RETURNING *;
+
+-- name: OAuthAppGrantFraudReview :exec
+UPDATE oauth_apps
+SET scopes = CASE WHEN scopes @> ARRAY['fraud_review']::text[] THEN scopes
+                  ELSE array_append(scopes, 'fraud_review') END,
+    updated_at = sqlc.arg(updated_at)::timestamptz
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
+
+-- name: OAuthAppRevokeFraudReview :exec
+UPDATE oauth_apps
+SET scopes = array_remove(scopes, 'fraud_review'), updated_at = sqlc.arg(updated_at)::timestamptz
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
+
+-- name: FraudApplicationInsert :one
+INSERT INTO fraud_squad_applications (app_id, organization, purpose, requested_slack_ids, submitted_by, created_at)
+VALUES (sqlc.arg(app_id), sqlc.arg(organization), sqlc.arg(purpose), sqlc.arg(slack_ids)::text[],
+        sqlc.arg(submitted_by), sqlc.arg(created_at))
+RETURNING *;
+
+-- name: FraudApplicationsForReview :many
+SELECT f.*, a.name AS app_name, a.slug AS app_slug, u.username AS applicant_username,
+       u.email AS applicant_email
+FROM fraud_squad_applications f
+JOIN oauth_apps a ON a.id = f.app_id
+JOIN users u ON u.id = f.submitted_by
+WHERE f.status = 'pending' AND a.deleted_at IS NULL
+ORDER BY f.created_at, f.id;
+
+-- name: FraudApplicationForOwner :one
+SELECT f.* FROM fraud_squad_applications f
+JOIN oauth_apps a ON a.id = f.app_id
+JOIN app_members m ON m.app_id = a.id AND m.user_id = sqlc.arg(user_id) AND m.role = 'owner'
+WHERE f.app_id = sqlc.arg(app_id) AND a.deleted_at IS NULL
+ORDER BY f.created_at DESC LIMIT 1;
+
+-- name: FraudApplicationSetDecision :one
+UPDATE fraud_squad_applications
+SET status = sqlc.arg(status), decision_note = sqlc.arg(note),
+    reviewed_by = sqlc.arg(reviewer_id), reviewed_at = sqlc.arg(reviewed_at)
+WHERE id = sqlc.arg(id) AND status = 'pending'
+RETURNING *;
+
+-- name: FraudMembersDeleteApp :exec
+DELETE FROM fraud_squad_members WHERE app_id = $1;
+
+-- name: FraudMemberInsert :exec
+INSERT INTO fraud_squad_members (app_id, slack_id, application_id, added_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (app_id, slack_id) DO UPDATE
+SET application_id = EXCLUDED.application_id, added_at = EXCLUDED.added_at;
+
+-- name: FraudMemberAllowed :one
+SELECT EXISTS (
+    SELECT 1 FROM fraud_squad_members f
+    JOIN users u ON u.id = sqlc.arg(user_id) AND u.slack_id = f.slack_id
+    WHERE f.app_id = sqlc.arg(app_id)
+);
+
+-- name: FraudMembersForApp :many
+SELECT slack_id, added_at FROM fraud_squad_members WHERE app_id = $1 ORDER BY slack_id;
+
+-- name: FraudAPIReadInsert :exec
+INSERT INTO fraud_api_reads (actor_user_id, oauth_app_id, oauth_token_id, method, path, params, subjects, status)
+VALUES (sqlc.arg(actor_user_id), sqlc.arg(oauth_app_id), sqlc.arg(oauth_token_id),
+        sqlc.arg(method), sqlc.arg(path), sqlc.arg(params)::jsonb,
+        sqlc.arg(subjects)::uuid[], sqlc.arg(status));
+
 -- name: OAuthAppLockOwned :one
 -- Locks a live app owned by owner_id against other changes to it for the
 -- rest of the transaction. FOR NO KEY UPDATE, not FOR UPDATE: a token
@@ -54,6 +146,8 @@ FOR NO KEY UPDATE;
 UPDATE oauth_apps
 SET name = sqlc.arg(name), redirect_uris = sqlc.arg(redirect_uris)::text[],
     homepage_url = sqlc.arg(homepage_url), public = sqlc.arg(public),
+    scopes = array_remove(scopes, 'fraud_review'),
+    verification_status = 'unverified', verification_note = '', verified_by = NULL, verified_at = NULL,
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 RETURNING *;
@@ -86,7 +180,8 @@ ON CONFLICT (app_id, user_id) DO NOTHING;
 
 -- name: AppMembers :many
 -- An app's members, owner first, then reviewers in the order they were added.
-SELECT u.id AS user_id, u.username, m.role, m.created_at, a.username AS added_by_username
+SELECT u.id AS user_id, u.username, m.role, m.created_at, a.username AS added_by_username,
+       u.slack_id
 FROM app_members m
 JOIN users u ON u.id = m.user_id
 LEFT JOIN users a ON a.id = m.added_by
@@ -210,7 +305,39 @@ FROM oauth_tokens t
 JOIN oauth_apps a ON a.id = t.app_id AND a.deleted_at IS NULL
 LEFT JOIN users u ON u.id = t.user_id
 WHERE t.access_hash = sqlc.arg(access_hash) AND t.revoked_at IS NULL
-  AND t.expires_at > sqlc.arg(now)::timestamptz;
+  AND t.expires_at > sqlc.arg(now)::timestamptz
+  AND (t.user_id IS NULL OR u.banned_at IS NULL);
+
+-- name: OAuthTokensRevokeUser :execrows
+UPDATE oauth_tokens SET revoked_at = sqlc.arg(revoked_at)::timestamptz
+WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
+
+-- name: OAuthCodesBurnForUser :execrows
+UPDATE oauth_codes SET used_at = sqlc.arg(used_at)::timestamptz
+WHERE user_id = sqlc.arg(user_id) AND used_at IS NULL;
+
+-- name: IntegrityReportsForReview :many
+SELECT r.id, r.submission_id, r.user_id, r.mismatch_minutes, r.finding, r.created_at,
+       s.project, u.username::text AS username, u.slack_id
+FROM integrity_reports r
+JOIN submissions s ON s.id = r.submission_id
+JOIN users u ON u.id = r.user_id
+WHERE r.status = 'open'
+ORDER BY r.created_at, r.id;
+
+-- name: IntegrityReportDismiss :one
+UPDATE integrity_reports
+SET status = 'dismissed', reviewer_note = sqlc.arg(reviewer_note),
+    reviewed_by = sqlc.arg(reviewed_by), reviewed_at = sqlc.arg(reviewed_at)::timestamptz
+WHERE id = sqlc.arg(id) AND status = 'open'
+RETURNING id, user_id;
+
+-- name: IntegrityReportSetBanned :one
+UPDATE integrity_reports
+SET status = 'ban_applied', reviewer_note = sqlc.arg(reviewer_note),
+    reviewed_by = sqlc.arg(reviewed_by), reviewed_at = sqlc.arg(reviewed_at)::timestamptz
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND status = 'open'
+RETURNING id, user_id;
 
 -- name: OAuthTokenOwnerByRefresh :one
 -- The app, user and family of a refresh token, read without a lock so the

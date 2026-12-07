@@ -34,7 +34,7 @@ func TestGolden(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(path), ".json")
 		t.Run(name, func(t *testing.T) {
 			f := loadFixture(t, path)
-			got := renderResult(Compute(expandFixture(t, f)))
+			got := renderResult(ComputeV1(expandFixture(t, f)))
 			golden := strings.TrimSuffix(path, ".json") + ".golden"
 			if *update {
 				if err := os.WriteFile(golden, []byte(got), 0o600); err != nil {

@@ -190,7 +190,8 @@ func recompute(ctx context.Context, q *db.Queries, userID uuid.UUID, windows []r
 	hbs := make([]rollup.Heartbeat, len(stored))
 	for i, h := range stored {
 		hbs[i] = rollup.Heartbeat{Time: h.Time, Key: rollup.Key{
-			Project: h.Project, Language: h.Language, Editor: h.Editor, Category: h.Category,
+			Project: h.Project, Language: h.Language, Editor: h.Editor,
+			OperatingSystem: h.OperatingSystem, Category: h.Category,
 		}}
 	}
 	rows := rollup.Compute(hbs, windows)
@@ -203,12 +204,14 @@ func recompute(ctx context.Context, q *db.Queries, userID uuid.UUID, windows []r
 		Projects:     make([]string, len(rows)),
 		Languages:    make([]string, len(rows)),
 		Editors:      make([]string, len(rows)),
+		OperatingSystems: make([]string, len(rows)),
 		Categories:   make([]string, len(rows)),
 		Seconds:      make([]int16, len(rows)),
 	}
 	for i, r := range rows {
 		p.Minutes[i], p.Seconds[i] = r.Minute, r.Seconds
-		p.Projects[i], p.Languages[i], p.Editors[i], p.Categories[i] = r.Key.Project, r.Key.Language, r.Key.Editor, r.Key.Category
+		p.Projects[i], p.Languages[i], p.Editors[i] = r.Key.Project, r.Key.Language, r.Key.Editor
+		p.OperatingSystems[i], p.Categories[i] = r.Key.OperatingSystem, r.Key.Category
 	}
 	if err := q.ReplaceUserMinutes(ctx, p); err != nil {
 		return fmt.Errorf("replacing user minutes: %w", err)

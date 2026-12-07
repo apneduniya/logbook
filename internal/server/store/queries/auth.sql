@@ -1,17 +1,18 @@
 -- name: InsertSignInUser :one
 -- Creates a user on first sign-in. A concurrent first sign-in of the same
 -- identity updates the profile instead of failing.
-INSERT INTO users (hca_id, username, display_name, email)
-VALUES ($1, $2, $3, $4)
+INSERT INTO users (hca_id, username, display_name, email, slack_id)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (hca_id) DO UPDATE
     SET display_name = EXCLUDED.display_name,
         email        = EXCLUDED.email,
+        slack_id     = EXCLUDED.slack_id,
         updated_at   = now()
 RETURNING *;
 
 -- name: UpdateSignInProfile :one
 UPDATE users
-SET display_name = $2, email = $3, updated_at = now()
+SET display_name = $2, email = $3, slack_id = $4, updated_at = now()
 WHERE id = $1
 RETURNING *;
 
@@ -27,7 +28,7 @@ VALUES ($1, $2, $3, $4, $5, $4);
 
 -- name: GetActiveSession :one
 SELECT s.id_hash, s.user_id, s.csrf_token, s.expires_at, s.last_seen_at,
-       u.username, u.role
+       u.username, u.role, u.slack_id, coalesce((u.banned_at IS NOT NULL), false)::boolean AS banned
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.id_hash = $1 AND s.expires_at > $2;
@@ -66,7 +67,7 @@ RETURNING *;
 SELECT k.id, k.user_id, k.last_used_at, u.username, u.role
 FROM api_keys k
 JOIN users u ON u.id = k.user_id
-WHERE k.key_hash = $1 AND k.revoked_at IS NULL;
+WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.banned_at IS NULL;
 
 -- name: TouchAPIKey :exec
 UPDATE api_keys

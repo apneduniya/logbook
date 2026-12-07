@@ -231,6 +231,20 @@ UPDATE submissions SET
     verified_at      = sqlc.arg(verified_at)::timestamptz
 WHERE id = sqlc.arg(id);
 
+-- name: SubmissionIntegrityReportCreate :exec
+-- One report per submission. A newer packet version reopens a dismissed
+-- report; checking the same packet never creates repeat inbox noise.
+INSERT INTO integrity_reports (submission_id, user_id, parts_version, mismatch_minutes, finding, created_at)
+VALUES (sqlc.arg(submission_id), sqlc.arg(user_id), sqlc.arg(parts_version),
+        sqlc.arg(mismatch_minutes), sqlc.arg(finding), sqlc.arg(created_at)::timestamptz)
+ON CONFLICT (submission_id) DO UPDATE
+SET parts_version = EXCLUDED.parts_version,
+    mismatch_minutes = EXCLUDED.mismatch_minutes,
+    finding = EXCLUDED.finding,
+    status = 'open', reviewer_note = '', reviewed_by = NULL, reviewed_at = NULL,
+    created_at = EXCLUDED.created_at
+WHERE integrity_reports.parts_version < EXCLUDED.parts_version;
+
 -- name: SubmissionSetFailed :exec
 UPDATE submissions SET
     status           = 'failed',

@@ -102,7 +102,8 @@ func TestDecisionRules(t *testing.T) {
 }
 
 // A submitter banned on Hackatime after submitting can only be rejected;
-// the decision refreshes a stale trust level first.
+// the decision refreshes a stale trust level first, without exposing it to
+// ordinary reviewers.
 func TestDecisionWhenBannedNow(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -120,10 +121,10 @@ func TestDecisionWhenBannedNow(t *testing.T) {
 	w.decide(w.rita, token, fmt.Sprintf(`{"value": "adjusted", "approved_seconds": %d, "reason": "x"}`, counted-1), http.StatusConflict)
 	w.decide(w.rita, token, `{"value": "rejected", "reason": "banned on Hackatime"}`, http.StatusOK)
 
-	// The review page shows the level now, masked, with when it was read.
+	// The ordinary review response does not reveal trust details.
 	r := decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if r.Packet.Trust.AtSubmission != "green" || r.Packet.Trust.Now != "red" || !r.Packet.Trust.CheckedAt.Equal(now) {
-		t.Fatalf("trust = %+v", r.Packet.Trust)
+	if r.Packet.Trust.AtSubmission != "" || r.Packet.Trust.Now != "" || r.Packet.Trust.CheckedAt != nil {
+		t.Fatalf("anonymous review included trust = %+v", r.Packet.Trust)
 	}
 }
 
@@ -180,8 +181,8 @@ func TestDecisionOnAStalePacket(t *testing.T) {
 }
 
 // A submitter who was linked at submission and unlinked Hackatime since
-// can't be approved: a ban can no longer be checked. The review page says
-// they aren't linked now; rejecting is still allowed.
+// can't be approved: a ban can no longer be checked. The response stays
+// generic; rejecting is still allowed.
 func TestDecisionAfterUnlinking(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -190,11 +191,11 @@ func TestDecisionAfterUnlinking(t *testing.T) {
 	w.exec(`DELETE FROM hackatime_links WHERE user_id = $1`, w.alice)
 
 	r := decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if tr := r.Packet.Trust; !tr.HackatimeLinked || tr.HackatimeLinkedNow == nil || *tr.HackatimeLinkedNow {
-		t.Fatalf("trust = %+v", tr)
+	if tr := r.Packet.Trust; tr.HackatimeLinked || tr.AtSubmission != "" || tr.HackatimeLinkedNow != nil {
+		t.Fatalf("anonymous review included trust = %+v", tr)
 	}
 	body := w.decide(w.rita, token, `{"value": "approved"}`, http.StatusConflict)
-	if !strings.Contains(string(body), "unlinked Hackatime") {
+	if !strings.Contains(string(body), "current eligibility checks") || strings.Contains(string(body), "Hackatime") {
 		t.Fatalf("refusal = %s", body)
 	}
 	w.decide(w.rita, token, fmt.Sprintf(`{"value": "adjusted", "approved_seconds": %d, "reason": "x"}`, w.counted(created.ID)-1),

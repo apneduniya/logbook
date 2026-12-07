@@ -43,7 +43,8 @@ func (q *Queries) AppMemberInsert(ctx context.Context, arg AppMemberInsertParams
 }
 
 const appMembers = `-- name: AppMembers :many
-SELECT u.id AS user_id, u.username, m.role, m.created_at, a.username AS added_by_username
+SELECT u.id AS user_id, u.username, m.role, m.created_at, a.username AS added_by_username,
+       u.slack_id
 FROM app_members m
 JOIN users u ON u.id = m.user_id
 LEFT JOIN users a ON a.id = m.added_by
@@ -57,6 +58,7 @@ type AppMembersRow struct {
 	Role            string
 	CreatedAt       time.Time
 	AddedByUsername pgtype.Text
+	SlackID         string
 }
 
 // An app's members, owner first, then reviewers in the order they were added.
@@ -75,6 +77,7 @@ func (q *Queries) AppMembers(ctx context.Context, appID uuid.UUID) ([]AppMembers
 			&i.Role,
 			&i.CreatedAt,
 			&i.AddedByUsername,
+			&i.SlackID,
 		); err != nil {
 			return nil, err
 		}
@@ -116,27 +119,443 @@ func (q *Queries) AppReviewerDelete(ctx context.Context, arg AppReviewerDeletePa
 	return user_id, err
 }
 
+const fraudAPIReadInsert = `-- name: FraudAPIReadInsert :exec
+INSERT INTO fraud_api_reads (actor_user_id, oauth_app_id, oauth_token_id, method, path, params, subjects, status)
+VALUES ($1, $2, $3,
+        $4, $5, $6::jsonb,
+        $7::uuid[], $8)
+`
+
+type FraudAPIReadInsertParams struct {
+	ActorUserID  pgtype.UUID
+	OauthAppID   uuid.UUID
+	OauthTokenID uuid.UUID
+	Method       string
+	Path         string
+	Params       []byte
+	Subjects     []uuid.UUID
+	Status       int32
+}
+
+func (q *Queries) FraudAPIReadInsert(ctx context.Context, arg FraudAPIReadInsertParams) error {
+	_, err := q.db.Exec(ctx, fraudAPIReadInsert,
+		arg.ActorUserID,
+		arg.OauthAppID,
+		arg.OauthTokenID,
+		arg.Method,
+		arg.Path,
+		arg.Params,
+		arg.Subjects,
+		arg.Status,
+	)
+	return err
+}
+
+const fraudApplicationForOwner = `-- name: FraudApplicationForOwner :one
+SELECT f.id, f.app_id, f.organization, f.purpose, f.requested_slack_ids, f.submitted_by, f.status, f.decision_note, f.reviewed_by, f.created_at, f.reviewed_at FROM fraud_squad_applications f
+JOIN oauth_apps a ON a.id = f.app_id
+JOIN app_members m ON m.app_id = a.id AND m.user_id = $1 AND m.role = 'owner'
+WHERE f.app_id = $2 AND a.deleted_at IS NULL
+ORDER BY f.created_at DESC LIMIT 1
+`
+
+type FraudApplicationForOwnerParams struct {
+	UserID uuid.UUID
+	AppID  uuid.UUID
+}
+
+func (q *Queries) FraudApplicationForOwner(ctx context.Context, arg FraudApplicationForOwnerParams) (FraudSquadApplication, error) {
+	row := q.db.QueryRow(ctx, fraudApplicationForOwner, arg.UserID, arg.AppID)
+	var i FraudSquadApplication
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Organization,
+		&i.Purpose,
+		&i.RequestedSlackIds,
+		&i.SubmittedBy,
+		&i.Status,
+		&i.DecisionNote,
+		&i.ReviewedBy,
+		&i.CreatedAt,
+		&i.ReviewedAt,
+	)
+	return i, err
+}
+
+const fraudApplicationInsert = `-- name: FraudApplicationInsert :one
+INSERT INTO fraud_squad_applications (app_id, organization, purpose, requested_slack_ids, submitted_by, created_at)
+VALUES ($1, $2, $3, $4::text[],
+        $5, $6)
+RETURNING id, app_id, organization, purpose, requested_slack_ids, submitted_by, status, decision_note, reviewed_by, created_at, reviewed_at
+`
+
+type FraudApplicationInsertParams struct {
+	AppID        uuid.UUID
+	Organization string
+	Purpose      string
+	SlackIds     []string
+	SubmittedBy  uuid.UUID
+	CreatedAt    time.Time
+}
+
+func (q *Queries) FraudApplicationInsert(ctx context.Context, arg FraudApplicationInsertParams) (FraudSquadApplication, error) {
+	row := q.db.QueryRow(ctx, fraudApplicationInsert,
+		arg.AppID,
+		arg.Organization,
+		arg.Purpose,
+		arg.SlackIds,
+		arg.SubmittedBy,
+		arg.CreatedAt,
+	)
+	var i FraudSquadApplication
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Organization,
+		&i.Purpose,
+		&i.RequestedSlackIds,
+		&i.SubmittedBy,
+		&i.Status,
+		&i.DecisionNote,
+		&i.ReviewedBy,
+		&i.CreatedAt,
+		&i.ReviewedAt,
+	)
+	return i, err
+}
+
+const fraudApplicationSetDecision = `-- name: FraudApplicationSetDecision :one
+UPDATE fraud_squad_applications
+SET status = $1, decision_note = $2,
+    reviewed_by = $3, reviewed_at = $4
+WHERE id = $5 AND status = 'pending'
+RETURNING id, app_id, organization, purpose, requested_slack_ids, submitted_by, status, decision_note, reviewed_by, created_at, reviewed_at
+`
+
+type FraudApplicationSetDecisionParams struct {
+	Status     string
+	Note       string
+	ReviewerID pgtype.UUID
+	ReviewedAt *time.Time
+	ID         uuid.UUID
+}
+
+func (q *Queries) FraudApplicationSetDecision(ctx context.Context, arg FraudApplicationSetDecisionParams) (FraudSquadApplication, error) {
+	row := q.db.QueryRow(ctx, fraudApplicationSetDecision,
+		arg.Status,
+		arg.Note,
+		arg.ReviewerID,
+		arg.ReviewedAt,
+		arg.ID,
+	)
+	var i FraudSquadApplication
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Organization,
+		&i.Purpose,
+		&i.RequestedSlackIds,
+		&i.SubmittedBy,
+		&i.Status,
+		&i.DecisionNote,
+		&i.ReviewedBy,
+		&i.CreatedAt,
+		&i.ReviewedAt,
+	)
+	return i, err
+}
+
+const fraudApplicationsForReview = `-- name: FraudApplicationsForReview :many
+SELECT f.id, f.app_id, f.organization, f.purpose, f.requested_slack_ids, f.submitted_by, f.status, f.decision_note, f.reviewed_by, f.created_at, f.reviewed_at, a.name AS app_name, a.slug AS app_slug, u.username AS applicant_username,
+       u.email AS applicant_email
+FROM fraud_squad_applications f
+JOIN oauth_apps a ON a.id = f.app_id
+JOIN users u ON u.id = f.submitted_by
+WHERE f.status = 'pending' AND a.deleted_at IS NULL
+ORDER BY f.created_at, f.id
+`
+
+type FraudApplicationsForReviewRow struct {
+	ID                uuid.UUID
+	AppID             uuid.UUID
+	Organization      string
+	Purpose           string
+	RequestedSlackIds []string
+	SubmittedBy       uuid.UUID
+	Status            string
+	DecisionNote      string
+	ReviewedBy        pgtype.UUID
+	CreatedAt         time.Time
+	ReviewedAt        *time.Time
+	AppName           string
+	AppSlug           string
+	ApplicantUsername string
+	ApplicantEmail    string
+}
+
+func (q *Queries) FraudApplicationsForReview(ctx context.Context) ([]FraudApplicationsForReviewRow, error) {
+	rows, err := q.db.Query(ctx, fraudApplicationsForReview)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FraudApplicationsForReviewRow{}
+	for rows.Next() {
+		var i FraudApplicationsForReviewRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.Organization,
+			&i.Purpose,
+			&i.RequestedSlackIds,
+			&i.SubmittedBy,
+			&i.Status,
+			&i.DecisionNote,
+			&i.ReviewedBy,
+			&i.CreatedAt,
+			&i.ReviewedAt,
+			&i.AppName,
+			&i.AppSlug,
+			&i.ApplicantUsername,
+			&i.ApplicantEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const fraudMemberAllowed = `-- name: FraudMemberAllowed :one
+SELECT EXISTS (
+    SELECT 1 FROM fraud_squad_members f
+    JOIN users u ON u.id = $1 AND u.slack_id = f.slack_id
+    WHERE f.app_id = $2
+)
+`
+
+type FraudMemberAllowedParams struct {
+	UserID uuid.UUID
+	AppID  uuid.UUID
+}
+
+func (q *Queries) FraudMemberAllowed(ctx context.Context, arg FraudMemberAllowedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, fraudMemberAllowed, arg.UserID, arg.AppID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const fraudMemberInsert = `-- name: FraudMemberInsert :exec
+INSERT INTO fraud_squad_members (app_id, slack_id, application_id, added_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (app_id, slack_id) DO UPDATE
+SET application_id = EXCLUDED.application_id, added_at = EXCLUDED.added_at
+`
+
+type FraudMemberInsertParams struct {
+	AppID         uuid.UUID
+	SlackID       string
+	ApplicationID uuid.UUID
+	AddedAt       time.Time
+}
+
+func (q *Queries) FraudMemberInsert(ctx context.Context, arg FraudMemberInsertParams) error {
+	_, err := q.db.Exec(ctx, fraudMemberInsert,
+		arg.AppID,
+		arg.SlackID,
+		arg.ApplicationID,
+		arg.AddedAt,
+	)
+	return err
+}
+
+const fraudMembersDeleteApp = `-- name: FraudMembersDeleteApp :exec
+DELETE FROM fraud_squad_members WHERE app_id = $1
+`
+
+func (q *Queries) FraudMembersDeleteApp(ctx context.Context, appID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, fraudMembersDeleteApp, appID)
+	return err
+}
+
+const fraudMembersForApp = `-- name: FraudMembersForApp :many
+SELECT slack_id, added_at FROM fraud_squad_members WHERE app_id = $1 ORDER BY slack_id
+`
+
+type FraudMembersForAppRow struct {
+	SlackID string
+	AddedAt time.Time
+}
+
+func (q *Queries) FraudMembersForApp(ctx context.Context, appID uuid.UUID) ([]FraudMembersForAppRow, error) {
+	rows, err := q.db.Query(ctx, fraudMembersForApp, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FraudMembersForAppRow{}
+	for rows.Next() {
+		var i FraudMembersForAppRow
+		if err := rows.Scan(&i.SlackID, &i.AddedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const integrityReportDismiss = `-- name: IntegrityReportDismiss :one
+UPDATE integrity_reports
+SET status = 'dismissed', reviewer_note = $1,
+    reviewed_by = $2, reviewed_at = $3::timestamptz
+WHERE id = $4 AND status = 'open'
+RETURNING id, user_id
+`
+
+type IntegrityReportDismissParams struct {
+	ReviewerNote string
+	ReviewedBy   pgtype.UUID
+	ReviewedAt   time.Time
+	ID           uuid.UUID
+}
+
+type IntegrityReportDismissRow struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) IntegrityReportDismiss(ctx context.Context, arg IntegrityReportDismissParams) (IntegrityReportDismissRow, error) {
+	row := q.db.QueryRow(ctx, integrityReportDismiss,
+		arg.ReviewerNote,
+		arg.ReviewedBy,
+		arg.ReviewedAt,
+		arg.ID,
+	)
+	var i IntegrityReportDismissRow
+	err := row.Scan(&i.ID, &i.UserID)
+	return i, err
+}
+
+const integrityReportSetBanned = `-- name: IntegrityReportSetBanned :one
+UPDATE integrity_reports
+SET status = 'ban_applied', reviewer_note = $1,
+    reviewed_by = $2, reviewed_at = $3::timestamptz
+WHERE id = $4 AND user_id = $5 AND status = 'open'
+RETURNING id, user_id
+`
+
+type IntegrityReportSetBannedParams struct {
+	ReviewerNote string
+	ReviewedBy   pgtype.UUID
+	ReviewedAt   time.Time
+	ID           uuid.UUID
+	UserID       uuid.UUID
+}
+
+type IntegrityReportSetBannedRow struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) IntegrityReportSetBanned(ctx context.Context, arg IntegrityReportSetBannedParams) (IntegrityReportSetBannedRow, error) {
+	row := q.db.QueryRow(ctx, integrityReportSetBanned,
+		arg.ReviewerNote,
+		arg.ReviewedBy,
+		arg.ReviewedAt,
+		arg.ID,
+		arg.UserID,
+	)
+	var i IntegrityReportSetBannedRow
+	err := row.Scan(&i.ID, &i.UserID)
+	return i, err
+}
+
+const integrityReportsForReview = `-- name: IntegrityReportsForReview :many
+SELECT r.id, r.submission_id, r.user_id, r.mismatch_minutes, r.finding, r.created_at,
+       s.project, u.username::text AS username, u.slack_id
+FROM integrity_reports r
+JOIN submissions s ON s.id = r.submission_id
+JOIN users u ON u.id = r.user_id
+WHERE r.status = 'open'
+ORDER BY r.created_at, r.id
+`
+
+type IntegrityReportsForReviewRow struct {
+	ID              uuid.UUID
+	SubmissionID    uuid.UUID
+	UserID          uuid.UUID
+	MismatchMinutes int32
+	Finding         string
+	CreatedAt       time.Time
+	Project         string
+	Username        string
+	SlackID         string
+}
+
+func (q *Queries) IntegrityReportsForReview(ctx context.Context) ([]IntegrityReportsForReviewRow, error) {
+	rows, err := q.db.Query(ctx, integrityReportsForReview)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IntegrityReportsForReviewRow{}
+	for rows.Next() {
+		var i IntegrityReportsForReviewRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubmissionID,
+			&i.UserID,
+			&i.MismatchMinutes,
+			&i.Finding,
+			&i.CreatedAt,
+			&i.Project,
+			&i.Username,
+			&i.SlackID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const oAuthAppByID = `-- name: OAuthAppByID :one
-SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, u.username AS owner_username
+SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, u.username AS owner_username
 FROM oauth_apps a
 JOIN users u ON u.id = a.owner_id
 WHERE a.id = $1 AND a.deleted_at IS NULL
 `
 
 type OAuthAppByIDRow struct {
-	ID              uuid.UUID
-	OwnerID         uuid.UUID
-	Name            string
-	Slug            string
-	RedirectUris    []string
-	HomepageUrl     string
-	Public          bool
-	SecretHash      []byte
-	SecretRotatedAt *time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	DeletedAt       *time.Time
-	OwnerUsername   string
+	ID                 uuid.UUID
+	OwnerID            uuid.UUID
+	Name               string
+	Slug               string
+	RedirectUris       []string
+	HomepageUrl        string
+	Public             bool
+	SecretHash         []byte
+	SecretRotatedAt    *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DeletedAt          *time.Time
+	Scopes             []string
+	VerificationStatus string
+	VerificationNote   string
+	VerifiedBy         pgtype.UUID
+	VerifiedAt         *time.Time
+	OwnerUsername      string
 }
 
 // A live app with its owner's username, for client authentication and
@@ -157,6 +576,11 @@ func (q *Queries) OAuthAppByID(ctx context.Context, id uuid.UUID) (OAuthAppByIDR
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
 		&i.OwnerUsername,
 	)
 	return i, err
@@ -181,7 +605,7 @@ const oAuthAppDelete = `-- name: OAuthAppDelete :one
 UPDATE oauth_apps
 SET deleted_at = $1::timestamptz, public = false, updated_at = $1::timestamptz
 WHERE id = $2 AND owner_id = $3 AND deleted_at IS NULL
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
 `
 
 type OAuthAppDeleteParams struct {
@@ -206,12 +630,17 @@ func (q *Queries) OAuthAppDelete(ctx context.Context, arg OAuthAppDeleteParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
 
 const oAuthAppForMember = `-- name: OAuthAppForMember :one
-SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, m.role, o.username AS owner_username
+SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, m.role, o.username AS owner_username
 FROM oauth_apps a
 JOIN app_members m ON m.app_id = a.id AND m.user_id = $1
 JOIN users o ON o.id = a.owner_id
@@ -224,20 +653,25 @@ type OAuthAppForMemberParams struct {
 }
 
 type OAuthAppForMemberRow struct {
-	ID              uuid.UUID
-	OwnerID         uuid.UUID
-	Name            string
-	Slug            string
-	RedirectUris    []string
-	HomepageUrl     string
-	Public          bool
-	SecretHash      []byte
-	SecretRotatedAt *time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	DeletedAt       *time.Time
-	Role            string
-	OwnerUsername   string
+	ID                 uuid.UUID
+	OwnerID            uuid.UUID
+	Name               string
+	Slug               string
+	RedirectUris       []string
+	HomepageUrl        string
+	Public             bool
+	SecretHash         []byte
+	SecretRotatedAt    *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DeletedAt          *time.Time
+	Scopes             []string
+	VerificationStatus string
+	VerificationNote   string
+	VerifiedBy         pgtype.UUID
+	VerifiedAt         *time.Time
+	Role               string
+	OwnerUsername      string
 }
 
 // A live app as one of its members sees it. No row: no such app, deleted,
@@ -258,20 +692,43 @@ func (q *Queries) OAuthAppForMember(ctx context.Context, arg OAuthAppForMemberPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
 		&i.Role,
 		&i.OwnerUsername,
 	)
 	return i, err
 }
 
+const oAuthAppGrantFraudReview = `-- name: OAuthAppGrantFraudReview :exec
+UPDATE oauth_apps
+SET scopes = CASE WHEN scopes @> ARRAY['fraud_review']::text[] THEN scopes
+                  ELSE array_append(scopes, 'fraud_review') END,
+    updated_at = $1::timestamptz
+WHERE id = $2 AND deleted_at IS NULL
+`
+
+type OAuthAppGrantFraudReviewParams struct {
+	UpdatedAt time.Time
+	ID        uuid.UUID
+}
+
+func (q *Queries) OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) error {
+	_, err := q.db.Exec(ctx, oAuthAppGrantFraudReview, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const oAuthAppInsert = `-- name: OAuthAppInsert :one
-INSERT INTO oauth_apps (owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash,
+INSERT INTO oauth_apps (owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, scopes,
                         secret_rotated_at, created_at, updated_at)
 VALUES ($1, $2, $3, $4::text[],
         $5, $6, $7,
-        $8::timestamptz, $9, $9)
+        $8::text[], $9::timestamptz, $10, $10)
 ON CONFLICT (slug) DO NOTHING
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
 `
 
 type OAuthAppInsertParams struct {
@@ -282,6 +739,7 @@ type OAuthAppInsertParams struct {
 	HomepageUrl     string
 	Public          bool
 	SecretHash      []byte
+	Scopes          []string
 	SecretRotatedAt *time.Time
 	CreatedAt       time.Time
 }
@@ -296,6 +754,7 @@ func (q *Queries) OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) 
 		arg.HomepageUrl,
 		arg.Public,
 		arg.SecretHash,
+		arg.Scopes,
 		arg.SecretRotatedAt,
 		arg.CreatedAt,
 	)
@@ -313,6 +772,11 @@ func (q *Queries) OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
@@ -339,13 +803,125 @@ func (q *Queries) OAuthAppLockOwned(ctx context.Context, arg OAuthAppLockOwnedPa
 	return id, err
 }
 
+const oAuthAppRequestVerification = `-- name: OAuthAppRequestVerification :one
+UPDATE oauth_apps
+SET verification_status = 'pending', verification_note = '', verified_by = NULL,
+    verified_at = NULL, updated_at = $1::timestamptz
+WHERE id = $2 AND owner_id = $3 AND deleted_at IS NULL
+  AND verification_status IN ('unverified', 'rejected')
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+`
+
+type OAuthAppRequestVerificationParams struct {
+	RequestedAt time.Time
+	ID          uuid.UUID
+	OwnerID     uuid.UUID
+}
+
+func (q *Queries) OAuthAppRequestVerification(ctx context.Context, arg OAuthAppRequestVerificationParams) (OauthApp, error) {
+	row := q.db.QueryRow(ctx, oAuthAppRequestVerification, arg.RequestedAt, arg.ID, arg.OwnerID)
+	var i OauthApp
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Slug,
+		&i.RedirectUris,
+		&i.HomepageUrl,
+		&i.Public,
+		&i.SecretHash,
+		&i.SecretRotatedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
+	)
+	return i, err
+}
+
+const oAuthAppReviewQueue = `-- name: OAuthAppReviewQueue :many
+SELECT a.id, a.name, a.slug, a.homepage_url, a.redirect_uris, a.scopes,
+       a.created_at, a.verification_status, a.verification_note,
+       u.username AS owner_username, u.email AS owner_email
+FROM oauth_apps a
+JOIN users u ON u.id = a.owner_id
+WHERE a.deleted_at IS NULL AND a.verification_status = 'pending'
+ORDER BY a.created_at, a.id
+`
+
+type OAuthAppReviewQueueRow struct {
+	ID                 uuid.UUID
+	Name               string
+	Slug               string
+	HomepageUrl        string
+	RedirectUris       []string
+	Scopes             []string
+	CreatedAt          time.Time
+	VerificationStatus string
+	VerificationNote   string
+	OwnerUsername      string
+	OwnerEmail         string
+}
+
+func (q *Queries) OAuthAppReviewQueue(ctx context.Context) ([]OAuthAppReviewQueueRow, error) {
+	rows, err := q.db.Query(ctx, oAuthAppReviewQueue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OAuthAppReviewQueueRow{}
+	for rows.Next() {
+		var i OAuthAppReviewQueueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.HomepageUrl,
+			&i.RedirectUris,
+			&i.Scopes,
+			&i.CreatedAt,
+			&i.VerificationStatus,
+			&i.VerificationNote,
+			&i.OwnerUsername,
+			&i.OwnerEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const oAuthAppRevokeFraudReview = `-- name: OAuthAppRevokeFraudReview :exec
+UPDATE oauth_apps
+SET scopes = array_remove(scopes, 'fraud_review'), updated_at = $1::timestamptz
+WHERE id = $2 AND deleted_at IS NULL
+`
+
+type OAuthAppRevokeFraudReviewParams struct {
+	UpdatedAt time.Time
+	ID        uuid.UUID
+}
+
+func (q *Queries) OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRevokeFraudReviewParams) error {
+	_, err := q.db.Exec(ctx, oAuthAppRevokeFraudReview, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const oAuthAppSetSecret = `-- name: OAuthAppSetSecret :one
 UPDATE oauth_apps
 SET secret_hash = $1, secret_rotated_at = $2::timestamptz,
     updated_at = $2::timestamptz
 WHERE id = $3 AND owner_id = $4 AND deleted_at IS NULL
   AND secret_hash IS NOT NULL
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
 `
 
 type OAuthAppSetSecretParams struct {
@@ -377,6 +953,60 @@ func (q *Queries) OAuthAppSetSecret(ctx context.Context, arg OAuthAppSetSecretPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
+	)
+	return i, err
+}
+
+const oAuthAppSetVerification = `-- name: OAuthAppSetVerification :one
+UPDATE oauth_apps
+SET verification_status = $1, verification_note = $2,
+    verified_by = $3,
+    verified_at = CASE WHEN $1 = 'verified' THEN $4::timestamptz ELSE NULL END,
+    updated_at = $4::timestamptz
+WHERE id = $5 AND deleted_at IS NULL AND verification_status = 'pending'
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+`
+
+type OAuthAppSetVerificationParams struct {
+	Status     string
+	Note       string
+	ReviewerID pgtype.UUID
+	ReviewedAt time.Time
+	ID         uuid.UUID
+}
+
+func (q *Queries) OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVerificationParams) (OauthApp, error) {
+	row := q.db.QueryRow(ctx, oAuthAppSetVerification,
+		arg.Status,
+		arg.Note,
+		arg.ReviewerID,
+		arg.ReviewedAt,
+		arg.ID,
+	)
+	var i OauthApp
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Slug,
+		&i.RedirectUris,
+		&i.HomepageUrl,
+		&i.Public,
+		&i.SecretHash,
+		&i.SecretRotatedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
@@ -385,9 +1015,11 @@ const oAuthAppUpdate = `-- name: OAuthAppUpdate :one
 UPDATE oauth_apps
 SET name = $1, redirect_uris = $2::text[],
     homepage_url = $3, public = $4,
+    scopes = array_remove(scopes, 'fraud_review'),
+    verification_status = 'unverified', verification_note = '', verified_by = NULL, verified_at = NULL,
     updated_at = $5
 WHERE id = $6 AND owner_id = $7 AND deleted_at IS NULL
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
 `
 
 type OAuthAppUpdateParams struct {
@@ -424,12 +1056,17 @@ func (q *Queries) OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
 
 const oAuthAppsForMember = `-- name: OAuthAppsForMember :many
-SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, m.role, o.username AS owner_username
+SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, m.role, o.username AS owner_username
 FROM oauth_apps a
 JOIN app_members m ON m.app_id = a.id AND m.user_id = $1
 JOIN users o ON o.id = a.owner_id
@@ -438,20 +1075,25 @@ ORDER BY a.created_at DESC, a.id
 `
 
 type OAuthAppsForMemberRow struct {
-	ID              uuid.UUID
-	OwnerID         uuid.UUID
-	Name            string
-	Slug            string
-	RedirectUris    []string
-	HomepageUrl     string
-	Public          bool
-	SecretHash      []byte
-	SecretRotatedAt *time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	DeletedAt       *time.Time
-	Role            string
-	OwnerUsername   string
+	ID                 uuid.UUID
+	OwnerID            uuid.UUID
+	Name               string
+	Slug               string
+	RedirectUris       []string
+	HomepageUrl        string
+	Public             bool
+	SecretHash         []byte
+	SecretRotatedAt    *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DeletedAt          *time.Time
+	Scopes             []string
+	VerificationStatus string
+	VerificationNote   string
+	VerifiedBy         pgtype.UUID
+	VerifiedAt         *time.Time
+	Role               string
+	OwnerUsername      string
 }
 
 // Live apps the user owns or reviews for, newest first.
@@ -477,6 +1119,11 @@ func (q *Queries) OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]O
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.Scopes,
+			&i.VerificationStatus,
+			&i.VerificationNote,
+			&i.VerifiedBy,
+			&i.VerifiedAt,
 			&i.Role,
 			&i.OwnerUsername,
 		); err != nil {
@@ -645,6 +1292,24 @@ type OAuthCodesBurnForGrantParams struct {
 func (q *Queries) OAuthCodesBurnForGrant(ctx context.Context, arg OAuthCodesBurnForGrantParams) error {
 	_, err := q.db.Exec(ctx, oAuthCodesBurnForGrant, arg.UsedAt, arg.UserID, arg.AppID)
 	return err
+}
+
+const oAuthCodesBurnForUser = `-- name: OAuthCodesBurnForUser :execrows
+UPDATE oauth_codes SET used_at = $1::timestamptz
+WHERE user_id = $2 AND used_at IS NULL
+`
+
+type OAuthCodesBurnForUserParams struct {
+	UsedAt time.Time
+	UserID uuid.UUID
+}
+
+func (q *Queries) OAuthCodesBurnForUser(ctx context.Context, arg OAuthCodesBurnForUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, oAuthCodesBurnForUser, arg.UsedAt, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const oAuthDeleteExpiredRequests = `-- name: OAuthDeleteExpiredRequests :execrows
@@ -1039,6 +1704,7 @@ JOIN oauth_apps a ON a.id = t.app_id AND a.deleted_at IS NULL
 LEFT JOIN users u ON u.id = t.user_id
 WHERE t.access_hash = $1 AND t.revoked_at IS NULL
   AND t.expires_at > $2::timestamptz
+  AND (t.user_id IS NULL OR u.banned_at IS NULL)
 `
 
 type OAuthTokenByAccessParams struct {
@@ -1242,6 +1908,24 @@ type OAuthTokensRevokeGrantParams struct {
 
 func (q *Queries) OAuthTokensRevokeGrant(ctx context.Context, arg OAuthTokensRevokeGrantParams) (int64, error) {
 	result, err := q.db.Exec(ctx, oAuthTokensRevokeGrant, arg.RevokedAt, arg.UserID, arg.AppID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const oAuthTokensRevokeUser = `-- name: OAuthTokensRevokeUser :execrows
+UPDATE oauth_tokens SET revoked_at = $1::timestamptz
+WHERE user_id = $2 AND revoked_at IS NULL
+`
+
+type OAuthTokensRevokeUserParams struct {
+	RevokedAt time.Time
+	UserID    pgtype.UUID
+}
+
+func (q *Queries) OAuthTokensRevokeUser(ctx context.Context, arg OAuthTokensRevokeUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, oAuthTokensRevokeUser, arg.RevokedAt, arg.UserID)
 	if err != nil {
 		return 0, err
 	}

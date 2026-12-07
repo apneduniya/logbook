@@ -519,10 +519,10 @@ func TestComputeEdgeCases(t *testing.T) {
 	})
 }
 
-func TestPresenceFollowsIdleUnder60s(t *testing.T) {
+func TestPresenceStopsWhenRecentInputStops(t *testing.T) {
 	// One input at 10:00:10, then the editor stays focused. Samples every
-	// 5 s see idle < 60 s up to 10:01:09, so 10:00 and 10:01 are present and
-	// the 3-minute grace runs to 10:04.
+	// 5 s see idle < 30 s only through 10:00:35. There is no grace into
+	// later minutes.
 	in := Input{Window: Window{From: t0, To: at(10 * time.Minute)}}
 	input := at(10 * time.Second)
 	for x := t0.Add(-5 * time.Minute); x.Before(at(10 * time.Minute)); x = x.Add(5 * time.Second) {
@@ -539,7 +539,7 @@ func TestPresenceFollowsIdleUnder60s(t *testing.T) {
 			you = append(you, int(m.Minute.Sub(t0)/time.Minute))
 		}
 	}
-	if want := []int{0, 1, 2, 3, 4}; !slices.Equal(you, want) {
+	if want := []int{0}; !slices.Equal(you, want) {
 		t.Fatalf("you minutes %v, want %v", you, want)
 	}
 }

@@ -66,9 +66,12 @@ func TestUnlinkedCanSubmit(t *testing.T) {
 	created, token := w.submit("terra")
 	w.verify(created.ID)
 	r := decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if r.Packet.Trust.HackatimeLinked || r.Packet.Trust.AtSubmission != "blue" || r.Packet.Trust.Now != "blue" ||
-		r.Packet.Trust.CheckedAt != nil || r.Submission["user"].(map[string]any)["hackatime_id"] != nil {
-		t.Fatalf("trust = %+v, user %v", r.Packet.Trust, r.Submission["user"])
+	if r.Packet.Trust.HackatimeLinked || r.Packet.Trust.AtSubmission != "" || r.Packet.Trust.Now != "" ||
+		r.Packet.Trust.CheckedAt != nil {
+		t.Fatalf("anonymous review included trust = %+v", r.Packet.Trust)
+	}
+	if _, ok := r.Submission["user"]; ok {
+		t.Fatalf("anonymous review included user identity: %v", r.Submission["user"])
 	}
 	if !strings.Contains(r.Packet.Justification, "re-computed") {
 		t.Fatalf("justification = %q", r.Packet.Justification)

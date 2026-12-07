@@ -152,6 +152,14 @@ func printStatus(w *strings.Builder, s status.Snapshot, addr, key string) {
 	for _, h := range s.Hooks {
 		p("AI hooks:   %s %s", h.Name, h.State)
 	}
+	if s.Today.AIEvents == 0 {
+		for _, h := range s.Hooks {
+			if h.Name == "codex" && h.State == "installed" {
+				p("AI tracking: no AI hook events arrived today. In Codex, review and trust Logbook's hooks in Settings > Hooks (or `/hooks` in the CLI), then start a fresh session.")
+				break
+			}
+		}
+	}
 }
 
 func printCrediting(p func(string, ...any), c crediting.Status) {

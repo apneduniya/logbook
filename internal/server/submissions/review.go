@@ -34,7 +34,8 @@ type ReviewSubmission struct {
 	From      string    `json:"from"`
 	To        string    `json:"to"`
 	Status    string    `json:"status"`
-	User      Submitter `json:"user"`
+	// User is intentionally omitted from public review responses.
+	User      Submitter `json:"-"`
 	Program   *Program  `json:"program"`
 	CreatedAt time.Time `json:"created_at"`
 	// Version identifies the packet: it changes whenever a part is added
@@ -45,9 +46,28 @@ type ReviewSubmission struct {
 // Review is GET /api/v1/review/{token}. Packet is nil unless the
 // submission is ready.
 type Review struct {
-	Submission ReviewSubmission   `json:"submission"`
-	Packet     *submission.Packet `json:"packet"`
-	Decision   *Decision          `json:"decision"`
+	Submission       ReviewSubmission       `json:"submission"`
+	Packet           *submission.Packet     `json:"packet"`
+	Decision         *Decision              `json:"decision"`
+	PriorSubmissions []PriorSubmission      `json:"prior_submissions,omitempty"`
+}
+
+// PriorSubmission is an earlier non-withdrawn Logbook submission for the same
+// submitter and project. It deliberately contains no submitter identity.
+type PriorSubmission struct {
+	Program        Program   `json:"program"`
+	From           string    `json:"from"`
+	To             string    `json:"to"`
+	Status         string    `json:"status"`
+	CountedSeconds int64     `json:"counted_seconds"`
+	Decision       *PriorDecision `json:"decision"`
+}
+
+// PriorDecision exposes the result without revealing the reviewer or their
+// private decision note on an anonymous review link.
+type PriorDecision struct {
+	Value           string `json:"value"`
+	ApprovedSeconds *int64 `json:"approved_seconds"`
 }
 
 // byToken reads the submission a review token names:
@@ -82,12 +102,55 @@ func (s *Service) Review(ctx context.Context, token string) (Review, error) {
 	r := Review{
 		Submission: ReviewSubmission{
 			ID: sub.ID, Project: sub.Project, From: sum.From, To: sum.To, Status: sub.Status,
-			User: *sum.User, Program: sum.Program, CreatedAt: sub.CreatedAt.UTC(), Version: sub.PartsVersion,
+			Program: sum.Program, CreatedAt: sub.CreatedAt.UTC(), Version: sub.PartsVersion,
 		},
 		Decision: sum.Decision,
 	}
-	r.Packet, err = s.servePacket(ctx, sub, s.link(token))
+	if sub.Status == StatusReady && sub.ProgramAppID.Valid {
+		r.PriorSubmissions, err = s.priorProjectSubmissions(ctx, sub)
+		if err != nil {
+			return Review{}, fmt.Errorf("reading earlier project submissions: %w", err)
+		}
+	}
+	r.Packet, err = s.servePacket(ctx, sub, s.link(token), false)
 	return r, err
+}
+
+func (s *Service) priorProjectSubmissions(ctx context.Context, current db.Submission) ([]PriorSubmission, error) {
+	rows, err := s.st.SubmissionsOfUser(ctx, current.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("listing submissions: %w", err)
+	}
+	prior := make([]db.Submission, 0)
+	for _, old := range rows {
+		if old.ID == current.ID || old.Project != current.Project || !old.ProgramAppID.Valid ||
+			old.Status == StatusWithdrawn || !old.CreatedAt.Before(current.CreatedAt) {
+			continue
+		}
+		prior = append(prior, old)
+	}
+	if len(prior) == 0 {
+		return []PriorSubmission{}, nil
+	}
+	summaries, err := s.summaries(ctx, prior, forProgram)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PriorSubmission, 0, len(summaries))
+	for _, old := range summaries {
+		if old.Program == nil {
+			continue
+		}
+		var decision *PriorDecision
+		if old.Decision != nil {
+			decision = &PriorDecision{Value: old.Decision.Value, ApprovedSeconds: old.Decision.ApprovedSeconds}
+		}
+		out = append(out, PriorSubmission{
+			Program: *old.Program, From: old.From, To: old.To, Status: old.Status,
+			CountedSeconds: old.CountedSeconds, Decision: decision,
+		})
+	}
+	return out, nil
 }
 
 // DecisionInput is the body of POST /api/v1/review/{token}/decision.
@@ -182,13 +245,11 @@ func (s *Service) Decide(ctx context.Context, reviewer uuid.UUID, token string, 
 	if in.Value != DecisionRejected {
 		switch {
 		case trust.banned():
-			return Decision{}, fmt.Errorf("%w: the submitter's Hackatime account is banned now, so the hours can only be rejected", ErrConflict)
+			return Decision{}, fmt.Errorf("%w: current eligibility checks prevent approving or adjusting these hours; reject them or ask the submitter to contact program support", ErrConflict)
 		case switchedAccount(sub, trust) && !trust.Linked:
-			return Decision{}, fmt.Errorf("%w: the submitter unlinked Hackatime after submitting, so their trust level "+
-				"can't be checked; the hours can only be rejected until they link it again", ErrConflict)
+			return Decision{}, fmt.Errorf("%w: current eligibility checks prevent approving or adjusting these hours; reject them or ask the submitter to contact program support", ErrConflict)
 		case switchedAccount(sub, trust):
-			return Decision{}, fmt.Errorf("%w: the submitter linked another Hackatime account after submitting, so the "+
-				"account they submitted under can't be checked; the hours can only be rejected until they link it again", ErrConflict)
+			return Decision{}, fmt.Errorf("%w: current eligibility checks prevent approving or adjusting these hours; reject them or ask the submitter to contact program support", ErrConflict)
 		}
 	}
 	err = s.st.InTx(ctx, func(q *db.Queries) error {

@@ -21,19 +21,22 @@ const (
 // App is an OAuth app (a program) as its members see it. The client secret
 // is never included; see NewApp.
 type App struct {
-	ID              uuid.UUID  `json:"id"`
-	ClientID        string     `json:"client_id"`
-	Name            string     `json:"name"`
-	Slug            string     `json:"slug"`
-	RedirectURIs    []string   `json:"redirect_uris"`
-	HomepageURL     string     `json:"homepage_url"`
-	Public          bool       `json:"public"`
-	Confidential    bool       `json:"confidential"`
-	Role            string     `json:"role"`
-	OwnerUsername   string     `json:"owner_username"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-	SecretRotatedAt *time.Time `json:"secret_rotated_at"`
+	ID                 uuid.UUID  `json:"id"`
+	ClientID           string     `json:"client_id"`
+	Name               string     `json:"name"`
+	Slug               string     `json:"slug"`
+	RedirectURIs       []string   `json:"redirect_uris"`
+	HomepageURL        string     `json:"homepage_url"`
+	Public             bool       `json:"public"`
+	Scopes             []string   `json:"scopes"`
+	VerificationStatus string     `json:"verification_status"`
+	VerificationNote   string     `json:"verification_note"`
+	Confidential       bool       `json:"confidential"`
+	Role               string     `json:"role"`
+	OwnerUsername      string     `json:"owner_username"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	SecretRotatedAt    *time.Time `json:"secret_rotated_at"`
 }
 
 // NewApp is returned when an app is created or its secret rotated: the
@@ -54,6 +57,7 @@ type AppInput struct {
 	// Confidential apps get a client secret; public clients (no secret)
 	// must use PKCE.
 	Confidential bool
+	Scopes       []string
 }
 
 // AppPatch holds the fields an owner may change; nil leaves a field as is.
@@ -67,6 +71,7 @@ type AppPatch struct {
 // Member is one member of an app.
 type Member struct {
 	Username        string    `json:"username"`
+	SlackID         string    `json:"slack_id"`
 	Role            string    `json:"role"`
 	AddedAt         time.Time `json:"added_at"`
 	AddedByUsername *string   `json:"added_by"`
@@ -83,6 +88,7 @@ func toApp(a db.OauthApp, role, owner string) App {
 	return App{
 		ID: a.ID, ClientID: a.ID.String(), Name: a.Name, Slug: a.Slug,
 		RedirectURIs: a.RedirectUris, HomepageURL: a.HomepageUrl, Public: a.Public,
+		Scopes: a.Scopes, VerificationStatus: a.VerificationStatus, VerificationNote: a.VerificationNote,
 		Confidential: a.SecretHash != nil, Role: role, OwnerUsername: owner,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, SecretRotatedAt: a.SecretRotatedAt,
 	}
@@ -91,7 +97,8 @@ func toApp(a db.OauthApp, role, owner string) App {
 func memberRowApp(r db.OAuthAppForMemberRow) db.OauthApp {
 	return db.OauthApp{
 		ID: r.ID, OwnerID: r.OwnerID, Name: r.Name, Slug: r.Slug, RedirectUris: r.RedirectUris,
-		HomepageUrl: r.HomepageUrl, Public: r.Public, SecretHash: r.SecretHash,
+		HomepageUrl: r.HomepageUrl, Public: r.Public, Scopes: r.Scopes,
+		VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, SecretHash: r.SecretHash,
 		SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, DeletedAt: r.DeletedAt,
 	}
 }
@@ -111,6 +118,10 @@ func (s *Service) CreateApp(ctx context.Context, owner uuid.UUID, in AppInput) (
 		return NewApp{}, err
 	}
 	if err := checkHomepage(in.HomepageURL); err != nil {
+		return NewApp{}, err
+	}
+	scopes, err := appScopes(in.Scopes)
+	if err != nil {
 		return NewApp{}, err
 	}
 	now := s.now()
@@ -137,7 +148,7 @@ func (s *Service) CreateApp(ctx context.Context, owner uuid.UUID, in AppInput) (
 		}
 		a, err := q.OAuthAppInsert(ctx, db.OAuthAppInsertParams{
 			OwnerID: owner, Name: name, Slug: in.Slug, RedirectUris: uris, HomepageUrl: in.HomepageURL,
-			Public: in.Public, SecretHash: secretHash, SecretRotatedAt: rotatedAt, CreatedAt: now,
+			Public: in.Public, SecretHash: secretHash, Scopes: scopes, SecretRotatedAt: rotatedAt, CreatedAt: now,
 		})
 		if store.IsNotFound(err) {
 			return ErrSlugTaken
@@ -176,7 +187,8 @@ func (s *Service) ListApps(ctx context.Context, user uuid.UUID) ([]App, error) {
 	for i, r := range rows {
 		out[i] = toApp(db.OauthApp{
 			ID: r.ID, OwnerID: r.OwnerID, Name: r.Name, Slug: r.Slug, RedirectUris: r.RedirectUris,
-			HomepageUrl: r.HomepageUrl, Public: r.Public, SecretHash: r.SecretHash,
+			HomepageUrl: r.HomepageUrl, Public: r.Public, Scopes: r.Scopes,
+			VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, SecretHash: r.SecretHash,
 			SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}, r.Role, r.OwnerUsername)
 	}
@@ -236,9 +248,10 @@ func (s *Service) UpdateApp(ctx context.Context, user, appID uuid.UUID, p AppPat
 		if err != nil {
 			return err
 		}
+		now := s.now()
 		next := db.OAuthAppUpdateParams{
 			Name: cur.Name, RedirectUris: cur.RedirectUris, HomepageUrl: cur.HomepageUrl, Public: cur.Public,
-			UpdatedAt: s.now(), ID: appID, OwnerID: user,
+			UpdatedAt: now, ID: appID, OwnerID: user,
 		}
 		if p.Name != nil {
 			if next.Name, err = cleanName(*p.Name); err != nil {
@@ -259,13 +272,44 @@ func (s *Service) UpdateApp(ctx context.Context, user, appID uuid.UUID, p AppPat
 		if p.Public != nil {
 			next.Public = *p.Public
 		}
+		changed := next.Name != cur.Name || next.HomepageUrl != cur.HomepageUrl || next.Public != cur.Public ||
+			len(next.RedirectUris) != len(cur.RedirectUris)
+		if !changed {
+			for i := range next.RedirectUris {
+				if next.RedirectUris[i] != cur.RedirectUris[i] {
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed {
+			out = toApp(memberRowApp(cur), RoleOwner, cur.OwnerUsername)
+			return nil
+		}
 		a, err := q.OAuthAppUpdate(ctx, next)
 		if err != nil {
 			return fmt.Errorf("updating app: %w", err)
 		}
+		if err := q.FraudMembersDeleteApp(ctx, appID); err != nil {
+			return fmt.Errorf("removing Fraud Squad membership after app edit: %w", err)
+		}
+		if err := q.OAuthRequestsDeleteForApp(ctx, appID); err != nil {
+			return fmt.Errorf("deleting pending requests after app edit: %w", err)
+		}
+		if err := q.OAuthGrantsRevokeApp(ctx, db.OAuthGrantsRevokeAppParams{RevokedAt: now, AppID: appID}); err != nil {
+			return fmt.Errorf("revoking grants after app edit: %w", err)
+		}
+		if err := q.OAuthCodesBurnForApp(ctx, db.OAuthCodesBurnForAppParams{UsedAt: now, AppID: appID}); err != nil {
+			return fmt.Errorf("burning codes after app edit: %w", err)
+		}
+		tokensRevoked, err := q.OAuthTokensRevokeApp(ctx, db.OAuthTokensRevokeAppParams{RevokedAt: now, AppID: appID})
+		if err != nil {
+			return fmt.Errorf("revoking tokens after app edit: %w", err)
+		}
 		out = toApp(a, RoleOwner, cur.OwnerUsername)
 		return audit(ctx, q, user, "app.update", a.ID, map[string]any{
-			"name": a.Name, "redirect_uris": a.RedirectUris, "homepage_url": a.HomepageUrl, "public": a.Public,
+			"name": a.Name, "redirect_uris": a.RedirectUris, "homepage_url": a.HomepageUrl,
+			"public": a.Public, "tokens_revoked": tokensRevoked,
 		})
 	})
 	if err != nil {
@@ -342,7 +386,8 @@ func (s *Service) DeleteApp(ctx context.Context, user, appID uuid.UUID) error {
 
 // Members lists an app's members, owner first. Any member may read it.
 func (s *Service) Members(ctx context.Context, user, appID uuid.UUID) ([]Member, error) {
-	if _, err := memberApp(ctx, s.st, user, appID); err != nil {
+	app, err := memberApp(ctx, s.st, user, appID)
+	if err != nil {
 		return nil, err
 	}
 	rows, err := s.st.AppMembers(ctx, appID)
@@ -352,6 +397,9 @@ func (s *Service) Members(ctx context.Context, user, appID uuid.UUID) ([]Member,
 	out := make([]Member, len(rows))
 	for i, r := range rows {
 		m := Member{Username: r.Username, Role: r.Role, AddedAt: r.CreatedAt}
+		if app.Role == RoleOwner {
+			m.SlackID = r.SlackID
+		}
 		if r.AddedByUsername.Valid {
 			m.AddedByUsername = &r.AddedByUsername.String
 		}

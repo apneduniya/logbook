@@ -71,8 +71,7 @@ type DayRange struct {
 }
 
 // StatusBarToday totals userID's 'you' time for the current day in the
-// user's timezone. Machines, operating systems and dependencies aren't kept
-// in rollups, so those lists are always empty.
+// user's timezone. Machines and dependencies aren't part of the rollup.
 func (s *Service) StatusBarToday(ctx context.Context, userID uuid.UUID) (StatusBar, error) {
 	u, err := s.store.GetUserByID(ctx, userID)
 	if err != nil {
@@ -91,12 +90,14 @@ func (s *Service) StatusBarToday(ctx context.Context, userID uuid.UUID) (StatusB
 	}
 
 	var total int64
-	projects, languages, editors, categories := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
+	projects, languages, editors, operatingSystems, categories :=
+		map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	for _, g := range groups {
 		total += g.Seconds
 		projects[g.Project] += g.Seconds
 		languages[displayOr(g.Language, "Other")] += g.Seconds
 		editors[displayOr(g.Editor, "Unknown")] += g.Seconds
+		operatingSystems[displayOr(g.OperatingSystem, "Unknown")] += g.Seconds
 		categories[categoryName(g.Category)] += g.Seconds
 	}
 
@@ -110,7 +111,7 @@ func (s *Service) StatusBarToday(ctx context.Context, userID uuid.UUID) (StatusB
 			GrandTotal:       GrandTotal{Decimal: decimal(total), Digital: fmt.Sprintf("%d:%02d", h, m), Hours: h, Minutes: m, Text: humanText(total), TotalSeconds: float64(total)},
 			Languages:        counters(languages, total),
 			Machines:         []Counter{},
-			OperatingSystems: []Counter{},
+			OperatingSystems: counters(operatingSystems, total),
 			Projects:         counters(projects, total),
 			Range: DayRange{
 				Date:     start.Format(time.DateOnly),

@@ -7,13 +7,32 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const aPIKeysRevokeUser = `-- name: APIKeysRevokeUser :execrows
+UPDATE api_keys SET revoked_at = $1::timestamptz
+WHERE user_id = $2 AND revoked_at IS NULL
+`
+
+type APIKeysRevokeUserParams struct {
+	RevokedAt time.Time
+	UserID    uuid.UUID
+}
+
+func (q *Queries) APIKeysRevokeUser(ctx context.Context, arg APIKeysRevokeUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, aPIKeysRevokeUser, arg.RevokedAt, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getUserByHCAID = `-- name: GetUserByHCAID :one
-SELECT id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id FROM users WHERE hca_id = $1
+SELECT id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id, slack_id, banned_at, ban_reason, banned_by FROM users WHERE hca_id = $1
 `
 
 func (q *Queries) GetUserByHCAID(ctx context.Context, hcaID string) (User, error) {
@@ -32,12 +51,16 @@ func (q *Queries) GetUserByHCAID(ctx context.Context, hcaID string) (User, error
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PublicID,
+		&i.SlackID,
+		&i.BannedAt,
+		&i.BanReason,
+		&i.BannedBy,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id FROM users WHERE id = $1
+SELECT id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id, slack_id, banned_at, ban_reason, banned_by FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
@@ -56,12 +79,16 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PublicID,
+		&i.SlackID,
+		&i.BannedAt,
+		&i.BanReason,
+		&i.BannedBy,
 	)
 	return i, err
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
-SELECT id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id FROM users WHERE username = $1
+SELECT id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id, slack_id, banned_at, ban_reason, banned_by FROM users WHERE username = $1
 `
 
 func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User, error) {
@@ -80,6 +107,10 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PublicID,
+		&i.SlackID,
+		&i.BannedAt,
+		&i.BanReason,
+		&i.BannedBy,
 	)
 	return i, err
 }
@@ -106,4 +137,159 @@ func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) 
 		arg.Data,
 	)
 	return err
+}
+
+const userBanClear = `-- name: UserBanClear :one
+UPDATE users
+SET banned_at = NULL, ban_reason = '', banned_by = NULL
+WHERE upper(slack_id) = $1 AND banned_at IS NOT NULL AND role <> 'admin'
+RETURNING id, username::text AS username, slack_id, role, banned_at, ban_reason
+`
+
+type UserBanClearRow struct {
+	ID        uuid.UUID
+	Username  string
+	SlackID   string
+	Role      string
+	BannedAt  *time.Time
+	BanReason string
+}
+
+func (q *Queries) UserBanClear(ctx context.Context, slackID string) (UserBanClearRow, error) {
+	row := q.db.QueryRow(ctx, userBanClear, slackID)
+	var i UserBanClearRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.SlackID,
+		&i.Role,
+		&i.BannedAt,
+		&i.BanReason,
+	)
+	return i, err
+}
+
+const userBanSet = `-- name: UserBanSet :one
+UPDATE users
+SET banned_at = $1::timestamptz,
+    ban_reason = $2, banned_by = $3
+WHERE id = $4 AND role <> 'admin' AND banned_at IS NULL
+RETURNING id, username::text AS username, slack_id, role, banned_at, ban_reason
+`
+
+type UserBanSetParams struct {
+	BannedAt  time.Time
+	BanReason string
+	BannedBy  pgtype.UUID
+	ID        uuid.UUID
+}
+
+type UserBanSetRow struct {
+	ID        uuid.UUID
+	Username  string
+	SlackID   string
+	Role      string
+	BannedAt  *time.Time
+	BanReason string
+}
+
+func (q *Queries) UserBanSet(ctx context.Context, arg UserBanSetParams) (UserBanSetRow, error) {
+	row := q.db.QueryRow(ctx, userBanSet,
+		arg.BannedAt,
+		arg.BanReason,
+		arg.BannedBy,
+		arg.ID,
+	)
+	var i UserBanSetRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.SlackID,
+		&i.Role,
+		&i.BannedAt,
+		&i.BanReason,
+	)
+	return i, err
+}
+
+const userBySlackID = `-- name: UserBySlackID :one
+SELECT id, username::text AS username, slack_id, role, banned_at, ban_reason
+FROM users
+WHERE upper(slack_id) = $1 AND slack_id <> ''
+FOR UPDATE
+`
+
+type UserBySlackIDRow struct {
+	ID        uuid.UUID
+	Username  string
+	SlackID   string
+	Role      string
+	BannedAt  *time.Time
+	BanReason string
+}
+
+func (q *Queries) UserBySlackID(ctx context.Context, slackID string) (UserBySlackIDRow, error) {
+	row := q.db.QueryRow(ctx, userBySlackID, slackID)
+	var i UserBySlackIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.SlackID,
+		&i.Role,
+		&i.BannedAt,
+		&i.BanReason,
+	)
+	return i, err
+}
+
+const userSlackID = `-- name: UserSlackID :one
+SELECT slack_id FROM users WHERE id = $1
+`
+
+func (q *Queries) UserSlackID(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, userSlackID, id)
+	var slack_id string
+	err := row.Scan(&slack_id)
+	return slack_id, err
+}
+
+const usersListBanned = `-- name: UsersListBanned :many
+SELECT id, username::text AS username, slack_id, role, banned_at, ban_reason
+FROM users WHERE banned_at IS NOT NULL ORDER BY banned_at DESC, id
+`
+
+type UsersListBannedRow struct {
+	ID        uuid.UUID
+	Username  string
+	SlackID   string
+	Role      string
+	BannedAt  *time.Time
+	BanReason string
+}
+
+func (q *Queries) UsersListBanned(ctx context.Context) ([]UsersListBannedRow, error) {
+	rows, err := q.db.Query(ctx, usersListBanned)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UsersListBannedRow{}
+	for rows.Next() {
+		var i UsersListBannedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.SlackID,
+			&i.Role,
+			&i.BannedAt,
+			&i.BanReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

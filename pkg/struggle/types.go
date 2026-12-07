@@ -6,9 +6,12 @@ import (
 	"github.com/apneduniya/logbook/pkg/wire"
 )
 
-// RulesVersion identifies the rule set. Bump it on any change to labelling,
-// cuts, flags or thresholds.
-const RulesVersion = "v1"
+// RulesVersion identifies the current rule set. Bump it on any change to
+// labelling, cuts, flags or thresholds.
+const (
+	RulesVersionV1 = "v1"
+	RulesVersion   = "v2"
+)
 
 // Label is a minute's classification.
 type Label string

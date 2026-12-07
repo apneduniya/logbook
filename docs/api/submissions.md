@@ -144,22 +144,21 @@ Auth: session + CSRF. Withdraws: status becomes `withdrawn`, the review link ans
 
 Auth: none (the token is the credential). `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`.
 
+This ordinary first review is anonymous. It includes project, dates, credited time, and the evidence needed to decide, but never the submitter's Logbook username, display name, Slack ID, Hackatime ID, Hackatime link state, or Hackatime trust level. Device names are replaced with generic labels and operating systems are omitted. The server still applies eligibility rules when a reviewer records a decision; a blocked approval gets a generic message. Person-level investigation belongs to the separate audited Fraud Squad API and requires its approved `fraud_review` scope.
+
 `200`:
 ```json
 {
   "submission": {"id": "…", "project": "terra-bot", "from": "…", "to": "…", "status": "ready",
-                 "user": {"username": "fiona", "display_name": "Fiona", "hackatime_id": 4321},
                  "program": {"slug": "terra", "name": "Terra"}, "created_at": "…", "version": 1},
   "packet": {
     "rules_version": "v1",
     "counted_seconds": 44640,
-    "trust": {"at_submission": "green", "now": "green", "checked_at": "…", "hackatime_linked": true,
-              "hackatime_linked_now": true, "hackatime_account_changed": false},
     "raw_seconds": 61200,
     "raw_ai_seconds": 9000,
     "one_third_rule_seconds": 55200,
     "minutes": {"verified": 744, "mismatch": 0, "unbacked": 0},
-    "devices": [{"name": "laptop", "os": "windows", "gaps": ["2026-11-07"]}],
+    "devices": [{"name": "Device 1", "os": "", "gaps": ["2026-11-07"]}],
     "made_of": {"editing": 21000, "with_ai": 17640, "other": 6000},
     "cuts": [{"code": "idle", "rule": "Nobody was at the keyboard and no AI agent was working", "seconds": 9000,
               "ranges": [["2026-11-03T15:02:00Z", "2026-11-03T15:20:00Z"]]}],
@@ -172,15 +171,20 @@ Auth: none (the token is the credential). `Cache-Control: no-store`, `Referrer-P
     "justification": "Tracked with Logbook (rules v1). 12.4 h counted of 17.0 h at the keyboard …",
     "raw_rows_deleted_after": "2027-11-25"
   },
-  "decision": {"value": "adjusted", "approved_seconds": 40000, "reason": "…", "by": "reviewer-username", "at": "…"}
+  "decision": {"value": "adjusted", "approved_seconds": 40000, "reason": "…", "by": "reviewer-username", "at": "…"},
+  "prior_submissions": [
+    {"program": {"slug": "summer", "name": "Summer YSWS"}, "from": "…", "to": "…", "status": "ready",
+     "counted_seconds": 36000, "decision": {"value": "adjusted", "approved_seconds": 30000}}
+  ]
 }
 ```
-The packet is `submission.Packet`, built by `submission.BuildPacket` (pure, so re-running the job gives the same packet). Field by field:
+`prior_submissions` is present when the ready submission belongs to a program and there are earlier non-withdrawn Logbook submissions for the same submitter and project. It lists the program, date range, status, counted seconds, and decision result (including adjusted seconds when applicable), newest first. It never includes the other submission's review link, submitter identity, reviewer identity, or decision note. Imported Hackatime heartbeats do not contain YSWS submission records; submissions made outside Logbook cannot appear unless an integration supplies them.
+The ordinary reviewer response is the evidence packet with its person-level fields removed. The submitter's own `/api/v1/me/submissions/{id}` response retains their private trust details. The underlying packet is `submission.Packet`, built by `submission.BuildPacket` (pure, so re-running the job gives the same packet). Field by field:
 - `strip`: one character per minute of the UTC day, for every day of the range: `y` counted, `a` AI ran alone, `c` cut (counted label but 0 credit), `i` idle or nothing, `u` counted but unbacked, `m` mismatch. Precedence: `m` when any of the minute's frozen rows mismatches; else, when the minute is counted (capped seconds above 0, or a row with credit), `u` if a row with credit is unbacked and `y` otherwise; else `c` for a `you` row with no credit and a cut; else `a` for an `agent` row; else `i`.
-- `counted_seconds` and everything derived from it use the frozen **capped** seconds (ADR 0020). Each day also has its own `counted_seconds` and `raw_seconds`. `trust` levels are masked as Hackatime masks them publicly (`yellow` and `unknown` show as `blue`). `trust.now`, `checked_at` and `hackatime_linked_now` are read when the response is made; the stored packet has only `at_submission` and `hackatime_linked` (whether Hackatime was linked at submission). A submitter who has unlinked since shows `now` as `blue` (as any unlinked user) with `hackatime_linked_now: false`. The submission records the Hackatime account (its user id) linked when it was made; when Hackatime was linked then, `hackatime_account_changed` is set when served: `true` when the submitter is linked now to another Hackatime account, so `now` is that other account's level, not the level of the account they submitted under. It is absent when Hackatime wasn't linked at submission.
+- `counted_seconds` and everything derived from it use the frozen **capped** seconds (ADR 0020). Each day also has its own `counted_seconds` and `raw_seconds`. The ordinary reviewer response omits the packet's `trust` object entirely; Hackatime account and trust checks remain server-side.
 - `rules_version` is the frozen rows' rules version (several are joined with `, `).
 - `minutes` counts distinct submitted minutes, every label (cut and idle minutes too, since the re-check verifies cuts as well): a minute is `mismatch` when any of its rows (one per device) mismatches, else `unbacked` when any is unbacked, else `verified`.
-- `devices` are the devices with frozen rows. `gaps` are the range's days, from the device's first sealed day on, that it has no evidence record for (every day when it has sealed none).
+- `devices` are the devices with frozen rows. In the ordinary review response, each device is assigned a generic label and its operating system is omitted. `gaps` are the range's days, from the device's first sealed day on, that it has no evidence record for (every day when it has sealed none).
 - `justification` is built when the response is made (it contains the link) by `submission.Justification`; it isn't stored. Its form: "Tracked with Logbook (rules v1). 12.4 h counted of 17.0 h at the keyboard; the one-third AI rule would give 15.3 h. All 2,431 minutes re-computed on our server from signed device logs. Review: <link>", or, with mismatched or unbacked minutes, "1,000 of 2,236 minutes re-computed on our server from signed device logs; 2 differ from the device's result and 1,234 are not yet backed by evidence."
 - `raw_rows_deleted_after` is also set when served.
 - `one_third_rule_seconds` = `raw_seconds − raw_ai_seconds + raw_ai_seconds / 3`, rounded down. `raw_*` come from heartbeats for the same project and days, the same way `/api/v1/me/summary` counts time at the keyboard.
@@ -191,7 +195,7 @@ The packet is `submission.Packet`, built by `submission.BuildPacket` (pure, so r
 - `mismatches` lists at most 200, newest first (ties by device). `server` is the replay's row for the project, or `{"label": "idle", "credited": 0, "cuts": []}` when the replay has none.
 - Never in the packet: file paths, other projects, prompt hashes, session ids, device ids.
 
-The `submission` object: `version` identifies the packet: it starts at 1 and goes up by one with each part added (a re-check of the same version gives the same packet). `user.hackatime_id` is `null` when Hackatime isn't linked; `program` is `null` without one (a deleted program keeps its slug and name). It never carries the failure reason, the trust level unmasked or a device id.
+The `submission` object: `version` identifies the packet: it starts at 1 and goes up by one with each part added (a re-check of the same version gives the same packet). It contains no submitter identity or Hackatime account ID. `program` is `null` without one (a deleted program keeps its slug and name). It never carries the failure reason, an unmasked trust level, or a device ID.
 
 | Status | When |
 |---|---|
@@ -211,7 +215,7 @@ Auth: session + CSRF; the caller must be a member (owner or reviewer, ADR 0021) 
 ```
 - `approved`: no other field (`approved_seconds` or a non-blank `reason` is `400`). `adjusted`: `approved_seconds` from 0 to below the frozen `counted_seconds`, and a `reason`. `rejected`: a `reason`, no `approved_seconds`. A reason is trimmed, then 1–500 characters.
 - `version` is optional: the review's `submission.version` the reviewer read. When given and a part has been added since, the decision is `409` ("reload it"). The web UI sends it. Without it the decision applies to the packet as it is when recorded.
-- Before recording, the submitter's trust level is re-read from Hackatime when it is more than 24 hours old (the last known level decides if Hackatime can't be reached); approving or adjusting while it is `red` is refused, rejecting is allowed. Approving or adjusting is also refused when the submitter was linked at submission and isn't linked to that same Hackatime account now: they unlinked it, or linked another account (`hackatime_account_changed`). Either way a ban of the account they submitted under could no longer be checked: unlinking or switching accounts is refused only for a stored `red`, which can be up to a day old. Linking the original account again restores it. A submitter who wasn't linked at submission has no account to compare, so linking one later changes nothing here.
+- Eligibility is rechecked server-side before approval or adjustment, including refreshing Hackatime trust when needed. A failed check returns a generic eligibility message; the review response does not disclose the submitter's Hackatime link, account, or trust details. Rejection remains available. Person-level investigation details are reserved for the separately approved and audited Fraud Squad API.
 - Adds a decision; the newest is the one shown. Every decision is kept (`submission_decisions`) and audited (`submission.decide`, by the reviewer, with the value, approved seconds, reason, counted seconds, program and the submitter's trust level).
 - Raw rows are then kept for a year after the newest decision.
 
@@ -221,18 +225,18 @@ Auth: session + CSRF; the caller must be a member (owner or reviewer, ADR 0021) 
 | `400` | The body breaks the rules above. |
 | `403` | Not a member, the submitter, a submission with no program (it takes no decisions), or a deleted program. |
 | `404` | Unknown token. |
-| `409` | Status isn't `ready`, the given `version` is no longer current, or approving/adjusting while the submitter's Hackatime account is banned now, or isn't the account they submitted under (unlinked or switched since submitting). |
+| `409` | Status isn't `ready`, the given `version` is no longer current, or current eligibility checks prevent approval or adjustment. The eligibility response is generic. |
 | `410` | Withdrawn. |
 
 ## The program's inbox
 
-The submissions addressed to a program, newest first, as in `GET /api/v1/me/submissions` plus `user` (`{username, display_name, hackatime_id}`) and without `error`. Query: `status` (`verifying`, `ready`, `failed`, `withdrawn`), `decision` (`approved`, `adjusted`, `rejected`, or `none` for no decision yet), `limit` (1–500, default 100) and `offset` (0–1,000,000); anything else is `400`.
+The submissions addressed to a program, newest first, as in `GET /api/v1/me/submissions` but without submitter identity or `error`. The packet endpoint is anonymous like the review link: it omits Hackatime trust/link state and uses generic device labels. Query: `status` (`verifying`, `ready`, `failed`, `withdrawn`), `decision` (`approved`, `adjusted`, `rejected`, or `none` for no decision yet), `limit` (1–500, default 100) and `offset` (0–1,000,000); anything else is `400`.
 
 | Call | Auth | What |
 |---|---|---|
 | `GET /api/v1/me/apps/{id}/submissions` | session; a member (owner or reviewer) of the live app | `{"submissions": [...]}`. `404 {"error": "not found"}` for anyone else, as on every `/api/v1/me/apps/{id}…` call |
 | `GET /api/v1/submissions` | the app's own client-credentials token with scope `submissions` (`oauth.RequireScope`) | `{"submissions": [...]}` of that app only |
-| `GET /api/v1/submissions/{id}` | as above | One submission with `packet` (as served on the review link, justification included; `null` unless `ready`). `404` unless it is addressed to the token's app |
+| `GET /api/v1/submissions/{id}` | as above | One submission with `packet` (as served on the review link, justification included; `null` unless `ready`) and, when available, `prior_submissions` for the same project. Earlier-submission results have no submitter or reviewer identity. `404` unless it is addressed to the token's app |
 
 Session cookies, API keys and user-granted tokens never pass the client-credentials routes (`401`, or `403 insufficient_scope` for a user's token), and a client token never passes the session routes.
 

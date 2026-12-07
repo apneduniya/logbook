@@ -35,6 +35,13 @@ type Auditor interface {
 	AuditRead(ctx context.Context, a Admin, subjects []uuid.UUID, rec ReadRecord) error
 }
 
+// FraudReader accepts approved, named Fraud Squad users for read-only calls.
+// It stays separate from the server-admin key interface.
+type FraudReader interface {
+	AuthenticateFraudReview(ctx context.Context, token string) (userID, appID, tokenID uuid.UUID, err error)
+	AuditFraudRead(ctx context.Context, userID, appID, tokenID uuid.UUID, subjects []uuid.UUID, method, path string, params map[string]string, status int) error
+}
+
 // HandlerOptions configures a Handler.
 type HandlerOptions struct {
 	// Limiter limits each key; nil means a new one at RateBurst.
@@ -51,6 +58,8 @@ type HandlerOptions struct {
 	// ExportWriteTimeout is how long one write of a bundle download may
 	// wait for the client to read; 0 means DefaultExportWriteTimeout.
 	ExportWriteTimeout time.Duration
+	// FraudReader accepts OAuth tokens approved for Fraud Squad reads.
+	FraudReader FraudReader
 }
 
 // DefaultExportWriteTimeout ends a bundle download whose client stopped
@@ -72,6 +81,7 @@ func NewRateLimiter() *httpapi.RateLimiter {
 type Handler struct {
 	svc       *Service
 	auth      Auditor
+	fraud     FraudReader
 	limiter   *httpapi.RateLimiter
 	fails     *httpapi.RateLimiter
 	clientKey func(*http.Request) string
@@ -99,7 +109,7 @@ func NewHandler(svc *Service, auth Auditor, opts HandlerOptions) *Handler {
 		opts.ExportWriteTimeout = DefaultExportWriteTimeout
 	}
 	return &Handler{
-		svc: svc, auth: auth, limiter: opts.Limiter, fails: opts.FailLimiter, clientKey: opts.ClientKey,
+		svc: svc, auth: auth, fraud: opts.FraudReader, limiter: opts.Limiter, fails: opts.FailLimiter, clientKey: opts.ClientKey,
 		exports: make(chan struct{}, opts.BundleExports), exportWriteTimeout: opts.ExportWriteTimeout,
 	}
 }
@@ -133,16 +143,22 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 // call is one authenticated admin request.
 type call struct {
-	admin   Admin
-	p       params
-	auth    Auditor
-	r       *http.Request
-	audited bool
+	admin       Admin
+	p           params
+	auth        Auditor
+	fraudReader FraudReader
+	fraudActor  *fraudActor
+	r           *http.Request
+	audited     bool
 	// status is the error status of a request audited after it failed.
 	status int
 	// subjects are the users the request resolved before it failed, so a
 	// failure after a user was found is still audited against that user.
 	subjects []uuid.UUID
+}
+
+type fraudActor struct {
+	userID, appID, tokenID uuid.UUID
 }
 
 // audit writes the request's admin.read rows: one per user it reads (none
@@ -151,6 +167,10 @@ type call struct {
 // when they fail first.
 func (c *call) audit(ctx context.Context, subjects ...uuid.UUID) error {
 	c.audited = true
+	if c.fraudActor != nil {
+		return c.fraudReader.AuditFraudRead(ctx, c.fraudActor.userID, c.fraudActor.appID,
+			c.fraudActor.tokenID, subjects, c.r.Method, c.r.URL.Path, c.p, c.status)
+	}
 	return c.auth.AuditRead(ctx, c.admin, subjects, ReadRecord{Method: c.r.Method, Path: c.r.URL.Path, Params: c.p, Status: c.status})
 }
 
@@ -164,12 +184,23 @@ func (h *Handler) route(f func(http.ResponseWriter, *http.Request, *call) error)
 		ctx := r.Context()
 		key, ok := bearer(r)
 		var a Admin
+		var fraud *fraudActor
 		var err error
-		if ok {
+		if ok && strings.HasPrefix(key, "lbo_") {
+			if h.fraud == nil {
+				err = ErrInvalidKey
+			} else {
+				userID, appID, tokenID, authErr := h.fraud.AuthenticateFraudReview(ctx, key)
+				err = authErr
+				if err == nil {
+					fraud = &fraudActor{userID: userID, appID: appID, tokenID: tokenID}
+				}
+			}
+		} else if ok {
 			a, err = h.auth.Authenticate(ctx, key)
 		}
 		switch {
-		case !ok || errors.Is(err, ErrInvalidKey):
+		case !ok || errors.Is(err, ErrInvalidKey) || errorStatus(err) == http.StatusUnauthorized:
 			ck := "ip:" + h.clientKey(r)
 			if !h.fails.Allow(ck) {
 				httpapi.WriteTooManyRequests(w, r, h.fails.RetryAfter(ck))
@@ -179,15 +210,21 @@ func (h *Handler) route(f func(http.ResponseWriter, *http.Request, *call) error)
 			httpapi.WriteError(w, r, httpapi.Errorf(http.StatusUnauthorized, nil, msgUnauthorized))
 			return
 		case err != nil:
+			if errorStatus(err) == http.StatusForbidden {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="Logbook admin", error="insufficient_scope", scope="fraud_review"`)
+			}
 			httpapi.WriteError(w, r, err)
 			return
 		}
 		lk := "key:" + a.KeyID.String()
+		if fraud != nil {
+			lk = "fraud:" + fraud.userID.String() + ":" + fraud.appID.String()
+		}
 		if !h.limiter.Allow(lk) {
 			httpapi.WriteTooManyRequests(w, r, h.limiter.RetryAfter(lk))
 			return
 		}
-		c := &call{admin: a, auth: h.auth, r: r}
+		c := &call{admin: a, auth: h.auth, fraudReader: h.fraud, fraudActor: fraud, r: r}
 		if c.p, err = readParams(r); err != nil {
 			c.p = params{}
 			err = paramsError(err)
@@ -209,6 +246,14 @@ func (h *Handler) route(f func(http.ResponseWriter, *http.Request, *call) error)
 		}
 		httpapi.WriteError(w, r, err)
 	})
+}
+
+func errorStatus(err error) int {
+	var he *httpapi.Error
+	if errors.As(err, &he) {
+		return he.Status
+	}
+	return 0
 }
 
 func paramsError(err error) error {

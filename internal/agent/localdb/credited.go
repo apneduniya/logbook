@@ -37,6 +37,7 @@ type CreditedMinute struct {
 	Minute       time.Time // UTC, whole minute
 	Project      string
 	Label        string
+	AIHarness    string
 	Credited     int
 	Cuts, Flags  []string
 	RulesVersion string
@@ -316,7 +317,7 @@ func scanMinute(r *sql.Rows) (storedRow, error) {
 		computed, snap  sql.NullInt64
 		acknowledgedInt int
 	)
-	if err := r.Scan(&at, &s.Project, &s.Label, &s.Credited, &cuts, &flags, &s.RulesVersion, &s.Digest,
+	if err := r.Scan(&at, &s.Project, &s.Label, &s.AIHarness, &s.Credited, &cuts, &flags, &s.RulesVersion, &s.Digest,
 		&s.sent, &computed, &snap, &state, &acknowledgedInt); err != nil {
 		return storedRow{}, err
 	}
@@ -353,7 +354,7 @@ func insertMinute(ctx context.Context, tx *sql.Tx, m CreditedMinute, sent string
 		acknowledged = 1
 	}
 	t, h := m.Key.args()
-	if _, err := tx.ExecContext(ctx, qMinuteInsert, m.Minute.Unix(), m.Project, m.Label, m.Credited, cuts, flags,
+	if _, err := tx.ExecContext(ctx, qMinuteInsert, m.Minute.Unix(), m.Project, m.Label, m.AIHarness, m.Credited, cuts, flags,
 		m.RulesVersion, m.Digest, sent, t, h, state, acknowledged); err != nil {
 		return fmt.Errorf("writing credited minute: %w", err)
 	}

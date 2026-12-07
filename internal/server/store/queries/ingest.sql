@@ -57,14 +57,14 @@ SELECT time FROM heartbeats WHERE user_id = sqlc.arg(user_id)::uuid ORDER BY tim
 -- ranges: each one gets its own index range scan on (user_id, time) with
 -- runtime partition pruning, so a batch spread over months reads only the
 -- few minutes around each heartbeat, not everything in between.
-SELECT h.time, h.fields_hash, h.project, h.language, h.editor, h.category
+SELECT h.time, h.fields_hash, h.project, h.language, h.editor, h.operating_system, h.category
 FROM (
     -- Two set-returning functions in one SELECT list are zipped row by row.
     SELECT unnest(sqlc.arg(range_starts)::timestamptz[]) AS lo,
            unnest(sqlc.arg(range_ends)::timestamptz[]) AS hi
 ) r
 CROSS JOIN LATERAL (
-    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.category
+    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.operating_system, hb.category
     FROM heartbeats hb
     WHERE hb.user_id = sqlc.arg(user_id)::uuid
       AND hb.time >= r.lo
@@ -79,12 +79,12 @@ CROSS JOIN LATERAL (
 UNION
 -- The latest heartbeat before each range, so the first heartbeat in a range
 -- knows its gap (a long break is credited 2 minutes, a first-ever heartbeat 0).
-SELECT p.time, p.fields_hash, p.project, p.language, p.editor, p.category
+SELECT p.time, p.fields_hash, p.project, p.language, p.editor, p.operating_system, p.category
 FROM (
     SELECT unnest(sqlc.arg(range_starts)::timestamptz[]) AS lo
 ) r2
 CROSS JOIN LATERAL (
-    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.category
+    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.operating_system, hb.category
     FROM heartbeats hb
     WHERE hb.user_id = sqlc.arg(user_id)::uuid
       AND hb.time < r2.lo
@@ -104,14 +104,15 @@ WITH fresh AS (
         unnest(sqlc.arg(projects)::text[]) AS project,
         unnest(sqlc.arg(languages)::text[]) AS language,
         unnest(sqlc.arg(editors)::text[]) AS editor,
+        unnest(sqlc.arg(operating_systems)::text[]) AS operating_system,
         unnest(sqlc.arg(categories)::text[]) AS category,
         unnest(sqlc.arg(seconds)::smallint[]) AS seconds
 ),
 upserted AS (
-    INSERT INTO user_minutes (user_id, minute, project, language, editor, category, label, seconds)
-    SELECT sqlc.arg(user_id)::uuid, f.minute, f.project, f.language, f.editor, f.category, 'you', f.seconds
+    INSERT INTO user_minutes (user_id, minute, project, language, editor, operating_system, category, label, seconds)
+    SELECT sqlc.arg(user_id)::uuid, f.minute, f.project, f.language, f.editor, f.operating_system, f.category, 'you', f.seconds
     FROM fresh f
-    ON CONFLICT (user_id, minute, project, language, editor, category, label)
+    ON CONFLICT (user_id, minute, project, language, editor, operating_system, category, label)
     DO UPDATE SET seconds = EXCLUDED.seconds
     -- Skip unchanged rows: most minutes of a recomputed window keep their
     -- value, and rewriting them would only produce dead tuples and WAL.
@@ -129,18 +130,18 @@ WHERE um.user_id = sqlc.arg(user_id)::uuid
   AND NOT EXISTS (
       SELECT 1 FROM fresh f
       WHERE f.minute = um.minute AND f.project = um.project AND f.language = um.language
-        AND f.editor = um.editor AND f.category = um.category
+        AND f.editor = um.editor AND f.operating_system = um.operating_system AND f.category = um.category
   );
 
 -- name: SumUserMinutesByGroup :many
 -- Totals a user's 'you' seconds in [start_time, end_time) per rollup group.
-SELECT project, language, editor, category, sum(seconds)::bigint AS seconds
+SELECT project, language, editor, operating_system, category, sum(seconds)::bigint AS seconds
 FROM user_minutes
 WHERE user_id = sqlc.arg(user_id)
   AND label = 'you'
   AND minute >= sqlc.arg(start_time)
   AND minute < sqlc.arg(end_time)
-GROUP BY project, language, editor, category;
+GROUP BY project, language, editor, operating_system, category;
 
 -- name: LastHeartbeatTime :one
 SELECT time FROM heartbeats WHERE user_id = sqlc.arg(user_id)::uuid ORDER BY time DESC LIMIT 1;

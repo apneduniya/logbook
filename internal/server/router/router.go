@@ -54,6 +54,9 @@ type Options struct {
 	// TrustProxy keys per-client rate limits on the proxy-set
 	// X-Forwarded-For hop instead of the peer address.
 	TrustProxy bool
+	// AdminPanelSlackIDs are the maker admins allowed to review app and
+	// Fraud Squad applications.
+	AdminPanelSlackIDs []string
 	// Hackatime configures the Hackatime link routes.
 	Hackatime hackatime.HandlerOptions
 	// Live tunes the SSE streams; its ClientKey is set here.
@@ -99,7 +102,7 @@ func Mux(s Services, opts Options) *http.ServeMux {
 
 	// OAuth provider: apps (programs), consent, tokens and grants (ADR 0021).
 	oauth.NewHandler(s.OAuth, requireSession, s.Auth.OptionalSession, publicLimit,
-		oauth.HandlerOptions{TrustProxy: opts.TrustProxy}).Register(mux)
+		oauth.HandlerOptions{TrustProxy: opts.TrustProxy, AdminPanelSlackIDs: opts.AdminPanelSlackIDs}).Register(mux)
 
 	// The Hackatime-shaped program API (ADR 0021). It reads OAuth access
 	// tokens and, where Hackatime takes its own key, user API keys.
@@ -123,15 +126,17 @@ func Mux(s Services, opts Options) *http.ServeMux {
 	// Hackatime link, history import and trust refresh.
 	hackatime.NewHandler(s.Hackatime, requireSession, opts.Hackatime).Register(mux)
 
-	// The read-only admin API for Fraud Squad (ADR 0022): admin keys only.
-	admin.NewHandler(s.Admin, s.AdminKeys, admin.HandlerOptions{ClientKey: clientKey}).Register(mux)
+	// The read-only admin API for Fraud Squad (ADR 0022): server-admin keys
+	// or an approved fraud_review OAuth token for a selected Slack ID.
+	admin.NewHandler(s.Admin, s.AdminKeys, admin.HandlerOptions{ClientKey: clientKey, FraudReader: s.OAuth}).Register(mux)
 	return mux
 }
 
 // corsSkip lists the /api/ paths browsers never call, which get no CORS
 // headers (ADR 0011): wakatime-cli and agent endpoints (API keys), the
 // program API, which program backends call with OAuth tokens or API keys,
-// a program's submission calls included, and the admin API (admin keys). The web UI's own routes under
+// a program's submission calls included, and the admin API (server-admin
+// keys or Fraud Squad OAuth tokens). The web UI's own routes under
 // /api/v1/users/{username}/ (profile, live), the review link and the
 // user's own submissions keep CORS.
 var corsSkip = []string{

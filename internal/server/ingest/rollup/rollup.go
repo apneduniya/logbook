@@ -15,6 +15,8 @@ const Timeout = 2 * time.Minute
 // UnknownProject is the rollup project name for heartbeats without a project.
 const UnknownProject = "Unknown"
 
+const UnknownOperatingSystem = "Unknown"
+
 // maxSecondsPerMinute is the most a single minute can hold across all groups.
 const maxSecondsPerMinute = 60
 
@@ -23,6 +25,7 @@ type Key struct {
 	Project  string
 	Language string
 	Editor   string
+	OperatingSystem string
 	Category string
 }
 
@@ -31,6 +34,7 @@ func (k Key) compare(o Key) int {
 		cmp.Compare(k.Project, o.Project),
 		cmp.Compare(k.Language, o.Language),
 		cmp.Compare(k.Editor, o.Editor),
+		cmp.Compare(k.OperatingSystem, o.OperatingSystem),
 		cmp.Compare(k.Category, o.Category),
 	)
 }
@@ -216,6 +220,9 @@ func roundMinute(minute time.Time, groups map[Key]time.Duration) []Row {
 func normalizeKey(k Key) Key {
 	if k.Project == "" {
 		k.Project = UnknownProject
+	}
+	if k.OperatingSystem == "" {
+		k.OperatingSystem = UnknownOperatingSystem
 	}
 	return k
 }

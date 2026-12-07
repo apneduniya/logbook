@@ -16,5 +16,44 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_URL: postgres://logbook:logbook@postgres:5432/logbook?sslmode=disable
+      LOGBOOK_ADDR: 0.0.0.0:8080
+      LOGBOOK_BASE_URL: http://localhost:8080
+      LOGBOOK_WEB_URL: http://localhost:5173
+      LOGBOOK_DEV_LOGIN: "false"
+      LOGBOOK_DEV_INSECURE_COOKIE: "true"
+
+  web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile.dev
+    depends_on:
+      - server
+    environment:
+      LOGBOOK_API_URL: http://localhost:8080
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ../web:/app
+      - web-node-modules:/app/node_modules
+      - web-kit:/app/.svelte-kit
+    command: ["bun", "run", "dev", "--", "--host", "0.0.0.0"]
+    mem_limit: 768m
+
 volumes:
   logbook-pg:
+  web-node-modules:
+  web-kit:

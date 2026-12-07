@@ -48,12 +48,14 @@ The range can be at most 366 days.
   "credited_seconds": 9876,
   "credited_labels": { "you": 11400, "agent": 4200, "idle": 300 },
   "multi_device_minutes": 0,
-  "projects":   [{ "name": "logbook", "seconds": 10000, "credited_seconds": 8000 }],
+  "projects":   [{ "name": "logbook", "seconds": 10000, "credited_seconds": 8000, "ai_seconds": 1200 }],
   "languages":  [{ "name": "Go", "seconds": 9000 }],
   "editors":    [{ "name": "vscode", "seconds": 12345 }],
+  "operating_systems": [{ "name": "Windows", "seconds": 12345 }],
   "categories": [{ "name": "coding", "seconds": 12000 }],
-  "days": [{ "date": "2026-11-14", "seconds": 0, "credited_seconds": 0 },
-           { "date": "2026-11-15", "seconds": 1800, "credited_seconds": 1500 }]
+  "coding_rhythm": [{ "weekday": 0, "hour": 14, "seconds": 1200 }],
+  "days": [{ "date": "2026-11-14", "seconds": 0, "credited_seconds": 0, "ai_seconds": 0 },
+           { "date": "2026-11-15", "seconds": 1800, "credited_seconds": 1500, "ai_seconds": 300 }]
 }
 ```
 
@@ -61,8 +63,11 @@ The range can be at most 366 days.
 - `credited_labels` counts the minutes the agent reported, 60 s each, by label. A minute is counted once, under its strongest label across devices and projects (`you`, then `agent`, then `idle`).
 - `multi_device_minutes` counts minutes in which two or more devices credited `you` time (the `multi_device` flag). They are capped, not added.
 - `projects` includes projects that have credited time but no raw time (`seconds: 0`). Each project has `credited_seconds`.
+- `projects[].ai_seconds` is time labelled `agent` for that project. `days[].ai_seconds` is agent time by local date, counting each agent-labelled minute even if human activity also exists in that minute. Both are zero when there is no agent time.
+- `coding_rhythm` contains the non-zero weekday/hour buckets for keyboard time. `weekday` is 0 for Monday through 6 for Sunday; `hour` is local time from 0 through 23. Omitted weekday/hour pairs have zero time.
 - With `project`, credited time counts only that project, but the 60-second cap is still worked out over every project of the minute.
 - Lists are sorted by `seconds` (largest first), then by name; `projects` breaks ties by `credited_seconds`. They are `[]` when empty.
+- `operating_systems` is grouped from the operating system recorded with each heartbeat and retained in per-minute rollups.
 - `days` has one entry for every date in the range, with zeros filled in.
 - A day is a local calendar day, so a DST change day has 23 or 25 hours.
 
@@ -98,7 +103,10 @@ A project appears once it has tracked time or saved settings.
 {
   "name": "logbook",
   "total_seconds": 36000,
+  "hackatime_seconds": 12000,
+  "logbook_seconds": 24000,
   "credited_seconds": 30000,
+  "ai_seconds": 1200,
   "last_activity": "2026-11-20T10:31:00Z",
   "languages": [{ "name": "Go", "seconds": 30000 }],
   "repo_url": "https://github.com/apneduniya/logbook",
@@ -107,8 +115,9 @@ A project appears once it has tracked time or saved settings.
 }
 ```
 
-- `total_seconds` is all-time raw time. `credited_seconds` is all-time credited time (`null` without a device).
-- A project with credited time and no heartbeats is listed too, with `total_seconds: 0`.
+- `total_seconds` is all-time raw time at the keyboard. `credited_seconds` is all-time human time credited by the agent (`null` without a device). `ai_seconds` is AI-only time, one minute per agent-labelled minute.
+- On project responses, `hackatime_seconds` and `logbook_seconds` split `total_seconds` by imported Hackatime heartbeats and heartbeats tracked directly by Logbook. They add up to `total_seconds`; duplicate heartbeats count once. The project list includes these fields so the dashboard can combine imported history with time counted by the Logbook agent.
+- A project with AI-only time and no keyboard activity is listed too, with `total_seconds: 0` and its `ai_seconds` set.
 - `last_activity` is the end of the last tracked minute of any label, from heartbeats or the agent. It is `null` when the project has settings but no tracked time.
 - `hidden` projects are left out of the public profile entirely, including its totals and languages.
 

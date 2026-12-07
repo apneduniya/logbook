@@ -34,6 +34,7 @@ type fakeIdentity struct {
 	FirstName string `json:"first_name,omitempty"`
 	LastName  string `json:"last_name,omitempty"`
 	Email     string `json:"primary_email,omitempty"`
+	SlackID   string `json:"slack_id,omitempty"`
 }
 
 func newFakeHCA(t *testing.T, redirectURI string) *fakeHCA {
@@ -109,5 +110,5 @@ func (f *fakeHCA) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"identity": id, "scopes": []string{"email", "name"}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"identity": id, "scopes": []string{"email", "name", "slack_id"}})
 }

@@ -12,9 +12,9 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// hcaScopes is the least we need: email for the account record and name for
-// a display name and username. See HCA's /docs/api for the scope list.
-var hcaScopes = []string{"email", "name"}
+// hcaScopes includes the account fields shown in Settings: email, name and
+// the user's Slack ID. See HCA's /docs/api for the scope list.
+var hcaScopes = []string{"email", "name", "slack_id"}
 
 // maxMeBody caps the /api/v1/me response we read.
 const maxMeBody = 64 << 10

@@ -2,6 +2,8 @@
 
 Links a Logbook account to the user's Hackatime account (ADR 0004), imports their Hackatime history in the background, and keeps their Hackatime trust level current.
 
+Imported records are heartbeat activity, not YSWS submission records. They contribute to the combined project activity totals and retain their Hackatime-import source. They do not identify which program, if any, previously received those hours.
+
 All four endpoints need a browser session (`RequireSession`). `DELETE` also needs the `X-CSRF-Token` header, which the session middleware checks. Errors are JSON: `{"error": "message"}`.
 
 ## `GET /auth/hackatime/link`

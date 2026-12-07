@@ -1,4 +1,4 @@
-# Crediting rules (struggle engine), rules v1
+# Crediting rules (struggle engine), rules v2
 
 Draft, 20 Nov 2026. Implemented by `pkg/struggle`; the decision record is ADR 0010.
 
@@ -26,11 +26,11 @@ Logbook doesn't try to measure "struggle" directly; nobody can. It starts from t
 
 For every minute, per device:
 
-1. **Present:** the person touched the machine in or just before the minute: OS idle time < 60 s at some sample in the minute.
+1. **Present:** the person touched the machine recently: OS idle time < 30 s at a sample in the minute.
    - If the device has no working idle source (some Wayland desktops, headless machines), fall back to editor heartbeats with a write or cursor movement in the minute. Mark the minute `low_signal`.
-2. **Engaged:** present now, or present at some point in the last **3 minutes** (thinking and reading time) *and* the focused app is an editor, terminal, AI app, or a browser or unrecognised app during an active session.
+2. **Engaged:** present in this minute *and* the focused app is an editor, terminal, AI app, or an unrecognised app during an active session. Browser minutes need a human editor or AI signal in that same minute, so opening Logbook after coding cannot keep adding time. Input from an earlier minute does not keep adding time while the person is idle. While an agent is busy, the person must have input in that same minute.
    - An active session means one of the person's own signals within the last 15 minutes: an editor heartbeat not attributed to AI, a prompt the person sent, or an answer to a permission ask. An agent's events alone don't keep a session active, so a running agent doesn't make browsing count.
-   - A browser outside an active session doesn't count.
+   - A browser with no human editor or AI signal in the same minute doesn't count.
    - Input with no project and no active session (nothing to say any project is being worked on) isn't engaged.
 3. **Agent busy:** an AI session has an open turn, between `prompt_submit` (or the agent's first tool call or permission ask, when no prompt was seen) and `turn_end`. A turn with no events for 10 minutes is treated as ended.
 4. **Label:**
@@ -39,9 +39,9 @@ For every minute, per device:
    - otherwise `idle`.
 5. **Project:** a `you` minute goes to the project of the most recent heartbeat or AI event in the last 5 minutes. AI events are matched by repository path, not folder name. If two projects had events in the same minute, the seconds are split by the person's own signals (human heartbeats, prompts, permission answers), and only when there are none by all events, so an agent's tool calls never outweigh the person's own editing.
 
-Only `you` minutes earn credit, up to 60 seconds each. A person watching the agent work (input within 3 minutes, focus on the terminal or AI app) is `you`. A person who walked away while the agent works is `agent`.
+Only `you` minutes earn credit, up to 60 seconds each. A minute of agent work is credited only when the person has input during that same minute. A person who walked away while the agent works is `agent`, even if they were active shortly beforehand. The previous v1 rules remain available only to replay records that already carry `rules_version: v1`.
 
-## Cuts (rules v1)
+## Cuts (rules v2)
 
 | Code | Rule | Effect |
 |---|---|---|
@@ -71,9 +71,9 @@ Only `you` minutes earn credit, up to 60 seconds each. A person watching the age
 
 ## Tuning
 
-The thresholds (3 min, 15 s, 25 characters, and so on) are first guesses. They'll be tuned on real sessions from the team and the pilot program, and every change bumps the rules version. Submitted hours are always re-checked with the version that produced them.
+The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) are first guesses. They'll be tuned on real sessions from the team and the pilot program, and every change bumps the rules version. Submitted hours are always re-checked with the version that produced them.
 
-## Implementation notes (rules v1)
+## Implementation notes (rules v2)
 
 `pkg/struggle` implements the rules above. Where the text above leaves room, the code decides as follows; ADR 0012 records the output contract. Golden scenarios in `pkg/struggle/testdata` pin every rule.
 
@@ -87,19 +87,19 @@ The thresholds (3 min, 15 s, 25 characters, and so on) are first guesses. They'l
 - Output rows are sorted by (minute, project). Every `you` and `agent` minute is emitted, and every `idle` minute that has a project. An idle minute with no project (nothing happened in the last 5 minutes) is not emitted, so a missing minute means idle.
 
 **Present**
-- A minute is present when an activity sample in it reports OS idle time under 60 s, as the rule says. A single input therefore makes its own minute present, and the next one too when a sample there still sees it within 60 s.
+- A minute is present only when a sample in that minute reports OS idle time under 30 s; there is no extra grace period from an earlier minute. A sample just after a minute boundary can still fall under that threshold. The minute can receive up to 60 seconds because Logbook stores credit in whole-minute buckets.
 - NaN, negative or infinite idle readings are ignored. Readings are capped at 10⁷ s.
 
 **Engaged**
-- Present in the minute or in one of the 3 minutes before it, and the focus is allowed.
-- The focus is allowed if any sample in the minute shows an editor, terminal or AI app, or a browser or `unknown` focus (the sensor reports `unknown` when it can't read the focused app; an unrecognised `FocusKind` is read the same way) during an active session. `other` isn't allowed.
+- Present in the minute, and the focus is allowed. If an agent is busy, presence must be in the same minute.
+- The focus is allowed if any sample in the minute shows an editor, terminal or AI app. An unrecognised app is allowed during an active session. Browser focus needs a human editor or AI signal in that same minute; this prevents recent editor activity from making dashboard browsing count. `other` isn't allowed.
 - With no sample in the minute, the latest sample of the 2 minutes before decides. With none at all, the focus is allowed: a missing focus signal is never held against the person.
 - Active session: one of the person's own signals in the minute or the 15 minutes before it. These are: a heartbeat not attributed to AI; a `prompt_submit` that isn't flagged `automated_session`; an answer to a permission ask (the session's next event after a `permission_ask`, or a `permission_ask` carrying a `Decision`, which is how OpenCode reports the reply). A `permission_ask` with a `Decision` always counts, even when the ask it answers is before the caller's data or its turn has timed out; a reply that also ends a wait counts once.
 - An engaged minute with no project (below) and no active session is not engaged: keyboard use with no editor or AI activity at all isn't evidence of work.
 
 **Low-signal fallback**
 - "No working idle source" means no activity sample within 2 minutes either side of the minute. The fallback is decided per minute, so a sensor that stalls for a few minutes is covered too.
-- Presence then comes from human heartbeats in the minute. A human heartbeat is one not attributed to AI. It counts if it is a write, or if its line or cursor differs from the person's last heartbeat **on the same file** within 30 minutes (both known). Switching to another file is not movement: editors also send heartbeats when files change on disk. The 3-minute grace applies as usual, and `you` rows are flagged `low_signal`.
+- Presence then comes from human heartbeats in the minute. A human heartbeat is one not attributed to AI. It counts if it is a write, or if its line or cursor differs from the person's last heartbeat **on the same file** within 30 minutes (both known). Switching to another file is not movement: editors also send heartbeats when files change on disk. `you` rows are flagged `low_signal`.
 - `background_editor`: a low-signal minute that has heartbeats, but no human write or movement in it or in the 4 minutes before it, and is neither engaged nor agent-busy. It is labelled `idle` with cut `background_editor` instead of `idle`.
 
 **Turns and agent busy**
@@ -157,7 +157,7 @@ The thresholds (3 min, 15 s, 25 characters, and so on) are first guesses. They'l
 - The engine sorts copies of every input with a total order and drops exact duplicates. Maps are used only for lookups, never to order output. `time.Now` is never read.
 - A 2-hour window with 60 minutes of context takes about 7 to 12 ms on a shared 4-vCPU server (AMD EPYC) (`BenchmarkCompute2h`). The input has activity every 5 s, heartbeats every ~30 s, an agent turn every 5 minutes with a tool call every ~10 s, and OTel points. Memory is linear in events plus minutes.
 
-**Changes after review (still rules v1, before any release)**
+**Changes after review to v1 (before any release)**
 
 These changed the meaning of the rules above, not only the code, and need the owner's sign-off: presence now follows the "idle < 60 s at a sample" wording (about one more credited minute after each pause); browser and unknown focus need the person's own signals, not an agent's; input with no project and no active session isn't credited; minutes are split by the person's own signals; the loop rule ignores short prompts and repeats with editing between them; turn cuts reach 25 minutes after the prompt and spare minutes with human editing; `otel_mismatch` compares against user + cli time; a file switch is no longer movement on low-signal devices.
 
@@ -174,3 +174,7 @@ Fixes from a third review, also still rules v1:
 
 Fixes from a fourth review, also still rules v1 (ADR 0016, since replaced by ADR 0017's event log and computation keys; no rule changed, only which events a final minute counts):
 - A minute's final credit counts the events that had arrived by its cutoff, and the agent makes no minute final until it has been up 15 minutes after a start and the hook spool is drained. Before, the catch-up run after a restart could freeze a minute before the spool was drained: with the same long prompt at −4, −2 and 0, the agent stopped at +1, tool calls spooled at +8 and +16 and a restart at +47, minute +2 was final at 60 s and a re-run with the drained calls cut it to 0 as `loop`. Likewise an editor heartbeat for +2 flushed at +48 from wakatime-cli's offline queue was lost (0 s stored, 60 s on a re-run). Now the drained calls and the flushed heartbeat count (+2 is 0 s and 60 s), and an event arriving after its minute is final is ignored for it the same way on the agent and in any re-run. Before, a reply counted only when the engine had seen the ask it answered and the wait was still open; a reply whose ask was before the caller's data, or had timed out, opened an inferred turn but wasn't a signal, so with fresh input and browser or unknown focus the minute was `agent` with 0 credit instead of `you`.
+
+## Rules v2
+
+Rules v2 removes the v1 three-minute input grace and requires OS idle time under 30 seconds in the minute being credited. This prevents a single old input from continuing to create credited minutes while someone is away. Whole-minute buckets can still award up to one minute for a short active burst. The server keeps the v1 engine available so minutes and submissions recorded under v1 can still be checked with their original rules.

@@ -161,12 +161,13 @@ func (c *Client) RegisterDevice(ctx context.Context, t Target, d DeviceRequest) 
 // Minute is one credited minute in a minutes upload.
 type Minute struct {
 	// Minute is UTC on a whole minute; JSON encodes it as RFC 3339.
-	Minute   time.Time `json:"minute"`
-	Project  string    `json:"project"`
-	Label    string    `json:"label"`
-	Credited int       `json:"credited"`
-	Cuts     []string  `json:"cuts"`
-	Flags    []string  `json:"flags"`
+	Minute    time.Time `json:"minute"`
+	Project   string    `json:"project"`
+	Label     string    `json:"label"`
+	AIHarness string    `json:"ai_harness,omitempty"`
+	Credited  int       `json:"credited"`
+	Cuts      []string  `json:"cuts"`
+	Flags     []string  `json:"flags"`
 	// ComputedAt and Snapshot are the computation key that produced the
 	// row (ADR 0017): the end of the engine's window (a whole minute, UTC)
 	// and the high-water mark of the agent's event log. All rows of a
@@ -181,6 +182,7 @@ type Minute struct {
 type StoredMinute struct {
 	Project    string     `json:"project"`
 	Label      string     `json:"label"`
+	AIHarness  string     `json:"ai_harness,omitempty"`
 	Credited   int        `json:"credited"`
 	Cuts       []string   `json:"cuts"`
 	Flags      []string   `json:"flags"`

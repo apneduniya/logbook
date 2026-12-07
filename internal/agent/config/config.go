@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -49,6 +50,30 @@ func MigrateRetired(u string) string {
 	api, _ := url.Parse(DefaultServerURL)   // a constant that parses
 	p.Host = api.Host
 	return strings.TrimRight(p.String(), "/")
+}
+
+// WebOrigin returns the trusted browser origin paired with an agent's API
+// server. The local agent uses it to accept explicit submission requests
+// from the Logbook web app without exposing its API key to browser code.
+func WebOrigin(serverURL string) string {
+	u, err := url.Parse(strings.TrimSpace(serverURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if host == "localhost" || host == "127.0.0.1" {
+		// The local development web app runs on Vite's default port.
+		if port == "8080" {
+			port = "5173"
+		}
+	} else if strings.HasPrefix(host, "api.") {
+		host = strings.TrimPrefix(host, "api.")
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	return u.Scheme + "://" + host
 }
 
 // Config is the agent's settings, stored as JSON with mode 0600.

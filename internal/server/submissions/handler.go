@@ -276,8 +276,34 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) error {
 		httpapi.WriteJSON(w, http.StatusAccepted, map[string]any{"submission": out.Submission})
 		return nil
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteJSON(w, http.StatusOK, reviewerReviewJSON(out))
 	return nil
+}
+
+// reviewerPacket strips person-level Hackatime trust and device labels from
+// the ordinary review surface while retaining the time and evidence packet.
+func reviewerPacket(p *submission.Packet) any {
+	if p == nil {
+		return nil
+	}
+	copy := *p
+	copy.Devices = append([]submission.PacketDevice(nil), p.Devices...)
+	for i := range copy.Devices {
+		copy.Devices[i].Name = "Device " + strconv.Itoa(i+1)
+		copy.Devices[i].OS = ""
+	}
+	return struct {
+		submission.Packet
+		Trust *submission.Trust `json:"trust,omitempty"`
+	}{Packet: copy}
+}
+
+func reviewerReviewJSON(out Review) any {
+	return struct {
+		Submission ReviewSubmission `json:"submission"`
+		Packet     any               `json:"packet"`
+		Decision   *Decision         `json:"decision"`
+	}{Submission: out.Submission, Packet: reviewerPacket(out.Packet), Decision: out.Decision}
 }
 
 func (h *Handler) decide(w http.ResponseWriter, r *http.Request) error {
@@ -385,7 +411,10 @@ func (h *Handler) ofProgramOne(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return mapError(err)
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		Summary
+		Packet any `json:"packet"`
+	}{Summary: out.Summary, Packet: reviewerPacket(out.Packet)})
 	return nil
 }
 

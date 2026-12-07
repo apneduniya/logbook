@@ -108,7 +108,7 @@ const getActiveAPIKeyByHash = `-- name: GetActiveAPIKeyByHash :one
 SELECT k.id, k.user_id, k.last_used_at, u.username, u.role
 FROM api_keys k
 JOIN users u ON u.id = k.user_id
-WHERE k.key_hash = $1 AND k.revoked_at IS NULL
+WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.banned_at IS NULL
 `
 
 type GetActiveAPIKeyByHashRow struct {
@@ -134,7 +134,7 @@ func (q *Queries) GetActiveAPIKeyByHash(ctx context.Context, keyHash []byte) (Ge
 
 const getActiveSession = `-- name: GetActiveSession :one
 SELECT s.id_hash, s.user_id, s.csrf_token, s.expires_at, s.last_seen_at,
-       u.username, u.role
+       u.username, u.role, u.slack_id, coalesce((u.banned_at IS NOT NULL), false)::boolean AS banned
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.id_hash = $1 AND s.expires_at > $2
@@ -153,6 +153,8 @@ type GetActiveSessionRow struct {
 	LastSeenAt time.Time
 	Username   string
 	Role       string
+	SlackID    string
+	Banned     bool
 }
 
 func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (GetActiveSessionRow, error) {
@@ -166,18 +168,21 @@ func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionPara
 		&i.LastSeenAt,
 		&i.Username,
 		&i.Role,
+		&i.SlackID,
+		&i.Banned,
 	)
 	return i, err
 }
 
 const insertSignInUser = `-- name: InsertSignInUser :one
-INSERT INTO users (hca_id, username, display_name, email)
-VALUES ($1, $2, $3, $4)
+INSERT INTO users (hca_id, username, display_name, email, slack_id)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (hca_id) DO UPDATE
     SET display_name = EXCLUDED.display_name,
         email        = EXCLUDED.email,
+        slack_id     = EXCLUDED.slack_id,
         updated_at   = now()
-RETURNING id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id
+RETURNING id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id, slack_id, banned_at, ban_reason, banned_by
 `
 
 type InsertSignInUserParams struct {
@@ -185,6 +190,7 @@ type InsertSignInUserParams struct {
 	Username    string
 	DisplayName string
 	Email       string
+	SlackID     string
 }
 
 // Creates a user on first sign-in. A concurrent first sign-in of the same
@@ -195,6 +201,7 @@ func (q *Queries) InsertSignInUser(ctx context.Context, arg InsertSignInUserPara
 		arg.Username,
 		arg.DisplayName,
 		arg.Email,
+		arg.SlackID,
 	)
 	var i User
 	err := row.Scan(
@@ -210,6 +217,10 @@ func (q *Queries) InsertSignInUser(ctx context.Context, arg InsertSignInUserPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PublicID,
+		&i.SlackID,
+		&i.BannedAt,
+		&i.BanReason,
+		&i.BannedBy,
 	)
 	return i, err
 }
@@ -332,19 +343,25 @@ func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (int
 
 const updateSignInProfile = `-- name: UpdateSignInProfile :one
 UPDATE users
-SET display_name = $2, email = $3, updated_at = now()
+SET display_name = $2, email = $3, slack_id = $4, updated_at = now()
 WHERE id = $1
-RETURNING id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id
+RETURNING id, hca_id, username, display_name, email, avatar_url, timezone, profile_public, role, created_at, updated_at, public_id, slack_id, banned_at, ban_reason, banned_by
 `
 
 type UpdateSignInProfileParams struct {
 	ID          uuid.UUID
 	DisplayName string
 	Email       string
+	SlackID     string
 }
 
 func (q *Queries) UpdateSignInProfile(ctx context.Context, arg UpdateSignInProfileParams) (User, error) {
-	row := q.db.QueryRow(ctx, updateSignInProfile, arg.ID, arg.DisplayName, arg.Email)
+	row := q.db.QueryRow(ctx, updateSignInProfile,
+		arg.ID,
+		arg.DisplayName,
+		arg.Email,
+		arg.SlackID,
+	)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -359,6 +376,10 @@ func (q *Queries) UpdateSignInProfile(ctx context.Context, arg UpdateSignInProfi
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PublicID,
+		&i.SlackID,
+		&i.BannedAt,
+		&i.BanReason,
+		&i.BannedBy,
 	)
 	return i, err
 }

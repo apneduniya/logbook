@@ -58,7 +58,9 @@ Listens on `cfg.LocalAddr`, which must be `127.0.0.1:<port>` or `localhost:<port
 
 - come from a loopback remote address;
 - carry `Host: 127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding defence);
-- not carry an `Origin` other than `http://127.0.0.1:<port>`/`http://localhost:<port>`, nor `Sec-Fetch-Site: cross-site|same-site` (CSRF defence).
+- not carry an `Origin` other than `http://127.0.0.1:<port>`/`http://localhost:<port>`, nor `Sec-Fetch-Site: cross-site|same-site` (CSRF defence). The two browser submission routes are the only exception: they require the exact paired Logbook web origin and an explicit user-action header.
+
+The website sends the project and date range; the agent keeps its API key and signed evidence local, returns a preview, and uploads only after the user confirms. The CLI submission path remains available.
 
 Otherwise it gets `403 {"error": ...}`.
 
@@ -67,6 +69,8 @@ Otherwise it gets `403 {"error": ...}`.
 | `POST /api/v1/users/current/heartbeats(.bulk)`, same under `/api/hackatime/v1` | the Logbook API key, as wakatime-cli sends it (`Basic base64(key)`, also `Bearer`, `api_key=`) | Same request and response shapes as the server (`docs/api/ingest.md`): single → `201` (`/api/v1`) or `202` (`/api/hackatime/v1`); bulk → `201` with one `[body, status]` per item, `400` for invalid items. Valid heartbeats are queued and answered immediately; nothing waits on the network. `X-Machine-Name` and the `User-Agent` are folded into the heartbeat body (the server's attribution rule) so they survive the upload. If the database write fails the answer is `500`, so wakatime-cli keeps the heartbeats in its own offline queue. |
 | `GET .../users/current/statusbar/today` | API key | Proxied to `<server>/api/v1/users/current/statusbar/today` with a 3 s timeout and a 30 s cache (failures are cached too, so a dropped network doesn't slow every poll). Only one upstream request is in flight; other polls meanwhile get the last answer or the local estimate at once. If the server can't be reached, rejects the key or answers badly, the agent answers `200` with a WakaTime-shaped body computed from today's local heartbeat log (gaps up to 2 minutes, like the server) and the text suffixed with `(offline)` or `(re-login needed)`. |
 | `POST /local/v1/events` | `X-Logbook-Token` = `cfg.LocalToken`, constant-time compare | JSON array of `wire.LocalEvent`, ≤ 1 MiB and ≤ 500 events. Invalid events are counted and skipped; valid ones are stored in one transaction. Answer: `200 {"accepted": n, "rejected": m}`. |
+| `POST /local/v1/submissions/preview` | Exact paired Logbook web origin; explicit intent header | Builds and returns the evidence summary without uploading. |
+| `POST /local/v1/submissions/confirm` | Exact paired Logbook web origin; explicit intent header after preview | Rebuilds the request from the selected project and range, then uploads using the local device registration. |
 | `POST /v1/metrics` | `X-Logbook-Token` = the OTLP token (derived from the local token, see [harness.md](harness.md#claude-code-telemetry-active-time)) | OTLP/HTTP JSON metrics from Claude Code. Keeps `claude_code.active_time.total` only (see below). `200` with `{}` or an OTLP `partialSuccess` naming rejected datapoints; `415` for protobuf (logged once) or an encoding other than gzip; `413` over 1 MiB (also after gunzip); `503` if storing fails, which the exporter retries. |
 | `POST /v1/logs` | same | Accepted and discarded (`200 {}`). The installer never sends logs here. |
 | `GET /` | none | Status page: server-rendered HTML, inline CSS, no scripts, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. |

@@ -20,7 +20,7 @@ A submission is one project, one UTC date range of whole days, and optionally on
 
 **Which minutes:** every credited-minute row the server holds for that user, project and range, from every device, frozen at the moment of submission, together with the project's **capped** seconds for each of those minutes. When devices together credit more than 60 s in a minute, the cap (ADR 0014, `credited_project_minutes`) shares the minute across all projects and devices, so the project's value depends on rows outside the submission; freezing the capped value keeps that. The packet's totals and every decision use the frozen capped values; the device rows are what the re-check replays.
 
-**Who can submit:** a user whose linked Hackatime account is banned (`red`, unmasked, as `hackatime.TrustLevel.Banned` defines) gets `403`. The trust level is re-read from Hackatime when it's more than 24 hours old; if Hackatime can't be reached, the last known level decides. A user with no Hackatime link can submit; the review page says "Hackatime not linked" so the program can apply its own rule.
+**Who can submit:** a user whose linked Hackatime account is banned (`red`, unmasked, as `hackatime.TrustLevel.Banned` defines) gets `403`. The trust level is re-read from Hackatime when it's more than 24 hours old; if Hackatime can't be reached, the last known level decides. A user with no Hackatime link can submit; that link state is private from ordinary program reviewers (ADR 0023).
 
 **Range:** at most 92 days, ending no later than the last day every included device has sealed. The agent refuses a range ending today, with a plain reason: "today's evidence is sealed after midnight UTC".
 
@@ -74,7 +74,7 @@ The packet never shows other projects, file paths outside the project, or anythi
 
 - A member of the submission's program (ADR 0021) can **approve**, **adjust** (approved hours, which can only be lower than counted, plus a reason) or **reject** (a reason). The latest decision is shown on the packet with who and when. Every decision goes into `audit_log`.
 - The submitter can never decide on their own submission.
-- The review page shows the submitter's Hackatime trust level (masked as Hackatime masks it publicly) at submission, stored, and now, read when the page is served, with when it was last checked. Recording a decision first refreshes the trust level if it's more than 24 hours old (the last known level decides if Hackatime can't be reached; `red` is sticky, as `TrustRefresher` already keeps it). Approving or adjusting while the submitter is banned is refused (`409`); rejecting is allowed. The submission records which Hackatime account was linked when it was made, and approving or adjusting is also refused while the submitter isn't linked to that same account (unlinked, or switched to another account to hide a ban of the first); the review page says when the account changed.
+- The original review design showed masked Hackatime trust on the public review page. This is superseded by [ADR 0023](0023-anonymous-program-review.md): ordinary reviewers receive no submitter identity, Hackatime account/link state, or trust details. The server still refreshes and enforces eligibility before approval or adjustment; its response is generic. Fraud Squad access is separate, approved, and audited.
 - A submission with no program has no decisions. Its link is evidence only.
 
 ### Checking it without us

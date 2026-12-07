@@ -13,6 +13,7 @@ import (
 )
 
 type Querier interface {
+	APIKeysRevokeUser(ctx context.Context, arg APIKeysRevokeUserParams) (int64, error)
 	// An audit row for a server command-line action (no actor).
 	AdminAuditCommand(ctx context.Context, arg AdminAuditCommandParams) error
 	// user/audit_log: entries the user acted in, or about the user, their
@@ -199,6 +200,15 @@ type Querier interface {
 	// The user's earliest heartbeat, or NULL. Reads one row from the oldest
 	// non-empty partition via the (user_id, time) primary key.
 	FirstHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
+	FraudAPIReadInsert(ctx context.Context, arg FraudAPIReadInsertParams) error
+	FraudApplicationForOwner(ctx context.Context, arg FraudApplicationForOwnerParams) (FraudSquadApplication, error)
+	FraudApplicationInsert(ctx context.Context, arg FraudApplicationInsertParams) (FraudSquadApplication, error)
+	FraudApplicationSetDecision(ctx context.Context, arg FraudApplicationSetDecisionParams) (FraudSquadApplication, error)
+	FraudApplicationsForReview(ctx context.Context) ([]FraudApplicationsForReviewRow, error)
+	FraudMemberAllowed(ctx context.Context, arg FraudMemberAllowedParams) (bool, error)
+	FraudMemberInsert(ctx context.Context, arg FraudMemberInsertParams) error
+	FraudMembersDeleteApp(ctx context.Context, appID uuid.UUID) error
+	FraudMembersForApp(ctx context.Context, appID uuid.UUID) ([]FraudMembersForAppRow, error)
 	GetActiveAPIKeyByHash(ctx context.Context, keyHash []byte) (GetActiveAPIKeyByHashRow, error)
 	GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (GetActiveSessionRow, error)
 	GetHackatimeImport(ctx context.Context, userID uuid.UUID) (HackatimeImport, error)
@@ -219,6 +229,9 @@ type Querier interface {
 	// Creates a user on first sign-in. A concurrent first sign-in of the same
 	// identity updates the profile instead of failing.
 	InsertSignInUser(ctx context.Context, arg InsertSignInUserParams) (User, error)
+	IntegrityReportDismiss(ctx context.Context, arg IntegrityReportDismissParams) (IntegrityReportDismissRow, error)
+	IntegrityReportSetBanned(ctx context.Context, arg IntegrityReportSetBannedParams) (IntegrityReportSetBannedRow, error)
+	IntegrityReportsForReview(ctx context.Context) ([]IntegrityReportsForReviewRow, error)
 	LastHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
 	ListActiveAPIKeys(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
 	ListHackatimeLinksDueForTrustCheck(ctx context.Context, arg ListHackatimeLinksDueForTrustCheckParams) ([]uuid.UUID, error)
@@ -254,6 +267,7 @@ type Querier interface {
 	// A live app as one of its members sees it. No row: no such app, deleted,
 	// or the user isn't a member.
 	OAuthAppForMember(ctx context.Context, arg OAuthAppForMemberParams) (OAuthAppForMemberRow, error)
+	OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) error
 	// Returns no row when the slug is taken (by any app, deleted ones included).
 	OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) (OauthApp, error)
 	// Locks a live app owned by owner_id against other changes to it for the
@@ -261,8 +275,12 @@ type Querier interface {
 	// insert's foreign key check takes FOR KEY SHARE on the app, and must not
 	// wait here while it holds a grant that app deletion then waits for.
 	OAuthAppLockOwned(ctx context.Context, arg OAuthAppLockOwnedParams) (uuid.UUID, error)
+	OAuthAppRequestVerification(ctx context.Context, arg OAuthAppRequestVerificationParams) (OauthApp, error)
+	OAuthAppReviewQueue(ctx context.Context) ([]OAuthAppReviewQueueRow, error)
+	OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRevokeFraudReviewParams) error
 	// Replaces a confidential app's secret. No row for public apps.
 	OAuthAppSetSecret(ctx context.Context, arg OAuthAppSetSecretParams) (OauthApp, error)
+	OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVerificationParams) (OauthApp, error)
 	OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) (OauthApp, error)
 	// Live apps the user owns or reviews for, newest first.
 	OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]OAuthAppsForMemberRow, error)
@@ -279,6 +297,7 @@ type Querier interface {
 	OAuthCodesBurnForApp(ctx context.Context, arg OAuthCodesBurnForAppParams) error
 	// Marks the user's unused codes for the app as used, so none can be exchanged.
 	OAuthCodesBurnForGrant(ctx context.Context, arg OAuthCodesBurnForGrantParams) error
+	OAuthCodesBurnForUser(ctx context.Context, arg OAuthCodesBurnForUserParams) (int64, error)
 	OAuthDeleteExpiredRequests(ctx context.Context, expiresAt time.Time) (int64, error)
 	// The family's codes that expired before `before`, unless a token of the
 	// family is still usable at `now`: a used code is the record that replaying
@@ -328,6 +347,7 @@ type Querier interface {
 	OAuthTokensRevokeApp(ctx context.Context, arg OAuthTokensRevokeAppParams) (int64, error)
 	OAuthTokensRevokeFamily(ctx context.Context, arg OAuthTokensRevokeFamilyParams) (int64, error)
 	OAuthTokensRevokeGrant(ctx context.Context, arg OAuthTokensRevokeGrantParams) (int64, error)
+	OAuthTokensRevokeUser(ctx context.Context, arg OAuthTokensRevokeUserParams) (int64, error)
 	ProfileGetByID(ctx context.Context, id uuid.UUID) (ProfileGetByIDRow, error)
 	// Locks the user row until the transaction ends (see ProjectsSettingsGetForUpdate).
 	ProfileGetByIDForUpdate(ctx context.Context, id uuid.UUID) (ProfileGetByIDForUpdateRow, error)
@@ -404,8 +424,12 @@ type Querier interface {
 	// heartbeats too.
 	ProgramUserByPublicID(ctx context.Context, publicID int64) (ProgramUserByPublicIDRow, error)
 	ProgramUserByUsername(ctx context.Context, username string) (ProgramUserByUsernameRow, error)
-	// All-time capped credited seconds per project (ADR 0014), and the last
-	// minute any device reported for it.
+	// The same source split for every project in one pass, for the dashboard's
+	// project list. Previous heartbeat is global to the user, matching the
+	// per-project query above.
+	ProjectsAllSourceTotals(ctx context.Context, userID uuid.UUID) ([]ProjectsAllSourceTotalsRow, error)
+	// All-time human-credit seconds and agent-only minutes per project, plus the
+	// last minute any device reported for it.
 	ProjectsCreditedTotals(ctx context.Context, arg ProjectsCreditedTotalsParams) ([]ProjectsCreditedTotalsRow, error)
 	// Per (project, language): credited seconds and last activity of any label.
 	ProjectsMinuteTotals(ctx context.Context, arg ProjectsMinuteTotalsParams) ([]ProjectsMinuteTotalsRow, error)
@@ -419,6 +443,10 @@ type Querier interface {
 	ProjectsSettingsList(ctx context.Context, userID uuid.UUID) ([]Project, error)
 	// Partial update: a NULL argument keeps the current (or default) value.
 	ProjectsSettingsUpsert(ctx context.Context, arg ProjectsSettingsUpsertParams) (Project, error)
+	// Compute the imported share of a project's raw activity. The project page
+	// applies this ratio to the minute-capped total so source amounts still add
+	// up exactly when several projects overlap a minute's 60-second cap.
+	ProjectsSourceTotals(ctx context.Context, arg ProjectsSourceTotalsParams) ([]ProjectsSourceTotalsRow, error)
 	PublicPrograms(ctx context.Context) ([]PublicProgramsRow, error)
 	// Adds a level read for the user to hackatime_trust_history: when the newest
 	// row has the same level, its checked_at moves forward; otherwise (a change,
@@ -515,6 +543,9 @@ type Querier interface {
 	// the server queued) and for callers that have already checked access.
 	SubmissionGet(ctx context.Context, id uuid.UUID) (Submission, error)
 	SubmissionInsert(ctx context.Context, arg SubmissionInsertParams) error
+	// One report per submission. A newer packet version reopens a dismissed
+	// report; checking the same packet never creates repeat inbox noise.
+	SubmissionIntegrityReportCreate(ctx context.Context, arg SubmissionIntegrityReportCreateParams) error
 	// The newest decision of each submission, with the decider's username
 	// ("" once their account is gone).
 	SubmissionLatestDecisions(ctx context.Context, ids []uuid.UUID) ([]SubmissionLatestDecisionsRow, error)
@@ -588,7 +619,12 @@ type Querier interface {
 	UpdateHackatimeTrust(ctx context.Context, arg UpdateHackatimeTrustParams) (int64, error)
 	UpdateSignInProfile(ctx context.Context, arg UpdateSignInProfileParams) (User, error)
 	UpsertHackatimeLink(ctx context.Context, arg UpsertHackatimeLinkParams) (HackatimeLink, error)
+	UserBanClear(ctx context.Context, slackID string) (UserBanClearRow, error)
+	UserBanSet(ctx context.Context, arg UserBanSetParams) (UserBanSetRow, error)
+	UserBySlackID(ctx context.Context, slackID string) (UserBySlackIDRow, error)
+	UserSlackID(ctx context.Context, id uuid.UUID) (string, error)
 	UsernameExists(ctx context.Context, username string) (bool, error)
+	UsersListBanned(ctx context.Context) ([]UsersListBannedRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

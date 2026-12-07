@@ -172,7 +172,7 @@ func toStored(rows []db.CreditedMinutesForDeviceRow) []Stored {
 		}
 		out[i] = Stored{
 			Item: Item{
-				Minute: r.Minute.UTC(), Project: r.Project, Label: r.Label, Credited: int(r.Credited),
+				Minute: r.Minute.UTC(), Project: r.Project, Label: r.Label, AIHarness: r.AiHarness, Credited: int(r.Credited),
 				Cuts: codes(r.Cuts), Flags: codes(r.Flags), Key: key,
 			},
 			RulesVersion: r.RulesVersion,
@@ -195,6 +195,7 @@ type upsertRow struct {
 	Minute     time.Time `json:"minute"`
 	Project    string    `json:"project"`
 	Label      string    `json:"label"`
+	AIHarness  string    `json:"ai_harness,omitempty"`
 	Credited   int       `json:"credited"`
 	Cuts       []string  `json:"cuts"`
 	Flags      []string  `json:"flags"`
@@ -247,7 +248,7 @@ func upsert(ctx context.Context, q *db.Queries, userID, deviceID uuid.UUID, rule
 	rows := make([]upsertRow, len(items))
 	for i, it := range items {
 		rows[i] = upsertRow{
-			Minute: it.Minute, Project: it.Project, Label: it.Label, Credited: it.Credited,
+			Minute: it.Minute, Project: it.Project, Label: it.Label, AIHarness: it.AIHarness, Credited: it.Credited,
 			Cuts: it.Cuts, Flags: it.Flags, ComputedAt: it.Key.ComputedAt, Snapshot: it.Key.Snapshot,
 		}
 	}

@@ -35,7 +35,15 @@ We implement the authorization-code grant ourselves (RFC 6749 §4.1, PKCE per RF
   - A user who already granted the same scopes to the same app is sent straight back, as Doorkeeper does.
 - **Client credentials:** a program authenticates as itself to list and read submissions addressed to it.
 - **Tokens:** opaque 256-bit, stored as SHA-256 hashes. Access tokens last one year; we also return a refresh token (programs that ignore it re-authorise once a year). `POST /oauth/revoke` (RFC 7009). Users see and revoke their grants in `/settings`.
-- **Scopes:** `profile` (default; `authenticated/me`), `read` (projects, stats, heartbeats). Client credentials get `submissions`. Nothing else in V1.
+- **Scopes:** `profile` (default; `authenticated/me`), `read` (projects, stats, heartbeats). Client credentials get `submissions`. The separate Fraud Squad extension is described below.
+
+### Fraud Squad extension
+
+OAuth app owners select `profile` and optional `read` when registering. New apps start unverified; they can request only `profile` until a maker admin verifies them. Fraud Squad access is a separate owner-submitted organization application. The owner chooses the app members' linked Slack IDs that should receive access. Approval requires a verified app, adds the `fraud_review` user scope, and replaces the app's allowed Slack-ID roster. Each selected person must still consent to the app in OAuth.
+
+`fraud_review` accepts only user OAuth tokens, never client-credentials tokens. It grants read-only calls to `/api/admin/v1/` after Logbook rechecks app approval, scope and Slack-ID membership for every request. Those reads are audited separately from server-admin key reads. This scope does not create an admin role or key, expose command-line administration, or permit writes. Server-admin `lba_` keys remain separately managed by operators. Editing an app's registered details resets verification, revokes its tokens and removes Fraud Squad membership; rejecting an app does the same.
+
+The maker Admin panel for app verification and Fraud Squad application decisions is available to users with the `admin` role or a linked Slack ID configured in `LOGBOOK_ADMIN_PANEL_SLACK_IDS`. Panel access does not grant investigator roster membership or `fraud_review` OAuth access.
 
 ### The program API (Hackatime-shaped)
 

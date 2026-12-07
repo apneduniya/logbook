@@ -218,9 +218,9 @@ const (
 
 // Credited minutes (migrations 0002 and 0007).
 const (
-	minuteColumns   = `minute, project, label, credited, cuts, flags, rules_version, digest, sent_digest, computed_at, snapshot, state, acknowledged`
+	minuteColumns   = `minute, project, label, ai_harness, credited, cuts, flags, rules_version, digest, sent_digest, computed_at, snapshot, state, acknowledged`
 	qMinutesInRange = `SELECT ` + minuteColumns + ` FROM credited_minutes WHERE minute >= ? AND minute < ? ORDER BY minute, project`
-	qMinuteInsert   = `INSERT INTO credited_minutes (` + minuteColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	qMinuteInsert   = `INSERT INTO credited_minutes (` + minuteColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	qMinuteClear    = `DELETE FROM credited_minutes WHERE minute = ?`
 	// qMinutesOpenBefore lists the minutes with open rows before a minute.
 	qMinutesOpenBefore = `SELECT DISTINCT minute FROM credited_minutes WHERE state = 'open' AND minute < ? ORDER BY minute`

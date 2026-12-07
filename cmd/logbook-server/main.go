@@ -96,11 +96,12 @@ func run() error {
 			ClientID:     cfg.HCA.ClientID,
 			ClientSecret: cfg.HCA.ClientSecret.Reveal(),
 		},
-		SecretKey:       key,
-		SessionTTL:      cfg.SessionTTL,
-		InsecureCookies: cfg.DevInsecureCookie,
-		DevLogin:        cfg.DevLogin,
-		TrustProxy:      cfg.TrustProxy,
+		SecretKey:          key,
+		SessionTTL:         cfg.SessionTTL,
+		InsecureCookies:    cfg.DevInsecureCookie,
+		DevLogin:           cfg.DevLogin,
+		TrustProxy:         cfg.TrustProxy,
+		AdminPanelSlackIDs: cfg.AdminPanelSlackIDs,
 	})
 	if err != nil {
 		return fmt.Errorf("building auth: %w", err)
@@ -193,9 +194,10 @@ func run() error {
 		Admin:     admin.NewService(st, checker, nil),
 		AdminKeys: adminKeys,
 	}, router.Options{
-		WebOrigin:  cfg.WebOrigin(),
-		TrustProxy: cfg.TrustProxy,
-		Hackatime:  hackatimeHandlerOptions(cfg),
+		WebOrigin:          cfg.WebOrigin(),
+		TrustProxy:         cfg.TrustProxy,
+		AdminPanelSlackIDs: cfg.AdminPanelSlackIDs,
+		Hackatime:          hackatimeHandlerOptions(cfg),
 	})
 
 	if err := jobClient.Start(ctx); err != nil {

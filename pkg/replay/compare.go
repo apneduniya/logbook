@@ -17,10 +17,14 @@ var ErrUnknownRules = errors.New("unknown rules version")
 // Engine returns the engine for a rules version. A minute is always
 // replayed with the version that produced it.
 func Engine(rules string) (func(struggle.Input) struggle.Result, error) {
-	if rules != struggle.RulesVersion {
+	switch rules {
+	case struggle.RulesVersion:
+		return struggle.Compute, nil
+	case struggle.RulesVersionV1:
+		return struggle.ComputeV1, nil
+	default:
 		return nil, fmt.Errorf("%w: %q", ErrUnknownRules, rules)
 	}
-	return struggle.Compute, nil
 }
 
 // Run replays key over rows with the engine of a rules version: the result

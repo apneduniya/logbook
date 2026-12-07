@@ -97,7 +97,7 @@ func minutesRequest(rows []localdb.CreditedMinute) serverapi.MinutesRequest {
 	req := serverapi.MinutesRequest{RulesVersion: rows[0].RulesVersion, Minutes: make([]serverapi.Minute, len(rows))}
 	for i, m := range rows {
 		req.Minutes[i] = serverapi.Minute{
-			Minute: m.Minute.UTC(), Project: m.Project, Label: m.Label, Credited: m.Credited,
+			Minute: m.Minute.UTC(), Project: m.Project, Label: m.Label, AIHarness: m.AIHarness, Credited: m.Credited,
 			Cuts: nonNil(m.Cuts), Flags: nonNil(m.Flags), ComputedAt: m.Key.T.UTC(), Snapshot: m.Key.H,
 		}
 	}
@@ -193,7 +193,7 @@ func (r *Runner) adopt(ctx context.Context, minute time.Time, stored []serverapi
 	rows := make([]localdb.CreditedMinute, 0, len(stored))
 	unkeyed := 0
 	for _, s := range stored {
-		m := newRow(minute, s.Project, s.Label, s.Credited, s.Cuts, s.Flags, rules)
+		m := newRow(minute, s.Project, s.Label, s.Credited, s.Cuts, s.Flags, rules, s.AIHarness)
 		if s.ComputedAt != nil && s.Snapshot != nil {
 			m.Key = localdb.Key{T: s.ComputedAt.UTC(), H: *s.Snapshot}
 		} else {

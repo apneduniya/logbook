@@ -40,9 +40,12 @@ func parseFocusKind(s string) focusKind {
 // window plus marginBefore minutes of context and marginAfter of lookahead;
 // only the window's minutes, [first, last), are emitted.
 type timeline struct {
-	base        time.Time
-	n           int
-	first, last int
+	base               time.Time
+	n                  int
+	first, last        int
+	presenceGrace      int
+	presentIdle        time.Duration
+	browserNeedsSignal bool
 
 	samples   []int                // activity samples in the minute
 	kinds     [][numFocusKinds]int // samples per focus kind
@@ -98,14 +101,17 @@ func compareProjectEvents(a, b projectEvent) int {
 	return cmp.Or(a.t.Compare(b.t), strings.Compare(a.project, b.project))
 }
 
-func newTimeline(p prepared, turns []turn) *timeline {
+func newTimeline(p prepared, turns []turn, grace int, idleThreshold time.Duration, browserNeedsSignal bool) *timeline {
 	base := p.from.Add(-marginBefore * time.Minute)
 	windowMinutes := int(p.to.Sub(p.from) / time.Minute)
 	tl := &timeline{
-		base:  base,
-		n:     marginBefore + windowMinutes + marginAfter,
-		first: marginBefore,
-		last:  marginBefore + windowMinutes,
+		base:               base,
+		n:                  marginBefore + windowMinutes + marginAfter,
+		first:              marginBefore,
+		last:               marginBefore + windowMinutes,
+		presenceGrace:      grace,
+		presentIdle:        idleThreshold,
+		browserNeedsSignal: browserNeedsSignal,
 	}
 	n := tl.n
 	tl.samples = make([]int, n)
@@ -131,7 +137,7 @@ func newTimeline(p prepared, turns []turn) *timeline {
 			tl.kinds[i][s.kind]++
 			tl.lastKind[i] = s.kind
 			// The rule's own words: OS idle time < 60 s at a sample in the minute.
-			samplePresent[i] = samplePresent[i] || (s.hasInput && s.idle < presentIdle)
+			samplePresent[i] = samplePresent[i] || (s.hasInput && s.idle < tl.presentIdle)
 		}
 	}
 	for _, h := range p.heartbeats {
@@ -284,14 +290,22 @@ func (tl *timeline) activeSession(i int) bool {
 }
 
 // focusAllowed reports whether the focused app in minute i is somewhere work
-// happens: an editor, terminal or AI app, or a browser or unknown app during
-// an active session. With no sample in the minute, the latest sample of the
-// previous two minutes decides; with none at all, the focus is allowed (a
-// missing focus signal is never held against the person).
+// happens: an editor, terminal or AI app; an unknown app during an active
+// session; and, under v1 rules only, a browser during an active session. V2
+// requires a human editor or AI signal in the same minute as browser focus.
+// With no sample in the minute, the latest sample of the previous two minutes
+// decides; with none at all, the focus is allowed.
 func (tl *timeline) focusAllowed(i int) bool {
 	ok := func(k focusKind) bool {
 		switch k {
-		case focusBrowser, focusUnknown:
+		case focusBrowser:
+			// A stale editor session must not turn browsing the dashboard into
+			// coding time. Browser minutes need a human coding/AI signal now.
+			if tl.browserNeedsSignal {
+				return tl.human[i] > 0
+			}
+			return tl.activeSession(i)
+		case focusUnknown:
 			return tl.activeSession(i)
 		case focusOther:
 			return false
@@ -326,9 +340,9 @@ func (tl *timeline) dominantFocus(i int) focusKind {
 	return best
 }
 
-// recentlyPresent reports input in minute i or one of the graceMinutes before.
+// recentlyPresent reports input in minute i or the configured grace minutes before.
 func (tl *timeline) recentlyPresent(i int) bool {
-	for j := max(0, i-graceMinutes); j <= i; j++ {
+	for j := max(0, i-tl.presenceGrace); j <= i; j++ {
 		if tl.present[j] {
 			return true
 		}

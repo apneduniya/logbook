@@ -25,6 +25,9 @@ const (
 type HandlerOptions struct {
 	// TrustProxy keys IP rate limits on the proxy-set X-Forwarded-For hop.
 	TrustProxy bool
+	// AdminPanelSlackIDs may verify OAuth apps and decide separate Fraud
+	// Squad applications.
+	AdminPanelSlackIDs []string
 	// Now is the rate limiters' clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -38,6 +41,7 @@ type Handler struct {
 	authorizeLimit  httpapi.Middleware
 	clientLimiter   *httpapi.RateLimiter
 	trustProxy      bool
+	adminPanelIDs   map[string]struct{}
 }
 
 // NewHandler returns a Handler. requireSession must authenticate a browser
@@ -58,6 +62,7 @@ func NewHandler(svc *Service, requireSession, optionalSession, publicLimit httpa
 		authorizeLimit: perMinute(authorizeBurst).Middleware(httpapi.IPKey(opts.TrustProxy)),
 		clientLimiter:  perMinute(tokenBurst),
 		trustProxy:     opts.TrustProxy,
+		adminPanelIDs:  adminPanelIDSet(opts.AdminPanelSlackIDs),
 	}
 }
 
@@ -69,11 +74,24 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/me/apps", sess(h.createApp))
 	mux.Handle("GET /api/v1/me/apps/{id}", sess(h.getApp))
 	mux.Handle("PATCH /api/v1/me/apps/{id}", sess(h.updateApp))
+	mux.Handle("POST /api/v1/me/apps/{id}/verification-request", sess(h.requestOAuthAppVerification))
 	mux.Handle("DELETE /api/v1/me/apps/{id}", sess(h.deleteApp))
 	mux.Handle("POST /api/v1/me/apps/{id}/secret", sess(h.rotateSecret))
 	mux.Handle("GET /api/v1/me/apps/{id}/members", sess(h.listMembers))
 	mux.Handle("POST /api/v1/me/apps/{id}/members", sess(h.addMember))
 	mux.Handle("DELETE /api/v1/me/apps/{id}/members/{username}", sess(h.removeMember))
+	mux.Handle("GET /api/v1/me/apps/{id}/fraud-application", sess(h.getFraudApplication))
+	mux.Handle("POST /api/v1/me/apps/{id}/fraud-application", sess(h.submitFraudApplication))
+	mux.Handle("GET /api/v1/review/access", sess(h.reviewAccess))
+	mux.Handle("GET /api/v1/review/oauth-apps", sess(h.reviewOAuthApps))
+	mux.Handle("POST /api/v1/review/oauth-apps/{id}/decision", sess(h.decideOAuthApp))
+	mux.Handle("GET /api/v1/review/fraud-applications", sess(h.reviewFraudApplications))
+	mux.Handle("POST /api/v1/review/fraud-applications/{id}/decision", sess(h.decideFraudApplication))
+	mux.Handle("GET /api/v1/review/integrity-reports", sess(h.integrityReports))
+	mux.Handle("POST /api/v1/review/integrity-reports/{id}/dismiss", sess(h.dismissIntegrityReport))
+	mux.Handle("GET /api/v1/review/bans", sess(h.bannedAccounts))
+	mux.Handle("POST /api/v1/review/users/ban", sess(h.banUser))
+	mux.Handle("POST /api/v1/review/users/unban", sess(h.unbanUser))
 	mux.Handle("GET /api/v1/programs", h.publicLimit(httpapi.Handle(h.programs)))
 
 	mux.Handle("GET /api/v1/me/grants", sess(h.listGrants))
@@ -84,6 +102,25 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/oauth/requests/{id}", sess(h.decideRequest))
 	mux.Handle("POST /oauth/token", http.HandlerFunc(h.token))
 	mux.Handle("POST /oauth/revoke", http.HandlerFunc(h.revoke))
+}
+
+func adminPanelIDSet(ids []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.ToUpper(strings.TrimSpace(id))
+		if id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	return set
+}
+
+func (h *Handler) isAdminPanelUser(u httpapi.CurrentUser) bool {
+	if u.Role == "admin" {
+		return true
+	}
+	_, ok := h.adminPanelIDs[strings.ToUpper(strings.TrimSpace(u.SlackID))]
+	return ok
 }
 
 func currentUser(r *http.Request) (uuid.UUID, error) {
@@ -112,6 +149,7 @@ type createAppRequest struct {
 	HomepageURL  string   `json:"homepage_url"`
 	Public       bool     `json:"public"`
 	Confidential *bool    `json:"confidential"`
+	Scopes       []string `json:"scopes"`
 }
 
 func (h *Handler) createApp(w http.ResponseWriter, r *http.Request) error {
@@ -125,7 +163,7 @@ func (h *Handler) createApp(w http.ResponseWriter, r *http.Request) error {
 	}
 	in := AppInput{
 		Name: req.Name, Slug: req.Slug, RedirectURIs: req.RedirectURIs, HomepageURL: req.HomepageURL,
-		Public: req.Public, Confidential: req.Confidential == nil || *req.Confidential,
+		Public: req.Public, Confidential: req.Confidential == nil || *req.Confidential, Scopes: req.Scopes,
 	}
 	app, err := h.svc.CreateApp(r.Context(), user, in)
 	if err != nil {
@@ -175,6 +213,7 @@ type updateAppRequest struct {
 	HomepageURL  *string   `json:"homepage_url"`
 	Public       *bool     `json:"public"`
 	Confidential *bool     `json:"confidential"`
+	Scopes       *[]string `json:"scopes"`
 }
 
 func (h *Handler) updateApp(w http.ResponseWriter, r *http.Request) error {
@@ -190,8 +229,8 @@ func (h *Handler) updateApp(w http.ResponseWriter, r *http.Request) error {
 	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if req.Slug != nil || req.Confidential != nil {
-		return httpapi.Errorf(http.StatusBadRequest, nil, "slug and confidential can't be changed")
+	if req.Slug != nil || req.Confidential != nil || req.Scopes != nil {
+		return httpapi.Errorf(http.StatusBadRequest, nil, "slug, confidential and OAuth scopes can't be changed")
 	}
 	app, err := h.svc.UpdateApp(r.Context(), user, id, AppPatch{
 		Name: req.Name, RedirectURIs: req.RedirectURIs, HomepageURL: req.HomepageURL, Public: req.Public,
@@ -201,6 +240,24 @@ func (h *Handler) updateApp(w http.ResponseWriter, r *http.Request) error {
 	}
 	noStore(w)
 	httpapi.WriteJSON(w, http.StatusOK, app)
+	return nil
+}
+
+func (h *Handler) requestOAuthAppVerification(w http.ResponseWriter, r *http.Request) error {
+	user, err := currentUser(r)
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	app, err := h.svc.RequestOAuthAppVerification(r.Context(), user, id)
+	if err != nil {
+		return mapError(err)
+	}
+	noStore(w)
+	httpapi.WriteJSON(w, http.StatusAccepted, app)
 	return nil
 }
 
@@ -401,10 +458,16 @@ func mapError(err error) error {
 		return httpapi.Errorf(http.StatusNotFound, err, "not found")
 	case errors.Is(err, ErrNotOwner):
 		return httpapi.Errorf(http.StatusForbidden, err, "%s", ErrNotOwner.Error())
+	case errors.Is(err, ErrNotFraudMember):
+		return httpapi.Errorf(http.StatusForbidden, err, "your Slack ID is not approved for this app's Fraud Squad access")
 	case errors.Is(err, ErrSlugTaken):
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrSlugTaken.Error())
 	case errors.Is(err, ErrTooManyApps):
 		return httpapi.Errorf(http.StatusConflict, err, "you already have %d apps; delete one first", MaxAppsPerUser)
+	case errors.Is(err, ErrFraudApplicationPending):
+		return httpapi.Errorf(http.StatusConflict, err, "a Fraud Squad application is already waiting for review")
+	case errors.Is(err, ErrVerificationRequestUnavailable):
+		return httpapi.Errorf(http.StatusConflict, err, "this app is already awaiting review or has already been verified")
 	case errors.Is(err, ErrAlreadyMember):
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrAlreadyMember.Error())
 	case errors.Is(err, ErrTooManyReviewers):
@@ -413,6 +476,12 @@ func mapError(err error) error {
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrNoSecret.Error())
 	case errors.Is(err, ErrUserNotFound):
 		return httpapi.Errorf(http.StatusNotFound, err, "%s", ErrUserNotFound.Error())
+	case errors.Is(err, ErrUserAlreadyBanned):
+		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrUserAlreadyBanned.Error())
+	case errors.Is(err, ErrUserNotBanned):
+		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrUserNotBanned.Error())
+	case errors.Is(err, ErrCannotBanAdmin):
+		return httpapi.Errorf(http.StatusForbidden, err, "%s", ErrCannotBanAdmin.Error())
 	}
 	return err
 }

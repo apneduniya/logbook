@@ -514,6 +514,42 @@ func (q *Queries) SubmissionInsert(ctx context.Context, arg SubmissionInsertPara
 	return err
 }
 
+const submissionIntegrityReportCreate = `-- name: SubmissionIntegrityReportCreate :exec
+INSERT INTO integrity_reports (submission_id, user_id, parts_version, mismatch_minutes, finding, created_at)
+VALUES ($1, $2, $3,
+        $4, $5, $6::timestamptz)
+ON CONFLICT (submission_id) DO UPDATE
+SET parts_version = EXCLUDED.parts_version,
+    mismatch_minutes = EXCLUDED.mismatch_minutes,
+    finding = EXCLUDED.finding,
+    status = 'open', reviewer_note = '', reviewed_by = NULL, reviewed_at = NULL,
+    created_at = EXCLUDED.created_at
+WHERE integrity_reports.parts_version < EXCLUDED.parts_version
+`
+
+type SubmissionIntegrityReportCreateParams struct {
+	SubmissionID    uuid.UUID
+	UserID          uuid.UUID
+	PartsVersion    int32
+	MismatchMinutes int32
+	Finding         string
+	CreatedAt       time.Time
+}
+
+// One report per submission. A newer packet version reopens a dismissed
+// report; checking the same packet never creates repeat inbox noise.
+func (q *Queries) SubmissionIntegrityReportCreate(ctx context.Context, arg SubmissionIntegrityReportCreateParams) error {
+	_, err := q.db.Exec(ctx, submissionIntegrityReportCreate,
+		arg.SubmissionID,
+		arg.UserID,
+		arg.PartsVersion,
+		arg.MismatchMinutes,
+		arg.Finding,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const submissionLatestDecisions = `-- name: SubmissionLatestDecisions :many
 SELECT DISTINCT ON (d.submission_id)
        d.submission_id, d.value, d.approved_seconds, d.reason, d.decided_at,

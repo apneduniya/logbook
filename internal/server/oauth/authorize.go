@@ -17,8 +17,9 @@ import (
 
 // scopeDescriptions are shown on the consent page.
 var scopeDescriptions = map[string]string{
-	ScopeProfile: "See your basic profile: your user id, username, email address and linked Hackatime account",
-	ScopeRead:    "See your coding activity: projects, stats and heartbeats",
+	ScopeProfile:     "See your basic profile: your user id, username, email address and linked Hackatime account",
+	ScopeRead:        "See your coding activity: projects, stats and heartbeats",
+	ScopeFraudReview: "Review fraud signals and evidence for programs that approved this app",
 }
 
 // AuthorizeParams is the query of GET /oauth/authorize.
@@ -80,9 +81,18 @@ func (s *Service) Authorize(ctx context.Context, p AuthorizeParams, user uuid.UU
 	if len(p.State) > maxStateLen {
 		return fail("invalid_request", "state is too long")
 	}
-	scopes, ok := parseScopes(p.Scope, userScopes, ScopeProfile)
+	scopes, ok := parseScopes(p.Scope, availableUserScopes(app), ScopeProfile)
 	if !ok {
-		return fail("invalid_scope", "scope must be profile, read or both")
+		return fail("invalid_scope", "the requested scope is unavailable or has not been verified for this app")
+	}
+	if slices.Contains(scopes, ScopeFraudReview) && user != uuid.Nil {
+		allowed, err := s.st.FraudMemberAllowed(ctx, db.FraudMemberAllowedParams{AppID: app.ID, UserID: user})
+		if err != nil {
+			return "", fmt.Errorf("checking Fraud Squad membership: %w", err)
+		}
+		if !allowed {
+			return fail("invalid_scope", "this account is not approved for this app's Fraud Squad access")
+		}
 	}
 	if p.CodeChallengeMethod != "" && p.CodeChallengeMethod != challengeMethodS256 {
 		return fail("invalid_request", "code_challenge_method must be S256")
@@ -240,6 +250,18 @@ func (s *Service) ConsentRequest(ctx context.Context, user uuid.UUID, id string)
 	if err != nil {
 		return ConsentRequest{}, fmt.Errorf("reading app: %w", err)
 	}
+	if !covers(availableUserScopes(app), r.Scopes) {
+		return ConsentRequest{}, ErrNotFound
+	}
+	if slices.Contains(r.Scopes, ScopeFraudReview) {
+		allowed, err := s.st.FraudMemberAllowed(ctx, db.FraudMemberAllowedParams{AppID: app.ID, UserID: user})
+		if err != nil {
+			return ConsentRequest{}, fmt.Errorf("checking Fraud Squad membership: %w", err)
+		}
+		if !allowed {
+			return ConsentRequest{}, ErrNotFraudMember
+		}
+	}
 	out := ConsentRequest{
 		App: ConsentApp{
 			ID: app.ID, Name: app.Name, Slug: app.Slug, HomepageURL: app.HomepageUrl, OwnerUsername: app.OwnerUsername,
@@ -290,6 +312,18 @@ func (s *Service) Decide(ctx context.Context, user uuid.UUID, id string, approve
 		if err != nil {
 			return fmt.Errorf("reading app: %w", err)
 		}
+		if !covers(availableUserScopes(app), r.Scopes) {
+			return ErrNotFound
+		}
+		if approve && slices.Contains(r.Scopes, ScopeFraudReview) {
+			allowed, err := q.FraudMemberAllowed(ctx, db.FraudMemberAllowedParams{AppID: app.ID, UserID: user})
+			if err != nil {
+				return fmt.Errorf("checking Fraud Squad membership: %w", err)
+			}
+			if !allowed {
+				return ErrNotFraudMember
+			}
+		}
 		if !approve {
 			v := url.Values{"error": {"access_denied"}, "error_description": {"the user denied access"}}
 			if r.State != "" {
@@ -318,6 +352,16 @@ func (s *Service) Decide(ctx context.Context, user uuid.UUID, id string, approve
 		return "", err
 	}
 	return redirect, nil
+}
+
+func availableUserScopes(app db.OAuthAppByIDRow) []string {
+	if app.VerificationStatus != "verified" {
+		if slices.Contains(app.Scopes, ScopeProfile) {
+			return []string{ScopeProfile}
+		}
+		return nil
+	}
+	return app.Scopes
 }
 
 // recordGrant adds scopes to user's grant for the app (a revoked grant

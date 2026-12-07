@@ -146,7 +146,7 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
                     "text": "1 hr 1 min", "total_seconds": 3660},
     "languages": [{"name": "Go", "...": "..."}],
     "machines": [],
-    "operating_systems": [],
+    "operating_systems": [{"name": "Windows", "...": "..."}],
     "projects": [
       {"decimal": "1.00", "digital": "1:00:00", "hours": 1, "minutes": 0, "name": "logbook",
        "percent": 98.36, "seconds": 0, "text": "1 hr", "total_seconds": 3600},
@@ -160,7 +160,7 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
 ```
 
 - Every list is an array, never `null`. Lists are sorted by time, longest first.
-- `machines`, `operating_systems` and `dependencies` are always empty: rollups don't keep them.
+- `machines` and `dependencies` are always empty: rollups don't keep them. `operating_systems` are grouped from each heartbeat's operating system.
 - Heartbeats without a project are counted under `Unknown`; an empty language is `Other`, an empty editor `Unknown`.
 - `text` follows WakaTime: `2 hrs 17 mins`, `1 hr`, `49 mins`, `7 secs`; `0 secs` when there's no activity.
 

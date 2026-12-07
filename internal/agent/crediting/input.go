@@ -117,7 +117,11 @@ func heartbeatTime(h wire.Heartbeat) time.Time {
 // no credit and no flags: it says only "nothing happened", which is what a
 // missing minute means too, and uploading it would cost the server a row
 // per device per minute.
-func minuteRows(s span, res struggle.Result) []localdb.CreditedMinute {
+func minuteRows(s span, res struggle.Result, inputs ...struggle.Input) []localdb.CreditedMinute {
+	var in struggle.Input
+	if len(inputs) > 0 {
+		in = inputs[0]
+	}
 	out := make([]localdb.CreditedMinute, 0, len(res.Minutes))
 	for _, m := range res.Minutes {
 		at := m.Minute.UTC().Truncate(time.Minute)
@@ -127,7 +131,11 @@ func minuteRows(s span, res struggle.Result) []localdb.CreditedMinute {
 		if m.Label == struggle.LabelIdle && m.Project == "" && m.Credited == 0 && len(m.Flags) == 0 {
 			continue
 		}
-		out = append(out, newRow(at, m.Project, string(m.Label), m.Credited, m.Cuts, m.Flags, res.RulesVersion))
+		harness := ""
+		if m.Label == struggle.LabelAgent {
+			harness = aiHarnessForMinute(in, at, m.Project)
+		}
+		out = append(out, newRow(at, m.Project, string(m.Label), m.Credited, m.Cuts, m.Flags, res.RulesVersion, harness))
 	}
 	slices.SortStableFunc(out, func(a, b localdb.CreditedMinute) int {
 		if c := a.Minute.Compare(b.Minute); c != 0 {
@@ -151,10 +159,13 @@ func removal(at time.Time, project string) localdb.CreditedMinute {
 	return newRow(at, project, string(struggle.LabelIdle), 0, nil, nil, struggle.RulesVersion)
 }
 
-func newRow(at time.Time, project, label string, credited int, cuts, flags []string, rules string) localdb.CreditedMinute {
+func newRow(at time.Time, project, label string, credited int, cuts, flags []string, rules string, aiHarness ...string) localdb.CreditedMinute {
 	r := localdb.CreditedMinute{
 		Minute: at, Project: project, Label: label, Credited: credited,
 		Cuts: sortedCopy(cuts), Flags: sortedCopy(flags), RulesVersion: rules,
+	}
+	if len(aiHarness) > 0 {
+		r.AIHarness = aiHarness[0]
 	}
 	r.Digest = digest(r)
 	return r
@@ -169,7 +180,7 @@ func sortedCopy(s []string) []string {
 // digest identifies a row's uploadable content.
 func digest(r localdb.CreditedMinute) string {
 	h := sha256.New()
-	for _, part := range []string{r.Label, strconv.Itoa(r.Credited), strings.Join(r.Cuts, ","),
+	for _, part := range []string{r.Label, r.AIHarness, strconv.Itoa(r.Credited), strings.Join(r.Cuts, ","),
 		strings.Join(r.Flags, ","), r.RulesVersion} {
 		h.Write([]byte(part))
 		h.Write([]byte{0})

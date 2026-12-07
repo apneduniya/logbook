@@ -64,6 +64,7 @@ type CreditedMinute struct {
 	UpdatedAt    time.Time
 	ComputedAt   *time.Time
 	Snapshot     pgtype.Int8
+	AiHarness    string
 }
 
 type CreditedProjectMinute struct {
@@ -99,6 +100,40 @@ type EvidenceDay struct {
 	Buckets       pgtype.Int4
 	TimeFrom      *time.Time
 	TimeTo        *time.Time
+}
+
+type FraudApiRead struct {
+	ID           int64
+	ActorUserID  pgtype.UUID
+	OauthAppID   uuid.UUID
+	OauthTokenID uuid.UUID
+	Method       string
+	Path         string
+	Params       []byte
+	Subjects     []uuid.UUID
+	Status       int32
+	CreatedAt    time.Time
+}
+
+type FraudSquadApplication struct {
+	ID                uuid.UUID
+	AppID             uuid.UUID
+	Organization      string
+	Purpose           string
+	RequestedSlackIds []string
+	SubmittedBy       uuid.UUID
+	Status            string
+	DecisionNote      string
+	ReviewedBy        pgtype.UUID
+	CreatedAt         time.Time
+	ReviewedAt        *time.Time
+}
+
+type FraudSquadMember struct {
+	AppID         uuid.UUID
+	SlackID       string
+	ApplicationID uuid.UUID
+	AddedAt       time.Time
 }
 
 type HackatimeImport struct {
@@ -203,19 +238,38 @@ type HeartbeatsDefault struct {
 	CreatedAt        time.Time
 }
 
-type OauthApp struct {
+type IntegrityReport struct {
 	ID              uuid.UUID
-	OwnerID         uuid.UUID
-	Name            string
-	Slug            string
-	RedirectUris    []string
-	HomepageUrl     string
-	Public          bool
-	SecretHash      []byte
-	SecretRotatedAt *time.Time
+	SubmissionID    uuid.UUID
+	UserID          uuid.UUID
+	PartsVersion    int32
+	MismatchMinutes int32
+	Finding         string
+	Status          string
+	ReviewerNote    string
 	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	DeletedAt       *time.Time
+	ReviewedBy      pgtype.UUID
+	ReviewedAt      *time.Time
+}
+
+type OauthApp struct {
+	ID                 uuid.UUID
+	OwnerID            uuid.UUID
+	Name               string
+	Slug               string
+	RedirectUris       []string
+	HomepageUrl        string
+	Public             bool
+	SecretHash         []byte
+	SecretRotatedAt    *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DeletedAt          *time.Time
+	Scopes             []string
+	VerificationStatus string
+	VerificationNote   string
+	VerifiedBy         pgtype.UUID
+	VerifiedAt         *time.Time
 }
 
 type OauthCode struct {
@@ -378,15 +432,20 @@ type User struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	PublicID      int64
+	SlackID       string
+	BannedAt      *time.Time
+	BanReason     string
+	BannedBy      pgtype.UUID
 }
 
 type UserMinute struct {
-	UserID   uuid.UUID
-	Minute   time.Time
-	Project  string
-	Language string
-	Editor   string
-	Category string
-	Label    string
-	Seconds  int16
+	UserID          uuid.UUID
+	Minute          time.Time
+	Project         string
+	Language        string
+	Editor          string
+	Category        string
+	Label           string
+	Seconds         int16
+	OperatingSystem string
 }

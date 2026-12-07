@@ -49,7 +49,7 @@ WHERE id = sqlc.arg(id)
 -- project-count and 60-second checks and the rows returned with a "final"
 -- rejection. computed_at and snapshot are null for rows stored before
 -- ADR 0017.
-SELECT minute, project, label, credited, cuts, flags, rules_version, updated_at,
+SELECT minute, project, label, ai_harness, credited, cuts, flags, rules_version, updated_at,
        computed_at, snapshot
 FROM credited_minutes
 WHERE device_id = sqlc.arg(device_id)
@@ -63,15 +63,15 @@ ORDER BY minute, project;
 -- produce no dead tuples.
 INSERT INTO credited_minutes (
     device_id, user_id, minute, project, label, credited, cuts, flags, rules_version, updated_at,
-    computed_at, snapshot
+    computed_at, snapshot, ai_harness
 )
 SELECT sqlc.arg(device_id)::uuid, sqlc.arg(user_id)::uuid, r.minute, r.project, r.label,
        r.credited, coalesce(r.cuts, '{}'), coalesce(r.flags, '{}'),
        sqlc.arg(rules_version)::text, sqlc.arg(updated_at)::timestamptz,
-       r.computed_at, r.snapshot
+       r.computed_at, r.snapshot, coalesce(r.ai_harness, '')
 FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(
     minute timestamptz, project text, label text, credited smallint, cuts text[], flags text[],
-    computed_at timestamptz, snapshot bigint
+    computed_at timestamptz, snapshot bigint, ai_harness text
 )
 ON CONFLICT (device_id, minute, project) DO UPDATE SET
     label         = EXCLUDED.label,
@@ -81,13 +81,14 @@ ON CONFLICT (device_id, minute, project) DO UPDATE SET
     rules_version = EXCLUDED.rules_version,
     updated_at    = EXCLUDED.updated_at,
     computed_at   = EXCLUDED.computed_at,
-    snapshot      = EXCLUDED.snapshot
+    snapshot      = EXCLUDED.snapshot,
+    ai_harness    = EXCLUDED.ai_harness
 WHERE (credited_minutes.label, credited_minutes.credited, credited_minutes.cuts,
        credited_minutes.flags, credited_minutes.rules_version,
-       credited_minutes.computed_at, credited_minutes.snapshot)
+       credited_minutes.computed_at, credited_minutes.snapshot, credited_minutes.ai_harness)
       IS DISTINCT FROM
       (EXCLUDED.label, EXCLUDED.credited, EXCLUDED.cuts, EXCLUDED.flags, EXCLUDED.rules_version,
-       EXCLUDED.computed_at, EXCLUDED.snapshot);
+       EXCLUDED.computed_at, EXCLUDED.snapshot, EXCLUDED.ai_harness);
 
 -- name: CreditedMinutesDelete :exec
 -- Deletes the device's rows for a checked list of (minute, project) pairs:
