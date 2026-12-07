@@ -70,7 +70,7 @@
 
 <svelte:head><title>Home · Logbook</title></svelte:head>
 
-<main class="rdash">
+<div class="rdash">
 	<header class="rd-head">
 		<div>
 			<p class="rd-eyebrow">better late than never</p>
@@ -218,4 +218,4 @@
 		</span>
 		<span>Times in {app.timezone}</span>
 	</footer>
-</main>
+</div>

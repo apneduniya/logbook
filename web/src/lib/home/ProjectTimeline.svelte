@@ -1,6 +1,7 @@
 <!--
   "Project timeline": one stacked bar per week for the last 12 weeks, one
-  colour per project (the seven largest). Hovering a bar shows the week.
+  colour per project (the seven largest). Hovering a bar shows the week; a
+  hidden table gives screen readers the same numbers.
 -->
 <script lang="ts">
 	import { duration } from '#lib/format.ts';
@@ -36,7 +37,7 @@
 				<span><i style:background={PROJECT_COLORS[i % PROJECT_COLORS.length]}></i>{name}</span>
 			{/each}
 		</div>
-		<div class="rd-timeline">
+		<div class="rd-timeline" aria-hidden="true">
 			<div class="rd-y-axis">
 				<span>{duration(maxTime)}</span>
 				<span>{duration(maxTime / 2)}</span>
@@ -51,8 +52,7 @@
 						<div
 							class="rd-stack"
 							style:height="{(week.total / maxTime) * 100}%"
-							role="img"
-							aria-label="{week.start}–{week.end}: {duration(week.total)} total"
+							role="presentation"
 							onpointerenter={(event) => show(event, week)}
 							onpointermove={(event) => show(event, week)}
 							onpointerleave={() => (hovered = null)}
@@ -72,6 +72,27 @@
 				{/each}
 			</div>
 		</div>
+		<table class="sr-only">
+			<caption>Project time per week, last 12 weeks</caption>
+			<thead>
+				<tr>
+					<th scope="col">Week</th>
+					{#each timeline.names as name (name)}<th scope="col">{name}</th>{/each}
+					<th scope="col">Total</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each timeline.rows as week (week.start)}
+					<tr>
+						<th scope="row">{weekLabel(week.start)} – {weekLabel(week.end)}</th>
+						{#each week.segments as segment (segment.name)}<td>
+								{duration(segment.seconds)}
+							</td>{/each}
+						<td>{duration(week.total)}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
 		{#if hovered}
 			<div
 				use:portal

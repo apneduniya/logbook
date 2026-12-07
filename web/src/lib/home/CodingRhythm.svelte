@@ -1,6 +1,7 @@
 <!--
   "Coding rhythm": keyboard time by weekday and local hour, one cell per
-  hour, darker for more time. Hovering a cell shows its hour.
+  hour, darker for more time. Hovering a cell shows its hour; a hidden
+  table gives screen readers the same numbers.
 -->
 <script lang="ts">
 	import { duration } from '#lib/format.ts';
@@ -44,7 +45,7 @@
 	{#if lookup.max === 1}
 		<p class="rd-muted">Your coding rhythm will appear after time is recorded.</p>
 	{:else}
-		<div class="rd-heat-scroll">
+		<div class="rd-heat-scroll" aria-hidden="true">
 			<div class="rd-hours">
 				<span></span>
 				{#each heads as head (head)}
@@ -81,5 +82,22 @@
 				</div>
 			{/if}
 		</div>
+		<table class="sr-only">
+			<caption>Keyboard time per weekday and hour, local time</caption>
+			<thead>
+				<tr>
+					<th scope="col">Day</th>
+					{#each hours as hour (hour)}<th scope="col">{hourLabel(hour)}</th>{/each}
+				</tr>
+			</thead>
+			<tbody>
+				{#each RHYTHM_FULL_DAYS as day, weekday (day)}
+					<tr>
+						<th scope="row">{day}</th>
+						{#each hours as hour (hour)}<td>{duration(lookup.seconds(weekday, hour))}</td>{/each}
+					</tr>
+				{/each}
+			</tbody>
+		</table>
 	{/if}
 </DashPanel>

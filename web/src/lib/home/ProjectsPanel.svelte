@@ -35,7 +35,7 @@
 				>
 					<span class="rd-project-name">{project.name}</span>
 					<strong>{duration(project.total)}</strong>
-					<span class="rd-progress" aria-label="{duration(project.total)} of {duration(maxTime)}">
+					<span class="rd-progress" aria-hidden="true">
 						<i style:width="{(project.total / maxTime) * 100}%"></i>
 					</span>
 					{#if project.credited !== null || project.ai > 0 || project.imported > 0}

@@ -3,6 +3,8 @@ import type { Project, Range, Summary } from '#lib/types.ts';
 import {
 	importedSeconds,
 	needsAgent,
+	rhythmLookup,
+	timelineRows,
 	todayIntro,
 	totalSeconds,
 	trackedSeconds
@@ -159,5 +161,55 @@ describe('needsAgent', () => {
 		['a device and counted time', { credited_seconds: 600 }, false]
 	])('%s', (_, over, want) => {
 		expect(needsAgent(summary(over))).toBe(want);
+	});
+});
+
+// The timeline and the rhythm show their numbers only on hover; their hidden
+// tables read every cell from these.
+describe('timelineRows', () => {
+	const p = (name: string, seconds: number) => ({
+		name,
+		seconds,
+		credited_seconds: null,
+		ai_seconds: 0
+	});
+
+	it('gives every week a value for each legend project, in legend order', () => {
+		const got = timelineRows([
+			{ start: '2026-11-24', end: '2026-11-30', projects: [p('b', 60)] },
+			{ start: '2026-12-01', end: '2026-12-07', projects: [p('a', 600), p('b', 120)] }
+		]);
+		expect(got.names).toEqual(['a', 'b']);
+		expect(got.rows.map((w) => w.segments.map((s) => [s.name, s.seconds]))).toEqual([
+			[
+				['a', 0],
+				['b', 60]
+			],
+			[
+				['a', 600],
+				['b', 120]
+			]
+		]);
+		expect(got.rows.map((w) => w.total)).toEqual([60, 720]);
+	});
+
+	it('keeps the seven largest projects', () => {
+		const projects = Array.from({ length: 9 }, (_, i) => p(`p${i}`, (i + 1) * 60));
+		const got = timelineRows([{ start: '2026-12-01', end: '2026-12-07', projects }]);
+		expect(got.names).toEqual(['p8', 'p7', 'p6', 'p5', 'p4', 'p3', 'p2']);
+		expect(got.rows[0].segments).toHaveLength(7);
+	});
+});
+
+describe('rhythmLookup', () => {
+	it('answers every weekday and hour, 0 where nothing was sent', () => {
+		const got = rhythmLookup([
+			{ weekday: 0, hour: 19, seconds: 3240 },
+			{ weekday: 6, hour: 0, seconds: 60 }
+		]);
+		expect(got.seconds(0, 19)).toBe(3240);
+		expect(got.seconds(6, 0)).toBe(60);
+		expect(got.seconds(3, 12)).toBe(0);
+		expect(got.max).toBe(3240);
 	});
 });
