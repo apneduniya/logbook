@@ -409,3 +409,29 @@ func TestOnlyVerifiedFieldsResetVerification(t *testing.T) {
 		e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID)
 	}
 }
+
+// An app registered with read can be granted only profile until a maker
+// admin verifies it (docs-decision-app-verification).
+func TestUnverifiedAppsGetOnlyProfile(t *testing.T) {
+	e := newEnv(t)
+	owner, alice := e.user("owner"), e.user("alice")
+	app := e.createAppWith(owner, map[string]any{
+		"name": "App stardance", "slug": "stardance", "redirect_uris": []string{callback},
+		"scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
+	})
+	if app.VerificationStatus != "unverified" {
+		t.Fatalf("new app is %s, want unverified", app.VerificationStatus)
+	}
+	for _, status := range []string{"unverified", "pending", "rejected"} {
+		e.exec(`UPDATE oauth_apps SET verification_status = $2 WHERE id = $1`, app.ID, status)
+		if loc := e.authorize(alice, authParams(app, "profile read")); loc.Query().Get("error") != "invalid_scope" {
+			t.Fatalf("%s app: authorize for read went to %s, want invalid_scope", status, loc)
+		}
+		e.mustExchange(app, e.codeFor(alice, authParams(app, "profile")), "")
+	}
+	e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID)
+	tok := e.mustExchange(app, e.codeFor(alice, authParams(app, "profile read")), "")
+	if tok.Scope != "profile read" {
+		t.Fatalf("verified app's token scope = %q", tok.Scope)
+	}
+}
