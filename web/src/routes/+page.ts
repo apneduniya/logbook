@@ -1,12 +1,14 @@
 import { page } from '$app/state';
-import type { Api, SummaryQuery } from '#lib/api.ts';
 import { app, ME } from '#lib/app.svelte.ts';
-import { addDays } from '#lib/format.ts';
 import { loadFailed } from '#lib/load.ts';
-import { allTimeRanges, mergeSummaries } from '#lib/home/alltime.ts';
-import { withProjectDefaults, withSummaryDefaults } from '#lib/home/compat.ts';
+import { PastCache } from '#lib/home/cache.ts';
+import { loadHome } from '#lib/home/data.ts';
 import { parseRange } from '#lib/home/range.ts';
 import type { PageLoad } from './$types';
+
+/** How long the home reuses summaries of past dates and the project list. */
+const PAST_TTL_MS = 5 * 60 * 1000;
+const past = new PastCache(PAST_TTL_MS);
 
 // The last home this tab showed, so a failed background reload (app.reload:
 // live updates, import progress) can keep it on screen instead of replacing
@@ -20,11 +22,12 @@ export const load: PageLoad = async ({ url, depends, parent }) => {
 	await parent();
 	if (!app.session) {
 		last = null;
+		past.clear();
 		return { kind: 'signed-out' as const };
 	}
 	const key = `${app.session.user.username} ${url.search}`;
 	try {
-		const data = await dashboard(url);
+		const data = await dashboard(url, app.session.user.id);
 		last = { key, data };
 		// Fresh data, however it was loaded (navigation, reload): not stale.
 		app.stale = false;
@@ -42,60 +45,10 @@ export const load: PageLoad = async ({ url, depends, parent }) => {
 	}
 };
 
-/** The calls the home makes, with what older servers leave out filled in. */
-function homeApi(api: Api) {
-	return {
-		today: async () => withSummaryDefaults(await api.today()),
-		summary: async (q: SummaryQuery) => withSummaryDefaults(await api.summary(q)),
-		projects: async () => (await api.projects()).map(withProjectDefaults)
-	};
-}
-type HomeApi = ReturnType<typeof homeApi>;
-
-async function dashboard(url: URL) {
-	const api = homeApi(app.api);
-	const range = parseRange(url.searchParams.get('range'));
-	const today = await api.today();
-	const end = today.end;
-	// The year (365 days) is the Last year range's summary.
-	const yearStart = addDays(end, -364);
-	const rangeStart = range === '30d' ? addDays(end, -29) : addDays(end, -6);
-	const year = await api.summary({ start: yearStart, end });
-	const rangeRequest =
-		range === 'year'
-			? Promise.resolve(null)
-			: range === 'all'
-				? allTimeSummary(api, end, today.timezone)
-				: api.summary({ start: rangeStart, end });
-	const [projects, rangeSummary, projectTimeline] = await Promise.all([
-		api.projects(),
-		rangeRequest,
-		loadProjectTimeline(api, end)
-	]);
-	const summary = rangeSummary ?? year;
-
-	for (const p of projects) app.sawActivity(p.last_activity);
+async function dashboard(url: URL, user: string) {
+	const home = await loadHome(app.api, past, user, parseRange(url.searchParams.get('range')));
+	for (const p of home.projects) app.sawActivity(p.last_activity);
 	// Live refreshes reload this; keep the agent status in the header current too.
 	void app.loadDevices();
-
-	return { kind: 'dashboard' as const, range, today, year, summary, projects, projectTimeline };
-}
-
-async function loadProjectTimeline(api: HomeApi, end: string) {
-	const starts = Array.from({ length: 12 }, (_, index) => addDays(end, -83 + index * 7));
-	return Promise.all(
-		starts.map(async (start) => {
-			const weekEnd = addDays(start, 6);
-			const week = await api.summary({ start, end: weekEnd });
-			return { start, end: weekEnd, projects: week.projects };
-		})
-	);
-}
-
-// All Time: one summary per calendar year since Logbook's history starts
-// (the API caps a summary at 366 days), merged. It starts where the data
-// does, whatever the Hackatime link or the account's creation date say.
-async function allTimeSummary(api: HomeApi, end: string, timezone: string) {
-	const parts = await Promise.all(allTimeRanges(end).map((r) => api.summary(r)));
-	return mergeSummaries(parts, end, timezone);
+	return { kind: 'dashboard' as const, ...home };
 }
