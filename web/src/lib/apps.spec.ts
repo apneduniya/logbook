@@ -145,7 +145,8 @@ describe('toCreate and redirectList', () => {
 			slug: 'stardance',
 			redirect_uris: ['https://a.example/cb', 'https://b.example/cb'],
 			public: false,
-			confidential: false
+			confidential: false,
+			scopes: ['profile']
 		});
 		expect(toCreate(form({ homepage: 'https://s.example' })).homepage_url).toBe(
 			'https://s.example'

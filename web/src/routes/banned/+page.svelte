@@ -4,9 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { app } from '#lib/app.svelte.ts';
-	import type { PageProps } from './$types';
 
-	let { data: _data }: PageProps = $props();
 	let signingOut = $state(false);
 	let signOutError = $state('');
 	const preview = $derived(dev && page.url.searchParams.get('preview') === '1');

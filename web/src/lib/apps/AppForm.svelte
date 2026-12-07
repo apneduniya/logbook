@@ -40,7 +40,6 @@
 	// svelte-ignore state_referenced_locally
 	let f = $state<AppForm>(structuredClone($state.snapshot(initial)));
 	// Program IDs are generated from the name and cannot be edited here.
-	// svelte-ignore state_referenced_locally
 	let tried = $state(false);
 	let left = $state<Record<string, boolean>>({});
 	let busy = $state(false);

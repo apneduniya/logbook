@@ -34,7 +34,7 @@
 
 	let shown = $state(false);
 	// A new value (a secret rotated again) is hidden again until "Show".
-	let shownFor = $state(value);
+	let shownFor = $state<string | undefined>();
 	$effect.pre(() => {
 		if (value !== shownFor) {
 			shownFor = value;
