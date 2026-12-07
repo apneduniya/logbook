@@ -449,3 +449,39 @@ func TestEnsureSurfacesServerErrors(t *testing.T) {
 		t.Fatalf("id stored after a failed registration: %q", v)
 	}
 }
+
+// fakeKV is key-value state for Registered.
+type fakeKV map[string]string
+
+func (f fakeKV) Prefix(_ context.Context, prefix string) (map[string]string, error) {
+	out := map[string]string{}
+	for k, v := range f {
+		if strings.HasPrefix(k, prefix) {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func TestRegistered(t *testing.T) {
+	const id, server = "0b7c2f1e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", "https://api.logbook.example"
+	tests := []struct {
+		name string
+		kv   fakeKV
+		want error
+		text string
+	}{
+		{"registered", fakeKV{KeyID: id, KeyServer: server}, nil, ""},
+		{"never registered", fakeKV{}, ErrNotRegistered, ""},
+		{"registered elsewhere", fakeKV{KeyID: id, KeyServer: "https://old.example"}, ErrNotRegistered, "registered with https://old.example"},
+		{"revoked", fakeKV{KeyID: id, KeyServer: server, KeyRevokedKey: "abc"}, ErrRevoked, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Registered(context.Background(), tt.kv, server)
+			if !errors.Is(err, tt.want) || (tt.want == nil && got != id) || !strings.Contains(fmt.Sprint(err), tt.text) {
+				t.Fatalf("Registered = %q, %v; want %v", got, err, tt.want)
+			}
+		})
+	}
+}

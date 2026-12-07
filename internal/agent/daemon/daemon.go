@@ -441,6 +441,19 @@ func NewHTTPClient() *http.Client {
 	}
 }
 
+// NewSubmitHTTPClient is NewHTTPClient with room for submissions: the
+// serverapi calls set their own deadlines (PlanTimeout, UploadTimeout),
+// and the server may take a while to check a large body before it
+// answers.
+func NewSubmitHTTPClient() *http.Client {
+	c := NewHTTPClient()
+	c.Timeout = serverapi.UploadTimeout
+	if t, ok := c.Transport.(*http.Transport); ok {
+		t.ResponseHeaderTimeout = 5 * time.Minute
+	}
+	return c
+}
+
 // maxRedirects matches net/http's default limit.
 const maxRedirects = 10
 
