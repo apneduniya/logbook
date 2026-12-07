@@ -5,7 +5,9 @@
 // re-runs it on submitted evidence.
 //
 // It owns labelling (you, agent, idle), project attribution, the cut rules
-// and the reviewer flags of one rules version. It does not own storage,
-// uploads, evidence hashing (pkg/evidence) or checks that need more than one
-// device (multi_device is set by the server).
+// and the reviewer flags of each rules version: Compute runs the current
+// one (v2), and ComputeV1 replays v1, which released agents run, with
+// exactly the results they signed. It does not own storage, uploads,
+// evidence hashing (pkg/evidence) or checks that need more than one device
+// (multi_device is set by the server).
 package struggle

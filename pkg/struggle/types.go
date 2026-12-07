@@ -6,8 +6,10 @@ import (
 	"github.com/apneduniya/logbook/pkg/wire"
 )
 
-// RulesVersion identifies the current rule set. Bump it on any change to
-// labelling, cuts, flags or thresholds.
+// Rules versions. RulesVersion is the rule set Compute runs; RulesVersionV1
+// is the one released v0.2.0 agents run, which ComputeV1 replays. Once an
+// agent has shipped a version, any change to its labelling, cuts, flags or
+// thresholds makes a new version.
 const (
 	RulesVersionV1 = "v1"
 	RulesVersion   = "v2"
