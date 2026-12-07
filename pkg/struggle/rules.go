@@ -34,6 +34,10 @@ type ruleSet struct {
 	// grace is how many minutes after a present minute the person still
 	// counts as present (thinking and reading time).
 	grace int
+	// heartbeatCadence: on a low-signal minute, a human heartbeat with a
+	// write or movement in it or in this many minutes before it makes it
+	// present.
+	heartbeatCadence int
 	// browserNeedsSignal: browser focus counts only with one of the
 	// person's own signals in the same minute, instead of during an active
 	// session.
@@ -46,8 +50,11 @@ var (
 	// (testdata/v1 pins it).
 	rulesV1 = ruleSet{version: RulesVersionV1, presentIdle: 60 * time.Second, grace: 3}
 	// rulesV2 is what Compute runs. There is no grace: a minute needs the
-	// person's input in it.
-	rulesV2 = ruleSet{version: RulesVersion, presentIdle: 30 * time.Second, browserNeedsSignal: true}
+	// person's input in it. A device without an idle source sees input only
+	// through heartbeats, and WakaTime plugins send at most one per file
+	// every 2 minutes while someone types without saving, so there a moving
+	// heartbeat counts for its own minute and the 2 after it.
+	rulesV2 = ruleSet{version: RulesVersion, presentIdle: 30 * time.Second, heartbeatCadence: 2, browserNeedsSignal: true}
 )
 
 // Thresholds shared by every rules version.

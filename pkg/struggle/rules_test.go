@@ -544,6 +544,60 @@ func TestPresenceStopsWhenRecentInputStops(t *testing.T) {
 	}
 }
 
+// On a device without an idle source, presence comes from human heartbeats
+// that write or move. WakaTime plugins send one per file at most every 2
+// minutes while someone types without saving, so under v2 a moving heartbeat
+// counts for its own minute and the 2 after it; v1's 3-minute grace covered
+// the same gaps. A device whose idle source works never uses heartbeats for
+// presence.
+func TestLowSignalHeartbeatCadence(t *testing.T) {
+	tests := []struct {
+		name   string
+		every  time.Duration
+		away   bool // an idle source reports the person away the whole time
+		v1, v2 int  // credited minutes of the 30
+	}{
+		{"every minute", time.Minute, false, 30, 30},
+		{"the plugins' 2-minute cadence", 2 * time.Minute, false, 30, 30},
+		{"every 3 minutes", 3 * time.Minute, false, 30, 30},
+		{"every 4 minutes leaves gaps under v2", 4 * time.Minute, false, 30, 22},
+		{"an idle source wins over heartbeats", 2 * time.Minute, true, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := Input{Window: Window{From: t0, To: at(30 * time.Minute)}}
+			line := 10
+			for x := at(-10 * time.Minute); x.Before(at(40 * time.Minute)); x = x.Add(tt.every) {
+				line++
+				l := line
+				in.Heartbeats = append(in.Heartbeats, Heartbeat{Time: x, Project: "app", Entity: "/w/app/a.go", Lineno: &l})
+			}
+			if tt.away {
+				for x := at(-20 * time.Minute); x.Before(at(40 * time.Minute)); x = x.Add(5 * time.Second) {
+					in.Activity = append(in.Activity, wire.ActivitySample{Time: x, IdleSeconds: 3600, FocusKind: "editor"})
+				}
+			}
+			for _, run := range []struct {
+				res  Result
+				want int
+			}{{ComputeV1(in), tt.v1}, {Compute(in), tt.v2}} {
+				you := 0
+				for _, m := range run.res.Minutes {
+					if m.Credited == 60 {
+						you++
+						if !slices.Contains(m.Flags, FlagLowSignal) {
+							t.Errorf("rules %s: %s credited without low_signal", run.res.RulesVersion, m.Minute.Format("15:04"))
+						}
+					}
+				}
+				if you != run.want {
+					t.Errorf("rules %s: %d credited minutes, want %d", run.res.RulesVersion, you, run.want)
+				}
+			}
+		})
+	}
+}
+
 func TestHorizon(t *testing.T) {
 	sample := func(d time.Duration) wire.ActivitySample {
 		return wire.ActivitySample{Time: at(d), IdleSeconds: 1, FocusKind: "editor"}

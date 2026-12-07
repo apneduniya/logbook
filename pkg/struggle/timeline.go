@@ -48,7 +48,7 @@ type timeline struct {
 	samples   []int                // activity samples in the minute
 	kinds     [][numFocusKinds]int // samples per focus kind
 	lastKind  []focusKind          // focus of the minute's latest sample
-	present   []bool               // the person gave input in or just before the minute
+	present   []bool               // a sample in the minute saw recent input (low signal: a moving heartbeat, see newTimeline)
 	lowSignal []bool               // no working idle source near the minute
 	hbs       []int                // heartbeats in the minute
 	moved     []bool               // a human heartbeat with movement
@@ -168,13 +168,24 @@ func newTimeline(p prepared, turns []turn, rules ruleSet) *timeline {
 	for i := range n {
 		tl.lowSignal[i] = !tl.samplesWithin(i, int(lowSignalRadius/time.Minute))
 		if tl.lowSignal[i] {
-			tl.present[i] = tl.moved[i]
+			tl.present[i] = tl.movedWithin(i, tl.rules.heartbeatCadence)
 		} else {
 			tl.present[i] = samplePresent[i]
 		}
 	}
 	tl.markBusy(turns)
 	return tl
+}
+
+// movedWithin reports a human heartbeat with a write or movement in minute
+// i or one of the r minutes before it.
+func (tl *timeline) movedWithin(i, r int) bool {
+	for j := max(0, i-r); j <= i; j++ {
+		if tl.moved[j] {
+			return true
+		}
+	}
+	return false
 }
 
 // addProjectCount counts one event for project, keeping counts sorted by

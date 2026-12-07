@@ -1,7 +1,7 @@
 rules v2
-rows 45: you=21 agent=0 idle=24; credited 1260s (21.0 min)
-cuts: background_editor=20 idle=4
-flags: low_signal=21
+rows 45: you=23 agent=0 idle=22; credited 1380s (23.0 min)
+cuts: background_editor=20 idle=2
+flags: low_signal=23
 
 2026-11-20T10:00Z  you   60  app      cuts=- flags=low_signal
 2026-11-20T10:01Z  you   60  app      cuts=- flags=low_signal
@@ -24,8 +24,8 @@ flags: low_signal=21
 2026-11-20T10:18Z  you   60  app      cuts=- flags=low_signal
 2026-11-20T10:19Z  you   60  app      cuts=- flags=low_signal
 2026-11-20T10:20Z  you   60  app      cuts=- flags=low_signal
-2026-11-20T10:21Z  idle   0  app      cuts=idle flags=-
-2026-11-20T10:22Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:21Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:22Z  you   60  app      cuts=- flags=low_signal
 2026-11-20T10:23Z  idle   0  app      cuts=idle flags=-
 2026-11-20T10:24Z  idle   0  app      cuts=idle flags=-
 2026-11-20T10:25Z  idle   0  app      cuts=background_editor flags=-
