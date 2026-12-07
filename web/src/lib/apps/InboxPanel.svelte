@@ -2,11 +2,12 @@
   A program's inbox (docs/api/submissions.md, "The program's inbox"): the
   submissions addressed to the app, newest first, as anonymous SubmissionRows.
   A Segmented filter picks what to list ("To review" is
-  ready with no decision yet); each row opens its review page, and "Copy
-  link" copies the review link for the program's own tracker. It loads by
-  itself, so changing the filter doesn't reload the page; while it loads the
-  old rows stay at full strength and the tools row says "Loading…". On
-  phones the six filters wrap onto two rows.
+  ready with no decision yet); each row opens its review page, "Copy
+  link" copies the review link for the program's own tracker, and "Check"
+  opens the submitter check under the row, one row at a time (ADR 0023). It
+  loads by itself, so changing the filter doesn't reload the page; while it
+  loads the old rows stay at full strength and the tools row says
+  "Loading…". On phones the six filters wrap onto two rows.
 
   Props: appId, slug (for the empty state's command).
 -->
@@ -27,6 +28,7 @@
 	import Segmented from '#lib/components/Segmented.svelte';
 	import SubmissionListHead from '#lib/components/SubmissionListHead.svelte';
 	import SubmissionRow from '#lib/components/SubmissionRow.svelte';
+	import SubmissionSubmitterCheck from '#lib/components/SubmissionSubmitterCheck.svelte';
 	import type { SubmissionSummary } from '#lib/types.ts';
 
 	let { appId, slug }: { appId: string; slug: string } = $props();
@@ -40,6 +42,8 @@
 	let loadingMore = $state(false);
 	/** Bumped by "Try again" to run the load once more. */
 	let attempt = $state(0);
+	/** The submission whose submitter check is open, if any. */
+	let checking = $state<string | null>(null);
 
 	function message(err: unknown): string {
 		return err instanceof ApiError ? err.userMessage : 'Couldn’t load the inbox.';
@@ -90,9 +94,14 @@
 		}
 	}
 
+	/** The review link's token, when the submission still has a link. */
+	function token(s: SubmissionSummary): string | undefined {
+		return reviewPath(s.review_url)?.slice('/r/'.length);
+	}
+
 	function href(s: SubmissionSummary): string | undefined {
-		const p = reviewPath(s.review_url);
-		return p ? resolve('/r/[token]', { token: p.slice('/r/'.length) }) : undefined;
+		const t = token(s);
+		return t ? resolve('/r/[token]', { token: t }) : undefined;
 	}
 
 	const count = $derived(
@@ -148,7 +157,12 @@
 		<div class="list" aria-busy={loading}>
 			<SubmissionListHead actions />
 			{#each rows as s (s.id)}
-				<SubmissionRow submission={s} href={href(s)}>
+				{@const t = token(s)}
+				<SubmissionRow
+					submission={s}
+					href={href(s)}
+					detail={checking === s.id && t ? check : undefined}
+				>
 					{#snippet actions()}
 						{#if s.review_url}
 							<CopyField
@@ -158,8 +172,24 @@
 								button="Copy link"
 							/>
 						{/if}
+						{#if t}
+							<button
+								class="btn"
+								type="button"
+								aria-expanded={checking === s.id}
+								aria-label={checking === s.id
+									? `Close the submitter check of ${s.project}`
+									: `Check the submitter of ${s.project}`}
+								onclick={() => (checking = checking === s.id ? null : s.id)}
+							>
+								{checking === s.id ? 'Close' : 'Check'}
+							</button>
+						{/if}
 					{/snippet}
 				</SubmissionRow>
+				{#snippet check()}
+					{#if t}<SubmissionSubmitterCheck token={t} autofocus />{/if}
+				{/snippet}
 			{/each}
 		</div>
 		{#if more}

@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api.ts';
 import {
+	accountQuery,
 	decisionError,
 	evidenceOf,
 	historyOf,
 	maskReviewLinks,
 	packetView,
 	submissionMeta,
+	submitterAnswer,
+	submitterCheckError,
 	trustOf,
 	viewerOf
 } from './review.ts';
@@ -442,5 +445,61 @@ describe('historyOf', () => {
 		expect(historyOf({ ...r, prior_submissions_elsewhere: 1 })?.elsewhere).toBe(
 			'1 earlier submission of this project went to other programs.'
 		);
+	});
+});
+
+describe('accountQuery', () => {
+	it('takes a username as typed and a Slack ID in any case', () => {
+		expect(accountQuery('username', ' orpheus ')).toEqual({
+			query: { username: 'orpheus' },
+			error: null
+		});
+		expect(accountQuery('slack_id', 'u0123abcd45')).toEqual({
+			query: { slack_id: 'U0123ABCD45' },
+			error: null
+		});
+	});
+
+	it('says what is wrong with anything else', () => {
+		expect(accountQuery('username', '  ').error).toBe('Enter a Logbook username.');
+		expect(accountQuery('username', 'or pheus').error).toMatch(/2 to 39 letters/);
+		expect(accountQuery('slack_id', '').error).toBe('Enter a Slack member ID.');
+		expect(accountQuery('slack_id', 'C0123ABCD45').error).toMatch(/looks like U0123ABCD45/);
+		expect(accountQuery('slack_id', 'orpheus').query).toBeNull();
+	});
+});
+
+describe('submitterAnswer', () => {
+	it('says only yes or no', () => {
+		expect(submitterAnswer({ username: 'orpheus' }, true)).toBe(
+			'Yes. orpheus made this submission.'
+		);
+		expect(submitterAnswer({ slack_id: 'U0123ABCD45' }, false)).toBe(
+			'No. The account with Slack ID U0123ABCD45 didn’t make this submission.'
+		);
+	});
+});
+
+describe('submitterCheckError', () => {
+	it('keeps the reviewer on the page when the sign-in ended', () => {
+		expect(submitterCheckError(new ApiError(401, 'not signed in'))).toMatch(/Sign in again/);
+	});
+
+	it('says when to try again', () => {
+		expect(submitterCheckError(new ApiError(429, 'too many requests', 30))).toBe(
+			'Too many checks. Try again in 30 s.'
+		);
+		expect(submitterCheckError(new ApiError(429, 'too many requests'))).toBe(
+			'Too many checks. Try again later.'
+		);
+	});
+
+	it('passes on the server’s reason as a sentence', () => {
+		expect(
+			submitterCheckError(
+				new ApiError(403, "only the program's owner and reviewers can check its submissions")
+			)
+		).toBe("Only the program's owner and reviewers can check its submissions.");
+		expect(submitterCheckError(new Error('boom'))).toBe('That didn’t work. Try again.');
 	});
 });

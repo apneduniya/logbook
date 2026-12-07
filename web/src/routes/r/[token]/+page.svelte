@@ -21,6 +21,7 @@
 	import CopyField from '#lib/components/CopyField.svelte';
 	import LiveBadge from '#lib/components/LiveBadge.svelte';
 	import Panel from '#lib/components/Panel.svelte';
+	import SubmissionSubmitterCheck from '#lib/components/SubmissionSubmitterCheck.svelte';
 	import CutsPanel from '#lib/review/CutsPanel.svelte';
 	import DaysPanel from '#lib/review/DaysPanel.svelte';
 	import DecisionPanel from '#lib/review/DecisionPanel.svelte';
@@ -368,6 +369,14 @@
 			<div class="slot decide" class:desk-only={member}>
 				{@render decision()}
 			</div>
+
+			{#if member && review.submission.program}
+				<div class="slot">
+					<Panel title="Submitter">
+						<SubmissionSubmitterCheck {token} />
+					</Panel>
+				</div>
+			{/if}
 		</div>
 	</div>
 

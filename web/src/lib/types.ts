@@ -230,6 +230,9 @@ export interface PriorSubmission {
 	created_at: string;
 }
 
+/** A program's question about a submission: one username or one Slack ID. */
+export type SubmitterQuery = { username: string } | { slack_id: string };
+
 /** Distinct submitted minutes by re-check result. */
 export interface MinuteCounts {
 	verified: number;

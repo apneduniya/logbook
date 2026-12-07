@@ -31,6 +31,7 @@ import type {
 	Session,
 	SubmissionDetail,
 	SubmissionSummary,
+	SubmitterQuery,
 	Summary,
 	Today
 } from './types.ts';
@@ -295,6 +296,22 @@ export class Api {
 			true
 		);
 		return r.decision;
+	}
+
+	/**
+	 * A program member's check of whose submission this is (ADR 0023): true
+	 * when it is the account query names. A 401 doesn't end the app's
+	 * session, so the review link stays open.
+	 */
+	async checkSubmitter(token: string, query: SubmitterQuery): Promise<boolean> {
+		const r = await this.#call<{ match: boolean }>(
+			'POST',
+			`/api/v1/review/${encodeURIComponent(token)}/submitter-check`,
+			query,
+			undefined,
+			true
+		);
+		return r.match;
 	}
 
 	// The submitter's own submissions

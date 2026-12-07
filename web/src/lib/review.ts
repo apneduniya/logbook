@@ -22,6 +22,7 @@ import type {
 	PacketDay,
 	PacketTrust,
 	Review,
+	SubmitterQuery,
 	TimeRange,
 	TrustLevel
 } from './types.ts';
@@ -319,6 +320,53 @@ export function historyOf(review: Review): HistoryView | null {
 				? 'None went to other programs.'
 				: `${thousands(n)} earlier ${n === 1 ? 'submission' : 'submissions'} of this project went to other programs.`
 	};
+}
+
+/** How a check or a ban names an account: by Logbook username or Slack member ID. */
+export type AccountKind = 'username' | 'slack_id';
+
+const USERNAME = /^[A-Za-z0-9_-]{2,39}$/;
+const SLACK_ID = /^U[A-Z0-9]{8,12}$/;
+
+/**
+ * The account typed into a field, or why it isn't one; the server checks
+ * again. A Slack member ID may be typed in any case.
+ */
+export function accountQuery(
+	kind: AccountKind,
+	text: string
+): { query: SubmitterQuery; error: null } | { query: null; error: string } {
+	const t = text.trim();
+	if (kind === 'username') {
+		if (!t) return { query: null, error: 'Enter a Logbook username.' };
+		if (!USERNAME.test(t)) {
+			return { query: null, error: 'A Logbook username is 2 to 39 letters, digits, - or _.' };
+		}
+		return { query: { username: t }, error: null };
+	}
+	const id = t.toUpperCase();
+	if (!id) return { query: null, error: 'Enter a Slack member ID.' };
+	if (!SLACK_ID.test(id))
+		return { query: null, error: 'A Slack member ID looks like U0123ABCD45.' };
+	return { query: { slack_id: id }, error: null };
+}
+
+/** A submitter check's answer in words: it says only yes or no. */
+export function submitterAnswer(query: SubmitterQuery, match: boolean): string {
+	const who = 'username' in query ? query.username : `The account with Slack ID ${query.slack_id}`;
+	return match ? `Yes. ${who} made this submission.` : `No. ${who} didn’t make this submission.`;
+}
+
+/** What a failed submitter check says, by the form. */
+export function submitterCheckError(err: unknown): string {
+	if (!(err instanceof ApiError)) return 'That didn’t work. Try again.';
+	if (err.status === 401) return 'Your sign-in ended. Sign in again to check.';
+	if (err.status === 429) {
+		return err.retryAfter
+			? `Too many checks. Try again in ${err.retryAfter} s.`
+			: 'Too many checks. Try again later.';
+	}
+	return sentence(err.userMessage);
 }
 
 /** Who is reading a review link, which decides what the DECISION panel offers. */
