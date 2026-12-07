@@ -10,9 +10,9 @@
 </script>
 
 <div class="lbl cols" class:acts-col={actions} aria-hidden="true">
-	<span></span><span>Submission</span><span class="r">
-		Counted
-	</span><span class="dec">Decision</span>{#if actions}<span class="act"></span>{/if}
+	<span></span><span>Submission</span><span class="r"> Counted </span><span class="dec">
+		Decision
+	</span>{#if actions}<span class="act"></span>{/if}
 </div>
 
 <style>
