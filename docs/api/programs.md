@@ -64,7 +64,7 @@ Our own provider (ADR 0021), shaped like Hackatime's Doorkeeper so existing Omni
 | `profile` | User | The user's authenticated profile. Required for app registration and the default request. |
 | `read` | User | The user's project and activity data in the Hackatime-shaped program API. The app must be verified, and the user must consent. |
 | `submissions` | App itself, using client credentials | The app's own YSWS submission inbox. This is not a user scope and cannot be combined with user authorization. |
-| `fraud_review` | User; only after a separate Fraud Squad application has been approved | Read-only investigation endpoints under `/api/admin/v1/`. Requires a verified app and a user whose linked Slack ID is in that app's approved member list. Reads are audited. |
+| `fraud_review` | User; only after a separate Fraud Squad application has been approved | Read-only investigation endpoints under `/api/admin/v1/`, about any Logbook user: accounts and emails, raw heartbeats with file paths, devices, credited minutes, submissions and evidence. Requires a verified app and a user who is a current member of it and whose linked Slack ID is in its approved roster. Every read is audited under that user. The consent page says all of this. |
 
 An OAuth app can request only `profile` and optionally `read` when it is created. The `fraud_review` scope is added only after staff approve a separate application from the app owner. It is unavailable to client-credentials tokens. Users can grant/revoke scopes in OAuth consent and their connected-app settings.
 

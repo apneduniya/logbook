@@ -151,8 +151,8 @@
 		</Panel>
 		<div class="after">
 			<p class="hint">
-				You’re signed in as <span class="mono">{app.user?.username}</span>. Logbook doesn’t review
-				apps, so only allow apps you trust.
+				You’re signed in as <span class="mono">{app.user?.username}</span>. A maker admin checks an
+				app before it can read your activity, but only allow apps you trust.
 			</p>
 			<p class="hint">
 				You can remove access any time in

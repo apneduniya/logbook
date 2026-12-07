@@ -417,3 +417,33 @@ func TestFraudSquadAccessIsRefusedWithoutApproval(t *testing.T) {
 		t.Fatalf("an unverified app got fraud_review: %s", loc)
 	}
 }
+
+// The consent page says what fraud_review really allows: reading any user,
+// through the app's server, recorded under the investigator (oauth-6).
+func TestFraudReviewConsentSaysWhatItAllows(t *testing.T) {
+	s := newServer(t)
+	owner, ivan := s.signIn("fiona"), s.signIn("ivan")
+	s.setSlackID(ivan, ivanSlackID)
+	a := s.registerApp(owner, "terra")
+	s.addMember(owner, a, "ivan")
+	s.approveFraudSquad(owner, a, ivanSlackID)
+
+	loc := s.authorizeRedirect(ivan, a, "profile fraud_review")
+	cr := decode[struct {
+		Scopes []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"scopes"`
+	}](t, s.expect(request{target: "/api/v1/oauth/requests/" + loc.Query().Get("request"), browser: ivan}, http.StatusOK))
+	var said string
+	for _, sc := range cr.Scopes {
+		if sc.Name == "fraud_review" {
+			said = sc.Description
+		}
+	}
+	for _, want := range []string{"any Logbook user", "raw heartbeats with file paths", "app's server", "recorded under your account"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("fraud_review consent text %q doesn't say %q", said, want)
+		}
+	}
+}

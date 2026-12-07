@@ -15,11 +15,14 @@ import (
 	"github.com/apneduniya/logbook/internal/server/store/db"
 )
 
-// scopeDescriptions are shown on the consent page.
+// scopeDescriptions are shown on the consent page, under "<app> by
+// <owner> wants to:". They say what a token can really do.
 var scopeDescriptions = map[string]string{
-	ScopeProfile:     "See your basic profile: your user id, username, email address and linked Hackatime account",
-	ScopeRead:        "See your coding activity: projects, stats and heartbeats",
-	ScopeFraudReview: "Review fraud signals and evidence for programs that approved this app",
+	ScopeProfile: "See your basic profile: your user id, username, email address and linked Hackatime account",
+	ScopeRead:    "See your coding activity: projects, stats and heartbeats",
+	ScopeFraudReview: "Use the Fraud Squad API through this app's server: read any Logbook user's account and email, " +
+		"raw heartbeats with file paths, devices, credited minutes, submissions and evidence. " +
+		"Every read is recorded under your account",
 }
 
 // AuthorizeParams is the query of GET /oauth/authorize.
