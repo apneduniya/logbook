@@ -12,6 +12,9 @@ export interface Bar {
 	today: boolean;
 }
 
+/** Agent-alone seconds of a day; servers before the dashboard don't send them. */
+const aiSeconds = (d: Day) => (d as Partial<Day>).ai_seconds ?? 0;
+
 /** One bar per day; the last day is today. */
 export function dailyBars(days: Day[]): Bar[] {
 	return days.map((d, i) => ({
@@ -19,7 +22,7 @@ export function dailyBars(days: Day[]): Bar[] {
 		label: shortDay(d.date),
 		title: dayLabel(d.date),
 		keyboard: d.seconds,
-		tracked: (d.credited_seconds ?? 0) + d.ai_seconds,
+		tracked: (d.credited_seconds ?? 0) + aiSeconds(d),
 		today: i === days.length - 1
 	}));
 }
@@ -34,7 +37,7 @@ export function weeklyBars(days: Day[]): Bar[] {
 			label: dayMonth(chunk[0].date),
 			title: `Week of ${dayMonth(chunk[0].date)}`,
 			keyboard: chunk.reduce((s, d) => s + d.seconds, 0),
-			tracked: chunk.reduce((s, d) => s + (d.credited_seconds ?? 0) + d.ai_seconds, 0),
+			tracked: chunk.reduce((s, d) => s + (d.credited_seconds ?? 0) + aiSeconds(d), 0),
 			today: end === days.length
 		});
 	}

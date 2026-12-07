@@ -1,8 +1,10 @@
 import { page } from '$app/state';
+import type { Api, SummaryQuery } from '#lib/api.ts';
 import { app, ME } from '#lib/app.svelte.ts';
 import { addDays } from '#lib/format.ts';
 import { loadFailed } from '#lib/load.ts';
 import { allTimeRanges, mergeSummaries } from '#lib/home/alltime.ts';
+import { withProjectDefaults, withSummaryDefaults } from '#lib/home/compat.ts';
 import { parseRange } from '#lib/home/range.ts';
 import type { PageLoad } from './$types';
 
@@ -40,8 +42,18 @@ export const load: PageLoad = async ({ url, depends, parent }) => {
 	}
 };
 
+/** The calls the home makes, with what older servers leave out filled in. */
+function homeApi(api: Api) {
+	return {
+		today: async () => withSummaryDefaults(await api.today()),
+		summary: async (q: SummaryQuery) => withSummaryDefaults(await api.summary(q)),
+		projects: async () => (await api.projects()).map(withProjectDefaults)
+	};
+}
+type HomeApi = ReturnType<typeof homeApi>;
+
 async function dashboard(url: URL) {
-	const api = app.api;
+	const api = homeApi(app.api);
 	const range = parseRange(url.searchParams.get('range'));
 	const today = await api.today();
 	const end = today.end;
@@ -69,7 +81,7 @@ async function dashboard(url: URL) {
 	return { kind: 'dashboard' as const, range, today, year, summary, projects, projectTimeline };
 }
 
-async function loadProjectTimeline(api: typeof app.api, end: string) {
+async function loadProjectTimeline(api: HomeApi, end: string) {
 	const starts = Array.from({ length: 12 }, (_, index) => addDays(end, -83 + index * 7));
 	return Promise.all(
 		starts.map(async (start) => {
@@ -83,7 +95,7 @@ async function loadProjectTimeline(api: typeof app.api, end: string) {
 // All Time: one summary per calendar year since Logbook's history starts
 // (the API caps a summary at 366 days), merged. It starts where the data
 // does, whatever the Hackatime link or the account's creation date say.
-async function allTimeSummary(api: typeof app.api, end: string, timezone: string) {
+async function allTimeSummary(api: HomeApi, end: string, timezone: string) {
 	const parts = await Promise.all(allTimeRanges(end).map((r) => api.summary(r)));
 	return mergeSummaries(parts, end, timezone);
 }
