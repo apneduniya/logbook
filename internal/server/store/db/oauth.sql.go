@@ -355,6 +355,33 @@ func (q *Queries) FraudApplicationsForReview(ctx context.Context) ([]FraudApplic
 	return items, nil
 }
 
+const fraudApplicationsRevokeApproved = `-- name: FraudApplicationsRevokeApproved :exec
+UPDATE fraud_squad_applications
+SET status = 'revoked', decision_note = $1,
+    reviewed_by = $2, reviewed_at = $3
+WHERE app_id = $4 AND status = 'approved'
+`
+
+type FraudApplicationsRevokeApprovedParams struct {
+	Note       string
+	ReviewerID pgtype.UUID
+	RevokedAt  *time.Time
+	AppID      uuid.UUID
+}
+
+// Marks the app's approved application revoked once its roster is gone, so
+// the owner doesn't see access as approved. reviewer_id is null when the
+// owner's edit of the app ended it.
+func (q *Queries) FraudApplicationsRevokeApproved(ctx context.Context, arg FraudApplicationsRevokeApprovedParams) error {
+	_, err := q.db.Exec(ctx, fraudApplicationsRevokeApproved,
+		arg.Note,
+		arg.ReviewerID,
+		arg.RevokedAt,
+		arg.AppID,
+	)
+	return err
+}
+
 const fraudMemberAllowed = `-- name: FraudMemberAllowed :one
 SELECT EXISTS (
     SELECT 1 FROM fraud_squad_members f
@@ -832,6 +859,28 @@ func (q *Queries) OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) 
 	return i, err
 }
 
+const oAuthAppLockForReview = `-- name: OAuthAppLockForReview :one
+SELECT id, verification_status, scopes FROM oauth_apps
+WHERE id = $1 AND deleted_at IS NULL
+FOR NO KEY UPDATE
+`
+
+type OAuthAppLockForReviewRow struct {
+	ID                 uuid.UUID
+	VerificationStatus string
+	Scopes             []string
+}
+
+// Locks a live app for a maker admin's revocation until the transaction
+// ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
+// token inserts can still check their foreign key).
+func (q *Queries) OAuthAppLockForReview(ctx context.Context, id uuid.UUID) (OAuthAppLockForReviewRow, error) {
+	row := q.db.QueryRow(ctx, oAuthAppLockForReview, id)
+	var i OAuthAppLockForReviewRow
+	err := row.Scan(&i.ID, &i.VerificationStatus, &i.Scopes)
+	return i, err
+}
+
 const oAuthAppLockOwned = `-- name: OAuthAppLockOwned :one
 SELECT id FROM oauth_apps
 WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL
@@ -894,62 +943,6 @@ func (q *Queries) OAuthAppRequestVerification(ctx context.Context, arg OAuthAppR
 	return i, err
 }
 
-const oAuthAppReviewQueue = `-- name: OAuthAppReviewQueue :many
-SELECT a.id, a.name, a.slug, a.homepage_url, a.redirect_uris, a.scopes,
-       a.created_at, a.verification_status, a.verification_note,
-       u.username AS owner_username, u.email AS owner_email
-FROM oauth_apps a
-JOIN users u ON u.id = a.owner_id
-WHERE a.deleted_at IS NULL AND a.verification_status = 'pending'
-ORDER BY a.created_at, a.id
-`
-
-type OAuthAppReviewQueueRow struct {
-	ID                 uuid.UUID
-	Name               string
-	Slug               string
-	HomepageUrl        string
-	RedirectUris       []string
-	Scopes             []string
-	CreatedAt          time.Time
-	VerificationStatus string
-	VerificationNote   string
-	OwnerUsername      string
-	OwnerEmail         string
-}
-
-func (q *Queries) OAuthAppReviewQueue(ctx context.Context) ([]OAuthAppReviewQueueRow, error) {
-	rows, err := q.db.Query(ctx, oAuthAppReviewQueue)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []OAuthAppReviewQueueRow{}
-	for rows.Next() {
-		var i OAuthAppReviewQueueRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Slug,
-			&i.HomepageUrl,
-			&i.RedirectUris,
-			&i.Scopes,
-			&i.CreatedAt,
-			&i.VerificationStatus,
-			&i.VerificationNote,
-			&i.OwnerUsername,
-			&i.OwnerEmail,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const oAuthAppRevokeFraudReview = `-- name: OAuthAppRevokeFraudReview :exec
 UPDATE oauth_apps
 SET scopes = array_remove(scopes, 'fraud_review'), updated_at = $1::timestamptz
@@ -963,6 +956,31 @@ type OAuthAppRevokeFraudReviewParams struct {
 
 func (q *Queries) OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRevokeFraudReviewParams) error {
 	_, err := q.db.Exec(ctx, oAuthAppRevokeFraudReview, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const oAuthAppRevokeVerification = `-- name: OAuthAppRevokeVerification :exec
+UPDATE oauth_apps
+SET verification_status = 'rejected', verification_note = $1,
+    verified_by = $2, verified_at = NULL,
+    scopes = array_remove(scopes, 'fraud_review'), updated_at = $3::timestamptz
+WHERE id = $4 AND deleted_at IS NULL
+`
+
+type OAuthAppRevokeVerificationParams struct {
+	Note       string
+	ReviewerID pgtype.UUID
+	RevokedAt  time.Time
+	ID         uuid.UUID
+}
+
+func (q *Queries) OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRevokeVerificationParams) error {
+	_, err := q.db.Exec(ctx, oAuthAppRevokeVerification,
+		arg.Note,
+		arg.ReviewerID,
+		arg.RevokedAt,
+		arg.ID,
+	)
 	return err
 }
 
@@ -1188,6 +1206,69 @@ func (q *Queries) OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]O
 	return items, nil
 }
 
+const oAuthAppsForReview = `-- name: OAuthAppsForReview :many
+SELECT a.id, a.name, a.slug, a.homepage_url, a.redirect_uris, a.scopes,
+       a.created_at, a.verification_status, a.verification_note,
+       u.username AS owner_username, u.email AS owner_email,
+       coalesce((SELECT array_agg(f.slack_id ORDER BY f.slack_id) FROM fraud_squad_members f WHERE f.app_id = a.id),
+                '{}')::text[] AS fraud_slack_ids
+FROM oauth_apps a
+JOIN users u ON u.id = a.owner_id
+WHERE a.deleted_at IS NULL AND a.verification_status = $1
+ORDER BY a.created_at, a.id
+`
+
+type OAuthAppsForReviewRow struct {
+	ID                 uuid.UUID
+	Name               string
+	Slug               string
+	HomepageUrl        string
+	RedirectUris       []string
+	Scopes             []string
+	CreatedAt          time.Time
+	VerificationStatus string
+	VerificationNote   string
+	OwnerUsername      string
+	OwnerEmail         string
+	FraudSlackIds      []string
+}
+
+// Live apps with one verification status, for the maker Admin panel: the
+// queue ('pending') or the apps whose verification can be revoked
+// ('verified'), with their Fraud Squad roster.
+func (q *Queries) OAuthAppsForReview(ctx context.Context, status string) ([]OAuthAppsForReviewRow, error) {
+	rows, err := q.db.Query(ctx, oAuthAppsForReview, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OAuthAppsForReviewRow{}
+	for rows.Next() {
+		var i OAuthAppsForReviewRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.HomepageUrl,
+			&i.RedirectUris,
+			&i.Scopes,
+			&i.CreatedAt,
+			&i.VerificationStatus,
+			&i.VerificationNote,
+			&i.OwnerUsername,
+			&i.OwnerEmail,
+			&i.FraudSlackIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const oAuthCleanupFamilies = `-- name: OAuthCleanupFamilies :many
 SELECT c.family_id FROM oauth_codes c WHERE c.expires_at <= $1::timestamptz
 UNION
@@ -1361,6 +1442,22 @@ func (q *Queries) OAuthCodesBurnForUser(ctx context.Context, arg OAuthCodesBurnF
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const oAuthCodesBurnFraudReview = `-- name: OAuthCodesBurnFraudReview :exec
+UPDATE oauth_codes SET used_at = $1::timestamptz
+WHERE app_id = $2 AND used_at IS NULL AND 'fraud_review' = ANY(scopes)
+`
+
+type OAuthCodesBurnFraudReviewParams struct {
+	UsedAt time.Time
+	AppID  uuid.UUID
+}
+
+// The app's unused codes that carry fraud_review.
+func (q *Queries) OAuthCodesBurnFraudReview(ctx context.Context, arg OAuthCodesBurnFraudReviewParams) error {
+	_, err := q.db.Exec(ctx, oAuthCodesBurnFraudReview, arg.UsedAt, arg.AppID)
+	return err
 }
 
 const oAuthDeleteExpiredRequests = `-- name: OAuthDeleteExpiredRequests :execrows
@@ -1570,6 +1667,24 @@ func (q *Queries) OAuthGrantUpsert(ctx context.Context, arg OAuthGrantUpsertPara
 	return err
 }
 
+const oAuthGrantsDropFraudReview = `-- name: OAuthGrantsDropFraudReview :exec
+UPDATE oauth_grants
+SET scopes = array_remove(scopes, 'fraud_review'), updated_at = $1::timestamptz
+WHERE app_id = $2 AND 'fraud_review' = ANY(scopes)
+`
+
+type OAuthGrantsDropFraudReviewParams struct {
+	UpdatedAt time.Time
+	AppID     uuid.UUID
+}
+
+// Takes fraud_review out of every grant to the app, so a user consents
+// again before the app gets it back.
+func (q *Queries) OAuthGrantsDropFraudReview(ctx context.Context, arg OAuthGrantsDropFraudReviewParams) error {
+	_, err := q.db.Exec(ctx, oAuthGrantsDropFraudReview, arg.UpdatedAt, arg.AppID)
+	return err
+}
+
 const oAuthGrantsForUser = `-- name: OAuthGrantsForUser :many
 SELECT g.app_id, g.scopes, g.created_at, g.updated_at,
        a.name AS app_name, a.slug AS app_slug, a.homepage_url, o.username AS owner_username
@@ -1745,6 +1860,16 @@ DELETE FROM oauth_requests WHERE app_id = $1
 
 func (q *Queries) OAuthRequestsDeleteForApp(ctx context.Context, appID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, oAuthRequestsDeleteForApp, appID)
+	return err
+}
+
+const oAuthRequestsDeleteFraudReview = `-- name: OAuthRequestsDeleteFraudReview :exec
+DELETE FROM oauth_requests WHERE app_id = $1 AND 'fraud_review' = ANY(scopes)
+`
+
+// The app's pending consent requests that ask for fraud_review.
+func (q *Queries) OAuthRequestsDeleteFraudReview(ctx context.Context, appID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, oAuthRequestsDeleteFraudReview, appID)
 	return err
 }
 
@@ -1940,6 +2065,25 @@ type OAuthTokensRevokeFamilyParams struct {
 
 func (q *Queries) OAuthTokensRevokeFamily(ctx context.Context, arg OAuthTokensRevokeFamilyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, oAuthTokensRevokeFamily, arg.RevokedAt, arg.FamilyID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const oAuthTokensRevokeFraudReview = `-- name: OAuthTokensRevokeFraudReview :execrows
+UPDATE oauth_tokens SET revoked_at = $1::timestamptz
+WHERE app_id = $2 AND revoked_at IS NULL AND 'fraud_review' = ANY(scopes)
+`
+
+type OAuthTokensRevokeFraudReviewParams struct {
+	RevokedAt time.Time
+	AppID     uuid.UUID
+}
+
+// The app's live tokens that carry fraud_review.
+func (q *Queries) OAuthTokensRevokeFraudReview(ctx context.Context, arg OAuthTokensRevokeFraudReviewParams) (int64, error) {
+	result, err := q.db.Exec(ctx, oAuthTokensRevokeFraudReview, arg.RevokedAt, arg.AppID)
 	if err != nil {
 		return 0, err
 	}

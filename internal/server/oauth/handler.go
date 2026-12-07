@@ -85,6 +85,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/review/access", sess(h.reviewAccess))
 	mux.Handle("GET /api/v1/review/oauth-apps", sess(h.reviewOAuthApps))
 	mux.Handle("POST /api/v1/review/oauth-apps/{id}/decision", sess(h.decideOAuthApp))
+	mux.Handle("POST /api/v1/review/oauth-apps/{id}/revoke-verification", sess(h.revokeOAuthAppVerification))
+	mux.Handle("POST /api/v1/review/oauth-apps/{id}/revoke-fraud-access", sess(h.revokeFraudAccess))
 	mux.Handle("GET /api/v1/review/fraud-applications", sess(h.reviewFraudApplications))
 	mux.Handle("POST /api/v1/review/fraud-applications/{id}/decision", sess(h.decideFraudApplication))
 	mux.Handle("GET /api/v1/review/integrity-reports", sess(h.integrityReports))
@@ -480,6 +482,10 @@ func mapError(err error) error {
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrUserAlreadyBanned.Error())
 	case errors.Is(err, ErrUserNotBanned):
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrUserNotBanned.Error())
+	case errors.Is(err, ErrNotVerified):
+		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrNotVerified.Error())
+	case errors.Is(err, ErrNoFraudAccess):
+		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrNoFraudAccess.Error())
 	case errors.Is(err, ErrOwnDecision):
 		return httpapi.Errorf(http.StatusForbidden, err,
 			"another maker admin must decide: this app, application or roster involves you")

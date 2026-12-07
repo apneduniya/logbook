@@ -89,6 +89,11 @@
 		</p>
 	{:else if application?.status === 'rejected'}
 		<p class="hint mt-3">You can edit the details and send a new request for review.</p>
+	{:else if application?.status === 'revoked'}
+		<p class="hint mt-3">
+			This access has ended: nobody on the roster can use it now. You can send a new request for
+			review.
+		</p>
 	{/if}
 
 	{#if waiting}

@@ -31,7 +31,9 @@ type AppReview struct {
 	VerificationNote   string    `json:"verification_note"`
 	OwnerUsername      string    `json:"owner_username"`
 	OwnerEmail         string    `json:"owner_email"`
-	CreatedAt          time.Time `json:"created_at"`
+	// FraudSlackIDs is the app's approved Fraud Squad roster.
+	FraudSlackIDs []string  `json:"fraud_slack_ids"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // FraudRequest is a program's separate request for Fraud Squad access.
@@ -51,9 +53,18 @@ type FraudRequest struct {
 	ReviewedAt        *time.Time `json:"reviewed_at,omitempty"`
 }
 
-// OAuthAppReviewQueue returns registrations awaiting a decision.
-func (s *Service) OAuthAppReviewQueue(ctx context.Context) ([]AppReview, error) {
-	rows, err := s.st.OAuthAppReviewQueue(ctx)
+// reviewStatuses are the verification statuses the maker Admin panel lists
+// apps by: the queue, and the decided apps whose verification can be
+// revoked or requested again.
+var reviewStatuses = []string{"pending", "verified", "rejected"}
+
+// OAuthAppsForReview lists live apps with one verification status for the
+// maker Admin panel, oldest first.
+func (s *Service) OAuthAppsForReview(ctx context.Context, status string) ([]AppReview, error) {
+	if !slices.Contains(reviewStatuses, status) {
+		return nil, fmt.Errorf("%w: status must be pending, verified or rejected", ErrInvalid)
+	}
+	rows, err := s.st.OAuthAppsForReview(ctx, status)
 	if err != nil {
 		return nil, fmt.Errorf("listing OAuth apps for review: %w", err)
 	}
@@ -63,7 +74,7 @@ func (s *Service) OAuthAppReviewQueue(ctx context.Context) ([]AppReview, error) 
 			ID: r.ID, Name: r.Name, Slug: r.Slug, HomepageURL: r.HomepageUrl,
 			RedirectURIs: r.RedirectUris, Scopes: r.Scopes, VerificationStatus: r.VerificationStatus,
 			VerificationNote: r.VerificationNote, OwnerUsername: r.OwnerUsername,
-			OwnerEmail: r.OwnerEmail, CreatedAt: r.CreatedAt,
+			OwnerEmail: r.OwnerEmail, FraudSlackIDs: r.FraudSlackIds, CreatedAt: r.CreatedAt,
 		}
 	}
 	return out, nil
@@ -122,23 +133,8 @@ func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID,
 			return fmt.Errorf("recording OAuth app verification: %w", err)
 		}
 		if status == "rejected" {
-			if err := q.OAuthGrantsRevokeApp(ctx, db.OAuthGrantsRevokeAppParams{RevokedAt: now, AppID: appID}); err != nil {
-				return fmt.Errorf("revoking grants for rejected OAuth app: %w", err)
-			}
-			if err := q.OAuthRequestsDeleteForApp(ctx, appID); err != nil {
-				return fmt.Errorf("deleting pending requests for rejected OAuth app: %w", err)
-			}
-			if err := q.OAuthCodesBurnForApp(ctx, db.OAuthCodesBurnForAppParams{UsedAt: now, AppID: appID}); err != nil {
-				return fmt.Errorf("burning codes for rejected OAuth app: %w", err)
-			}
-			if _, err := q.OAuthTokensRevokeApp(ctx, db.OAuthTokensRevokeAppParams{RevokedAt: now, AppID: appID}); err != nil {
-				return fmt.Errorf("revoking tokens for rejected OAuth app: %w", err)
-			}
-			if err := q.FraudMembersDeleteApp(ctx, appID); err != nil {
-				return fmt.Errorf("removing Fraud Squad members from rejected OAuth app: %w", err)
-			}
-			if err := q.OAuthAppRevokeFraudReview(ctx, db.OAuthAppRevokeFraudReviewParams{UpdatedAt: now, ID: appID}); err != nil {
-				return fmt.Errorf("removing Fraud Squad scope from rejected OAuth app: %w", err)
+			if _, err := revokeAllAccess(ctx, q, appID, reviewer, note, now); err != nil {
+				return err
 			}
 		}
 		return audit(ctx, q, reviewer, "oauth_app.verify", appID, map[string]any{"status": status, "note": note, "slug": app.Slug})

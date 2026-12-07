@@ -80,6 +80,10 @@ var (
 	// ErrOwnDecision: a maker admin tried to decide on an app they belong
 	// to, an application they sent, or a roster naming their Slack ID.
 	ErrOwnDecision = errors.New("maker admins can't decide on their own apps or rosters")
+	// ErrNotVerified: the app's verification can't be revoked; it isn't verified.
+	ErrNotVerified = errors.New("the app isn't verified")
+	// ErrNoFraudAccess: the app has no Fraud Squad access to revoke.
+	ErrNoFraudAccess = errors.New("the app has no Fraud Squad access")
 	// ErrNotFraudMember: the user's Slack ID is not in this app's approved
 	// Fraud Squad membership.
 	ErrNotFraudMember = errors.New("not an approved Fraud Squad member")

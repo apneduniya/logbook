@@ -461,7 +461,8 @@ export interface FraudApplication {
 	slack_ids: string[];
 	applicant_username?: string;
 	applicant_email?: string;
-	status: 'pending' | 'approved' | 'rejected';
+	/** revoked: approved, then ended by a maker admin or an edit of the app. */
+	status: 'pending' | 'approved' | 'rejected' | 'revoked';
 	decision_note: string;
 	created_at: string;
 	reviewed_at?: string;
@@ -479,6 +480,8 @@ export interface OAuthAppReview {
 	verification_note: string;
 	owner_username: string;
 	owner_email: string;
+	/** The app's approved Fraud Squad roster. */
+	fraud_slack_ids: string[];
 	created_at: string;
 }
 

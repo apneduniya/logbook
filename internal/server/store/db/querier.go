@@ -208,6 +208,10 @@ type Querier interface {
 	FraudApplicationInsert(ctx context.Context, arg FraudApplicationInsertParams) (FraudSquadApplication, error)
 	FraudApplicationSetDecision(ctx context.Context, arg FraudApplicationSetDecisionParams) (FraudSquadApplication, error)
 	FraudApplicationsForReview(ctx context.Context) ([]FraudApplicationsForReviewRow, error)
+	// Marks the app's approved application revoked once its roster is gone, so
+	// the owner doesn't see access as approved. reviewer_id is null when the
+	// owner's edit of the app ended it.
+	FraudApplicationsRevokeApproved(ctx context.Context, arg FraudApplicationsRevokeApprovedParams) error
 	// Whether the user may use the app's Fraud Squad access now: their linked
 	// Slack ID is on the app's approved roster and they are still a member of
 	// the app. Checked on every authorize, consent, code exchange, refresh and
@@ -279,20 +283,28 @@ type Querier interface {
 	OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) error
 	// Returns no row when the slug is taken (by any app, deleted ones included).
 	OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) (OauthApp, error)
+	// Locks a live app for a maker admin's revocation until the transaction
+	// ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
+	// token inserts can still check their foreign key).
+	OAuthAppLockForReview(ctx context.Context, id uuid.UUID) (OAuthAppLockForReviewRow, error)
 	// Locks a live app owned by owner_id against other changes to it for the
 	// rest of the transaction. FOR NO KEY UPDATE, not FOR UPDATE: a token
 	// insert's foreign key check takes FOR KEY SHARE on the app, and must not
 	// wait here while it holds a grant that app deletion then waits for.
 	OAuthAppLockOwned(ctx context.Context, arg OAuthAppLockOwnedParams) (uuid.UUID, error)
 	OAuthAppRequestVerification(ctx context.Context, arg OAuthAppRequestVerificationParams) (OauthApp, error)
-	OAuthAppReviewQueue(ctx context.Context) ([]OAuthAppReviewQueueRow, error)
 	OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRevokeFraudReviewParams) error
+	OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRevokeVerificationParams) error
 	// Replaces a confidential app's secret. No row for public apps.
 	OAuthAppSetSecret(ctx context.Context, arg OAuthAppSetSecretParams) (OauthApp, error)
 	OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVerificationParams) (OauthApp, error)
 	OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) (OauthApp, error)
 	// Live apps the user owns or reviews for, newest first.
 	OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]OAuthAppsForMemberRow, error)
+	// Live apps with one verification status, for the maker Admin panel: the
+	// queue ('pending') or the apps whose verification can be revoked
+	// ('verified'), with their Fraud Squad roster.
+	OAuthAppsForReview(ctx context.Context, status string) ([]OAuthAppsForReviewRow, error)
 	// Families with a code that expired before code_before or a token dead
 	// (both halves expired, or revoked) since before token_before: the
 	// candidates for cleanup, which decides each one under its family lock.
@@ -307,6 +319,8 @@ type Querier interface {
 	// Marks the user's unused codes for the app as used, so none can be exchanged.
 	OAuthCodesBurnForGrant(ctx context.Context, arg OAuthCodesBurnForGrantParams) error
 	OAuthCodesBurnForUser(ctx context.Context, arg OAuthCodesBurnForUserParams) (int64, error)
+	// The app's unused codes that carry fraud_review.
+	OAuthCodesBurnFraudReview(ctx context.Context, arg OAuthCodesBurnFraudReviewParams) error
 	OAuthDeleteExpiredRequests(ctx context.Context, expiresAt time.Time) (int64, error)
 	// The family's codes that expired before `before`, unless a token of the
 	// family is still usable at `now`: a used code is the record that replaying
@@ -331,6 +345,9 @@ type Querier interface {
 	OAuthGrantForUpdate(ctx context.Context, arg OAuthGrantForUpdateParams) (OauthGrant, error)
 	OAuthGrantRevoke(ctx context.Context, arg OAuthGrantRevokeParams) (OauthGrant, error)
 	OAuthGrantUpsert(ctx context.Context, arg OAuthGrantUpsertParams) error
+	// Takes fraud_review out of every grant to the app, so a user consents
+	// again before the app gets it back.
+	OAuthGrantsDropFraudReview(ctx context.Context, arg OAuthGrantsDropFraudReviewParams) error
 	// The user's active grants to live apps, newest first.
 	OAuthGrantsForUser(ctx context.Context, userID uuid.UUID) ([]OAuthGrantsForUserRow, error)
 	OAuthGrantsRevokeApp(ctx context.Context, arg OAuthGrantsRevokeAppParams) error
@@ -341,6 +358,8 @@ type Querier interface {
 	OAuthRequestConsume(ctx context.Context, arg OAuthRequestConsumeParams) (OauthRequest, error)
 	OAuthRequestInsert(ctx context.Context, arg OAuthRequestInsertParams) error
 	OAuthRequestsDeleteForApp(ctx context.Context, appID uuid.UUID) error
+	// The app's pending consent requests that ask for fraud_review.
+	OAuthRequestsDeleteFraudReview(ctx context.Context, appID uuid.UUID) error
 	// A usable access token: unrevoked, unexpired, of a live app. username and
 	// role are null for client-credentials tokens.
 	OAuthTokenByAccess(ctx context.Context, arg OAuthTokenByAccessParams) (OAuthTokenByAccessRow, error)
@@ -355,6 +374,8 @@ type Querier interface {
 	OAuthTokenRevokeByHash(ctx context.Context, arg OAuthTokenRevokeByHashParams) (OAuthTokenRevokeByHashRow, error)
 	OAuthTokensRevokeApp(ctx context.Context, arg OAuthTokensRevokeAppParams) (int64, error)
 	OAuthTokensRevokeFamily(ctx context.Context, arg OAuthTokensRevokeFamilyParams) (int64, error)
+	// The app's live tokens that carry fraud_review.
+	OAuthTokensRevokeFraudReview(ctx context.Context, arg OAuthTokensRevokeFraudReviewParams) (int64, error)
 	OAuthTokensRevokeGrant(ctx context.Context, arg OAuthTokensRevokeGrantParams) (int64, error)
 	OAuthTokensRevokeUser(ctx context.Context, arg OAuthTokensRevokeUserParams) (int64, error)
 	ProfileGetByID(ctx context.Context, id uuid.UUID) (ProfileGetByIDRow, error)

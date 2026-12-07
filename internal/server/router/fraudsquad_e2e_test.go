@@ -195,3 +195,97 @@ func TestOwnersCantReadOtherMembersSlackIDs(t *testing.T) {
 		t.Fatalf("roster rows for the victim = %d, want 1", n)
 	}
 }
+
+// auditActions lists the audit rows about app a with action, oldest first.
+func (s *server) auditActions(a app, action string) []map[string]any {
+	s.t.Helper()
+	rows, err := s.st.Pool.Query(context.Background(),
+		`SELECT data FROM audit_log WHERE subject_type = 'oauth_app' AND subject_id = $1 AND action = $2 ORDER BY id`, a.ID, action)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var d map[string]any
+		if err := rows.Scan(&d); err != nil {
+			s.t.Fatal(err)
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		s.t.Fatal(err)
+	}
+	return out
+}
+
+// A maker admin can end an approved app's Fraud Squad access: its
+// investigators' tokens stop working at once and can't be refreshed or
+// minted again, while the app's ordinary access is untouched (oauth-3).
+func TestMakerAdminRevokesFraudSquadAccess(t *testing.T) {
+	s := newServer(t)
+	f := newFraudSquad(s)
+	reader := s.exchange(f.app, s.authorize(f.orpheus, f.app, "profile read"))
+	revoke := "/api/v1/review/oauth-apps/" + f.app.ID + "/revoke-fraud-access"
+
+	s.expect(request{method: http.MethodPost, target: revoke, browser: f.owner, body: `{"note": "x"}`}, http.StatusForbidden)
+	s.expect(request{method: http.MethodPost, target: revoke, browser: s.maker(), body: `{"note": ""}`}, http.StatusBadRequest)
+	verified := decode[map[string][]map[string]any](t, s.expect(request{target: "/api/v1/review/oauth-apps?status=verified", browser: s.maker()}, http.StatusOK))["apps"]
+	if len(verified) != 1 || verified[0]["id"] != f.app.ID || len(verified[0]["fraud_slack_ids"].([]any)) != 1 {
+		t.Fatalf("verified apps = %v, want terra with its roster", verified)
+	}
+	s.expect(request{method: http.MethodPost, target: revoke, browser: s.maker(), body: `{"note": "Investigations moved to HQ"}`}, http.StatusOK)
+
+	s.expect(request{target: s.userInfo(f.orpheus), bearer: f.token.AccessToken}, http.StatusUnauthorized)
+	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {f.token.RefreshToken}}
+	s.expect(request{method: http.MethodPost, target: "/oauth/token", form: refresh, basic: f.app.creds()}, http.StatusBadRequest)
+	if loc := s.authorizeRedirect(f.ivan, f.app, "profile fraud_review"); loc.Query().Get("error") != "invalid_scope" {
+		t.Fatalf("authorize after revocation went to %s, want invalid_scope", loc)
+	}
+	s.expect(request{target: "/api/v1/authenticated/me", bearer: reader.AccessToken}, http.StatusOK)
+	got := decode[map[string]map[string]any](t, s.expect(request{target: "/api/v1/me/apps/" + f.app.ID + "/fraud-application", browser: f.owner}, http.StatusOK))["application"]
+	if got["status"] != "revoked" || got["decision_note"] != "Investigations moved to HQ" {
+		t.Fatalf("owner's application after revocation = %v", got)
+	}
+	if rows := s.auditActions(f.app, "fraud_squad.revoke"); len(rows) != 1 || rows[0]["note"] != "Investigations moved to HQ" {
+		t.Fatalf("fraud_squad.revoke audit rows = %v", rows)
+	}
+	s.expect(request{method: http.MethodPost, target: revoke, browser: s.maker(), body: `{"note": "again"}`}, http.StatusConflict)
+
+	// The owner can apply again; the investigator consents again.
+	s.approveFraudSquad(f.owner, f.app, ivanSlackID)
+	if loc := s.authorizeRedirect(f.ivan, f.app, "profile fraud_review"); loc.Query().Get("request") == "" {
+		t.Fatalf("authorize after a new approval went to %s, want the consent page", loc)
+	}
+}
+
+// A maker admin can take back an app's verification: every token of the
+// app stops working, the program's own included, and the owner can ask for
+// verification again (oauth-3).
+func TestMakerAdminRevokesVerification(t *testing.T) {
+	s := newServer(t)
+	f := newFraudSquad(s)
+	reader := s.exchange(f.app, s.authorize(f.orpheus, f.app, "profile read"))
+	client := decode[token](t, s.expect(request{method: http.MethodPost, target: "/oauth/token",
+		form: url.Values{"grant_type": {"client_credentials"}, "scope": {"submissions"}}, basic: f.app.creds()}, http.StatusOK))
+	revoke := "/api/v1/review/oauth-apps/" + f.app.ID + "/revoke-verification"
+
+	s.expect(request{method: http.MethodPost, target: revoke, browser: f.ivan, body: `{"note": "x"}`}, http.StatusForbidden)
+	s.expect(request{method: http.MethodPost, target: revoke, browser: s.maker(), body: `{"note": "Impersonates another program"}`}, http.StatusOK)
+
+	s.expect(request{target: s.userInfo(f.orpheus), bearer: f.token.AccessToken}, http.StatusUnauthorized)
+	s.expect(request{target: "/api/v1/authenticated/me", bearer: reader.AccessToken}, http.StatusUnauthorized)
+	s.expect(request{target: "/api/v1/submissions", bearer: client.AccessToken}, http.StatusUnauthorized)
+	if loc := s.authorizeRedirect(f.orpheus, f.app, "profile read"); loc.Query().Get("error") != "invalid_scope" {
+		t.Fatalf("authorize for read after revocation went to %s, want invalid_scope", loc)
+	}
+	a := decode[map[string]any](t, s.expect(request{target: "/api/v1/me/apps/" + f.app.ID, browser: f.owner}, http.StatusOK))
+	if a["verification_status"] != "rejected" || a["verification_note"] != "Impersonates another program" {
+		t.Fatalf("app after revocation = %v", a)
+	}
+	if rows := s.auditActions(f.app, "oauth_app.verification_revoke"); len(rows) != 1 {
+		t.Fatalf("oauth_app.verification_revoke audit rows = %v", rows)
+	}
+	s.expect(request{method: http.MethodPost, target: revoke, browser: s.maker(), body: `{"note": "again"}`}, http.StatusConflict)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps/" + f.app.ID + "/verification-request", browser: f.owner}, http.StatusAccepted)
+}

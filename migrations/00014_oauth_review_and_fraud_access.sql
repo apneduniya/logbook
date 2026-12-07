@@ -34,7 +34,8 @@ CREATE TABLE fraud_squad_applications (
     -- At most every member of the app: its owner and 50 reviewers.
     requested_slack_ids text[] NOT NULL CHECK (cardinality(requested_slack_ids) BETWEEN 1 AND 51),
     submitted_by        uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
-    status              text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    -- revoked: approved, then ended by a maker admin or an edit of the app.
+    status              text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'revoked')),
     decision_note       text NOT NULL DEFAULT '',
     reviewed_by         uuid REFERENCES users (id) ON DELETE SET NULL,
     created_at          timestamptz NOT NULL DEFAULT now(),

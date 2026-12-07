@@ -241,6 +241,10 @@ func ownedApp(ctx context.Context, q *db.Queries, user, appID uuid.UUID) (db.OAu
 	return memberApp(ctx, q, user, appID)
 }
 
+// editedAppNote is the note on a Fraud Squad application whose access an
+// edit of the app ended.
+const editedAppNote = "The app's details changed, so its Fraud Squad access ended. Apply again."
+
 // UpdateApp changes an app's name, redirect URIs, homepage or public flag.
 // Owner only. Audited app.update.
 func (s *Service) UpdateApp(ctx context.Context, user, appID uuid.UUID, p AppPatch) (App, error) {
@@ -292,21 +296,9 @@ func (s *Service) UpdateApp(ctx context.Context, user, appID uuid.UUID, p AppPat
 		if err != nil {
 			return fmt.Errorf("updating app: %w", err)
 		}
-		if err := q.FraudMembersDeleteApp(ctx, appID); err != nil {
-			return fmt.Errorf("removing Fraud Squad membership after app edit: %w", err)
-		}
-		if err := q.OAuthRequestsDeleteForApp(ctx, appID); err != nil {
-			return fmt.Errorf("deleting pending requests after app edit: %w", err)
-		}
-		if err := q.OAuthGrantsRevokeApp(ctx, db.OAuthGrantsRevokeAppParams{RevokedAt: now, AppID: appID}); err != nil {
-			return fmt.Errorf("revoking grants after app edit: %w", err)
-		}
-		if err := q.OAuthCodesBurnForApp(ctx, db.OAuthCodesBurnForAppParams{UsedAt: now, AppID: appID}); err != nil {
-			return fmt.Errorf("burning codes after app edit: %w", err)
-		}
-		tokensRevoked, err := q.OAuthTokensRevokeApp(ctx, db.OAuthTokensRevokeAppParams{RevokedAt: now, AppID: appID})
+		tokensRevoked, err := revokeAllAccess(ctx, q, appID, uuid.Nil, editedAppNote, now)
 		if err != nil {
-			return fmt.Errorf("revoking tokens after app edit: %w", err)
+			return err
 		}
 		out = toApp(a, RoleOwner, cur.OwnerUsername)
 		return audit(ctx, q, user, "app.update", a.ID, map[string]any{
