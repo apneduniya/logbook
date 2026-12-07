@@ -1,5 +1,5 @@
 {
-  "description": "The person sends a prompt, then a mouse jiggler moves the mouse exactly every 30 s on the terminal while the agent works for an hour: the minutes are credited (presence looks real) but flagged scripted_input once 30 regular intervals are seen.",
+  "description": "The person sends a prompt, then a mouse jiggler moves the mouse exactly every 30 s on the terminal while the agent works for an hour: the minutes are credited (presence looks real) but flagged scripted_input once 30 regular intervals are seen. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

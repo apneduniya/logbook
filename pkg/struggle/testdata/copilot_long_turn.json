@@ -1,5 +1,5 @@
 {
-  "description": "A Copilot turn (its hooks send tool ends, never tool starts) runs from 09:00 to 11:00 with a tool call every 5 minutes. The person watches for 20 minutes, walks away, and comes back at 10:40. The turn is agent time throughout, also for callers whose data no longer holds the 09:00 prompt.",
+  "description": "A Copilot turn (its hooks send tool ends, never tool starts) runs from 09:00 to 11:00 with a tool call every 5 minutes. The person watches for 20 minutes, walks away, and comes back from 10:40 to 11:05. The turn is agent time throughout under both versions, also for callers whose data no longer holds the 09:00 prompt. v1 also credits 3 minutes of grace after 09:20 and after 11:05 (53 min); v2 doesn't (47 min).",
   "date": "2026-11-20",
   "window": {
     "From": "09:00:00",

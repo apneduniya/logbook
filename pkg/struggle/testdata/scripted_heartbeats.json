@@ -1,5 +1,5 @@
 {
-  "description": "Heartbeats arrive exactly every 30 s (a script): flagged scripted_input; credit is unchanged because a person is also present.",
+  "description": "Heartbeats arrive exactly every 30 s (a script): flagged scripted_input; credit is unchanged because a person is also present. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

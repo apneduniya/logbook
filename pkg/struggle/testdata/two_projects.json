@@ -1,5 +1,5 @@
 {
-  "description": "Edits in two projects within the same minutes: seconds are split by event count. A heartbeat's project name is overridden by the repo its file is in.",
+  "description": "Edits in two projects within the same minutes: seconds are split by event count. A heartbeat's project name is overridden by the repo its file is in. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

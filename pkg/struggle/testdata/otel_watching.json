@@ -1,5 +1,5 @@
 {
-  "description": "Control for otel_mismatch: the person sends one prompt and watches the agent work for 35 minutes. Claude Code's user time is small (about 2 min) but its cli time covers the run, so nothing is flagged.",
+  "description": "Control for otel_mismatch: the person sends one prompt and watches the agent work for 35 minutes, scrolling every 1 to 2.5 minutes. Claude Code's user time is small (about 2 min) but its cli time covers the run, so nothing is flagged under either version. v1 credits all 40 minutes; under v2 the 8 minutes without input are agent_alone (32 min).",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

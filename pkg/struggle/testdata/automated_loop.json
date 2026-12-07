@@ -1,5 +1,5 @@
 {
-  "description": "A person starts a /loop and leaves: the scheduled prompts every 10 minutes have no input before them and are flagged automated_session; the person's own first prompt is not.",
+  "description": "A person starts a /loop at 10:01:30 and leaves: the scheduled prompts every 10 minutes have no input before them and are flagged automated_session; the person's own first prompt is not. v1 (idle under 60 s, then 3 minutes of grace) credits 10:00 to 10:05 (6 min). v2 credits only 10:00 and 10:01, the minutes with input (2 min); the rest of the first turn is agent_alone.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

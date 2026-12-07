@@ -1,5 +1,5 @@
 {
-  "description": "A low-signal device (no idle source) whose editor sends heartbeats for two files in turn, as when files change on disk, with no write and the cursor of each file unchanged. Switching files is not movement, so nothing is credited and the minutes are cut as background_editor. At 10:20 the person edits again and is credited.",
+  "description": "A low-signal device (no idle source) whose editor sends heartbeats for two files in turn, as when files change on disk, with no write and the cursor of each file unchanged. Switching files is not movement, so nothing is credited and the minutes are cut as background_editor. At 10:20 the person edits again and is credited. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

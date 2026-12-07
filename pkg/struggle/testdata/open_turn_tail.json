@@ -1,5 +1,5 @@
 {
-  "description": "A loop repeat at 08:50 runs until 08:55 and never sends turn_end (interrupted, terminal closed); the person keeps typing in the terminal until 09:40. The turn ends at its last event, so 08:56 onwards is credited; a server window ending at 09:00 with data to 09:30 agrees (TestServerSubWindowMatchesFullRun).",
+  "description": "A loop repeat at 08:50 runs until 08:55 and never sends turn_end (interrupted, terminal closed); the person keeps typing in the terminal until 09:40. The turn ends at its last event, so 08:56 onwards is credited; a server window ending at 09:00 with data to 09:30 agrees (TestServerSubWindowMatchesFullRun). Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "08:30:00",

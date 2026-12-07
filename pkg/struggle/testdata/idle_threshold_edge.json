@@ -1,0 +1,37 @@
+{
+  "description": "Two single key presses, at 10:05:31 and 10:12:30, with the editor focused and an activity sample every 5 s. Under v2 a minute is present when a sample in it sees OS idle under 30 s: the 10:06:00 sample sees 29 s, so 10:06 counts, while the 10:13:00 sample sees exactly 30 s, so 10:13 doesn't. v2 credits 10:05, 10:06 and 10:12 (3 min). v1 (idle under 60 s, then 3 minutes of grace) credits 10:05 to 10:09 and 10:12 to 10:16 (10 min).",
+  "date": "2026-11-20",
+  "window": {
+    "From": "10:00:00",
+    "To": "10:20:00"
+  },
+  "seed": 1,
+  "repos": [
+    {
+      "path": "/home/sam/app",
+      "project": "app"
+    }
+  ],
+  "input_at": [
+    "10:05:31",
+    "10:12:30"
+  ],
+  "samples": [
+    {
+      "from": "09:45:00",
+      "to": "10:21:00",
+      "focus": "editor"
+    }
+  ],
+  "heartbeats": [
+    {
+      "from": "09:45:00",
+      "to": "10:21:00",
+      "every_min": 230,
+      "every_max": 250,
+      "project": "app",
+      "entity": "/home/sam/app/main.go",
+      "still": true
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 {
-  "description": "Browsing with nothing open earns nothing; docs in the browser during a coding session are credited to the session's project for up to 15 minutes after the last event.",
+  "description": "Browsing with nothing open earns nothing, under both versions. Docs in the browser after a coding session: v1 credits them to the session's project for up to 15 minutes after the last heartbeat (30 min in all); v2 credits a browser minute only with one of the person's own signals in it, so only the 15 editor minutes count.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

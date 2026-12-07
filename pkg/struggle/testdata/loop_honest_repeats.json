@@ -1,5 +1,5 @@
 {
-  "description": "Fairness for the loop rule: 'continue' (8 characters) is typed three times in 25 minutes, then a longer prompt is repeated three times, with the person editing code between every send. Nothing is cut: short prompts are left to rubber_stamp, and editing between repeats resets the loop count.",
+  "description": "Fairness for the loop rule: 'continue' (8 characters) is typed three times in 25 minutes, then a longer prompt is repeated three times, with the person editing code between every send. Nothing is cut: short prompts are left to rubber_stamp, and editing between repeats resets the loop count. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

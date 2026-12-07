@@ -1,5 +1,5 @@
 {
-  "description": "A device with no idle source (e.g. some Wayland desktops): presence comes from heartbeats with writes or cursor movement and is flagged low_signal; an editor that keeps sending still heartbeats is cut as background_editor after 5 minutes.",
+  "description": "A device with no idle source (e.g. some Wayland desktops): presence comes from human heartbeats with writes or cursor movement and is flagged low_signal; an editor that keeps sending still heartbeats is cut as background_editor after 5 minutes. After the last moving heartbeat, v1's grace credits 3 more minutes (24 min) and v2's heartbeat cadence 2 (23 min).",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

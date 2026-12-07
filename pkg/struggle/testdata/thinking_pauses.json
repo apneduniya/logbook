@@ -1,5 +1,5 @@
 {
-  "description": "Thinking pauses of up to 3 minutes between bursts of typing are credited (3-minute grace).",
+  "description": "Thinking pauses of just under 3 minutes between bursts of typing. v1 credits them (3-minute grace: all 60 min). v2 credits only minutes in which a sample sees input, so 4 minutes of the pauses are idle (56 min).",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

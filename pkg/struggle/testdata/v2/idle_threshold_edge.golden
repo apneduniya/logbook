@@ -1,0 +1,25 @@
+rules v2
+rows 20: you=3 agent=0 idle=17; credited 180s (3.0 min)
+cuts: idle=17
+flags: -
+
+2026-11-20T10:00Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:01Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:02Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:03Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:04Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:05Z  you   60  app      cuts=- flags=-
+2026-11-20T10:06Z  you   60  app      cuts=- flags=-
+2026-11-20T10:07Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:08Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:09Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:10Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:11Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:12Z  you   60  app      cuts=- flags=-
+2026-11-20T10:13Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:14Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:15Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:16Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:17Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:18Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:19Z  idle   0  app      cuts=idle flags=-
