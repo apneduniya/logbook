@@ -8,6 +8,7 @@
 	import { ago, dayLabel, todayIn } from '#lib/format.ts';
 	import { grantsSentence, scopeWords } from '#lib/grants.ts';
 	import {
+		appearanceTokens,
 		applyAppearance,
 		DEFAULT_APPEARANCE,
 		readAppearance,
@@ -63,20 +64,19 @@
 		updateAppearance({ theme: selectedTheme, mode });
 	}
 
+	// Each card previews the palette with the colours it would really get.
 	function previewStyle(option: ThemeOption): string {
-		const dark = selectedMode === 'dark' ||
-			(selectedMode === 'system' && typeof window !== 'undefined' &&
-				window.matchMedia('(prefers-color-scheme: dark)').matches);
-		const colors = option.colors;
+		const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+		const { tokens } = appearanceTokens({ theme: option.id, mode: selectedMode }, systemDark);
 		return [
-			`--preview-ground:${dark ? colors.ground : '#f4f2ed'}`,
-			`--preview-surface:${dark ? colors.surface : '#fffefa'}`,
-			`--preview-raised:${dark ? colors.raised : '#ebe8e2'}`,
-			`--preview-text:${dark ? colors.text : '#26232c'}`,
-			`--preview-muted:${dark ? colors.muted : '#625e69'}`,
-			`--preview-rule:${dark ? colors.rule : '#d9d5dc'}`,
-			`--preview-accent:${colors.accent}`,
-			`--preview-secondary:${dark ? colors.secondary : '#4b9aa6'}`
+			`--preview-ground:${tokens['--color-ground']}`,
+			`--preview-surface:${tokens['--color-surface']}`,
+			`--preview-raised:${tokens['--color-fill']}`,
+			`--preview-text:${tokens['--color-ink']}`,
+			`--preview-muted:${tokens['--color-ink-2']}`,
+			`--preview-rule:${tokens['--color-rule']}`,
+			`--preview-accent:${tokens['--color-accent']}`,
+			`--preview-secondary:${tokens['--dash-accent-soft']}`
 		].join(';');
 	}
 
