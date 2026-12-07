@@ -295,9 +295,14 @@ type Querier interface {
 	OAuthAppRequestVerification(ctx context.Context, arg OAuthAppRequestVerificationParams) (OauthApp, error)
 	OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRevokeFraudReviewParams) error
 	OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRevokeVerificationParams) error
+	// Changes only whether the app takes submissions. That changes nothing a
+	// maker admin verified, so the app keeps its verification and its access.
+	OAuthAppSetPublic(ctx context.Context, arg OAuthAppSetPublicParams) (OauthApp, error)
 	// Replaces a confidential app's secret. No row for public apps.
 	OAuthAppSetSecret(ctx context.Context, arg OAuthAppSetSecretParams) (OauthApp, error)
 	OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVerificationParams) (OauthApp, error)
+	// A change to what a maker admin verified (name, redirect URIs, homepage)
+	// sends the app back to unverified and takes its Fraud Squad scope away.
 	OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) (OauthApp, error)
 	// Live apps the user owns or reviews for, newest first.
 	OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]OAuthAppsForMemberRow, error)

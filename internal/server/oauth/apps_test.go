@@ -371,3 +371,41 @@ func TestConcurrentUpdatesKeepEachOther(t *testing.T) {
 		t.Fatalf("app = %+v; want both edits", got)
 	}
 }
+
+// Turning submissions on or off changes nothing a maker admin verified, so
+// the app keeps its verification and its users' tokens. Changing its name,
+// redirect URIs or homepage sends it back for verification and ends every
+// token (oauth-d3).
+func TestOnlyVerifiedFieldsResetVerification(t *testing.T) {
+	e := newEnv(t)
+	owner, alice := e.user("owner"), e.user("alice")
+	app := e.createApp(owner, "stardance")
+	tok := e.mustExchange(app, e.codeFor(alice, authParams(app, "profile read")), "")
+	patch := func(body string) appJSON {
+		t.Helper()
+		rec := e.do(http.MethodPatch, "/api/v1/me/apps/"+app.ID, owner, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("patch %s = %d %s", body, rec.Code, rec.Body)
+		}
+		return decode[appJSON](t, rec)
+	}
+
+	for _, public := range []string{`{"public": true}`, `{"public": false}`} {
+		if got := patch(public); got.VerificationStatus != "verified" {
+			t.Fatalf("after %s the app is %s, want verified", public, got.VerificationStatus)
+		}
+		if rec := e.probe("/probe/read", tok.AccessToken); rec.Code != http.StatusOK {
+			t.Fatalf("token after %s = %d, want 200", public, rec.Code)
+		}
+	}
+	for _, change := range []string{`{"name": "Stardance 2"}`, `{"homepage_url": "https://other.test"}`, `{"redirect_uris": ["https://program.test/callback"]}`} {
+		e.mustExchange(app, e.codeFor(alice, authParams(app, "profile")), "")
+		if got := patch(change); got.VerificationStatus != "unverified" {
+			t.Fatalf("after %s the app is %s, want unverified", change, got.VerificationStatus)
+		}
+		if n := e.count(`SELECT count(*) FROM oauth_tokens WHERE app_id = $1 AND revoked_at IS NULL`, app.ID); n != 0 {
+			t.Fatalf("after %s %d tokens are live, want 0", change, n)
+		}
+		e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID)
+	}
+}

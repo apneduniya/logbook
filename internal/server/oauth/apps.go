@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -247,6 +248,11 @@ const editedAppNote = "The app's details changed, so its Fraud Squad access ende
 
 // UpdateApp changes an app's name, redirect URIs, homepage or public flag.
 // Owner only. Audited app.update.
+//
+// The name, redirect URIs and homepage are what a maker admin verified, so
+// changing any of them sends the app back to unverified and ends all access
+// through it (revokeAllAccess). The public flag only decides whether the
+// app takes submissions, so changing it alone keeps both.
 func (s *Service) UpdateApp(ctx context.Context, user, appID uuid.UUID, p AppPatch) (App, error) {
 	var out App
 	err := s.st.InTx(ctx, func(q *db.Queries) error {
@@ -278,19 +284,24 @@ func (s *Service) UpdateApp(ctx context.Context, user, appID uuid.UUID, p AppPat
 		if p.Public != nil {
 			next.Public = *p.Public
 		}
-		changed := next.Name != cur.Name || next.HomepageUrl != cur.HomepageUrl || next.Public != cur.Public ||
-			len(next.RedirectUris) != len(cur.RedirectUris)
-		if !changed {
-			for i := range next.RedirectUris {
-				if next.RedirectUris[i] != cur.RedirectUris[i] {
-					changed = true
-					break
-				}
-			}
-		}
-		if !changed {
+		verifiedChanged := next.Name != cur.Name || next.HomepageUrl != cur.HomepageUrl ||
+			!slices.Equal(next.RedirectUris, cur.RedirectUris)
+		switch {
+		case !verifiedChanged && next.Public == cur.Public:
 			out = toApp(memberRowApp(cur), RoleOwner, cur.OwnerUsername)
 			return nil
+		case !verifiedChanged:
+			a, err := q.OAuthAppSetPublic(ctx, db.OAuthAppSetPublicParams{
+				Public: next.Public, UpdatedAt: now, ID: appID, OwnerID: user,
+			})
+			if err != nil {
+				return fmt.Errorf("updating app: %w", err)
+			}
+			out = toApp(a, RoleOwner, cur.OwnerUsername)
+			return audit(ctx, q, user, "app.update", a.ID, map[string]any{
+				"name": a.Name, "redirect_uris": a.RedirectUris, "homepage_url": a.HomepageUrl,
+				"public": a.Public, "tokens_revoked": 0,
+			})
 		}
 		a, err := q.OAuthAppUpdate(ctx, next)
 		if err != nil {

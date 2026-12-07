@@ -189,12 +189,21 @@ WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 FOR NO KEY UPDATE;
 
 -- name: OAuthAppUpdate :one
+-- A change to what a maker admin verified (name, redirect URIs, homepage)
+-- sends the app back to unverified and takes its Fraud Squad scope away.
 UPDATE oauth_apps
 SET name = sqlc.arg(name), redirect_uris = sqlc.arg(redirect_uris)::text[],
     homepage_url = sqlc.arg(homepage_url), public = sqlc.arg(public),
     scopes = array_remove(scopes, 'fraud_review'),
     verification_status = 'unverified', verification_note = '', verified_by = NULL, verified_at = NULL,
     updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
+RETURNING *;
+
+-- name: OAuthAppSetPublic :one
+-- Changes only whether the app takes submissions. That changes nothing a
+-- maker admin verified, so the app keeps its verification and its access.
+UPDATE oauth_apps SET public = sqlc.arg(public), updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 RETURNING *;
 

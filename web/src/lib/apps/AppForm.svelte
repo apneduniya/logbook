@@ -282,6 +282,12 @@
 	<div class="row">
 		<span></span>
 		<div class="grid gap-2">
+			{#if mode === 'edit'}
+				<span class="hint">
+					Changing the name, homepage or redirect URIs sends the app back for verification and signs
+					everyone out of it, Fraud Squad access included. Taking submissions on or off doesn’t.
+				</span>
+			{/if}
 			<div class="flex flex-wrap items-center gap-4">
 				<button class="btn" type="submit" disabled={busy}>
 					{busy ? 'Saving…' : submit}

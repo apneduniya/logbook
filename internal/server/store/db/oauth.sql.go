@@ -984,6 +984,51 @@ func (q *Queries) OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRe
 	return err
 }
 
+const oAuthAppSetPublic = `-- name: OAuthAppSetPublic :one
+UPDATE oauth_apps SET public = $1, updated_at = $2
+WHERE id = $3 AND owner_id = $4 AND deleted_at IS NULL
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+`
+
+type OAuthAppSetPublicParams struct {
+	Public    bool
+	UpdatedAt time.Time
+	ID        uuid.UUID
+	OwnerID   uuid.UUID
+}
+
+// Changes only whether the app takes submissions. That changes nothing a
+// maker admin verified, so the app keeps its verification and its access.
+func (q *Queries) OAuthAppSetPublic(ctx context.Context, arg OAuthAppSetPublicParams) (OauthApp, error) {
+	row := q.db.QueryRow(ctx, oAuthAppSetPublic,
+		arg.Public,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.OwnerID,
+	)
+	var i OauthApp
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Slug,
+		&i.RedirectUris,
+		&i.HomepageUrl,
+		&i.Public,
+		&i.SecretHash,
+		&i.SecretRotatedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.Scopes,
+		&i.VerificationStatus,
+		&i.VerificationNote,
+		&i.VerifiedBy,
+		&i.VerifiedAt,
+	)
+	return i, err
+}
+
 const oAuthAppSetSecret = `-- name: OAuthAppSetSecret :one
 UPDATE oauth_apps
 SET secret_hash = $1, secret_rotated_at = $2::timestamptz,
@@ -1101,6 +1146,8 @@ type OAuthAppUpdateParams struct {
 	OwnerID      uuid.UUID
 }
 
+// A change to what a maker admin verified (name, redirect URIs, homepage)
+// sends the app back to unverified and takes its Fraud Squad scope away.
 func (q *Queries) OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) (OauthApp, error) {
 	row := q.db.QueryRow(ctx, oAuthAppUpdate,
 		arg.Name,
