@@ -214,8 +214,10 @@ WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 RETURNING *;
 
 -- name: PublicPrograms :many
+-- The programs people can submit to: live apps their owners made public
+-- and a maker admin verified.
 SELECT slug, name, homepage_url FROM oauth_apps
-WHERE public AND deleted_at IS NULL
+WHERE public AND verification_status = 'verified' AND deleted_at IS NULL
 ORDER BY lower(name), slug;
 
 -- name: AppMemberInsert :execrows

@@ -248,8 +248,8 @@
 				<input type="checkbox" bind:checked={f.listed} /> Take submissions
 			</label>
 			<span class="hint">
-				Lists the app as a program, so people can send it their hours and you can review them here.
-				Sign-in works either way.
+				Lists the app as a program, so people can send it their hours and you can review them here,
+				once a maker admin verifies the app. Sign-in works either way.
 			</span>
 		</div>
 	</div>

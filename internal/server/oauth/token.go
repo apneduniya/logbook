@@ -356,10 +356,14 @@ func lockGrant(ctx context.Context, q *db.Queries, user, appID uuid.UUID) (db.Oa
 }
 
 // clientCredentials issues the app a token for its own API calls (RFC 6749
-// §4.4). Only confidential apps, and only the submissions scope.
+// §4.4). Only confidential apps a maker admin verified, and only the
+// submissions scope: an unverified or rejected app isn't a program.
 func (s *Service) clientCredentials(ctx context.Context, app db.OAuthAppByIDRow, req TokenRequest) (TokenResponse, error) {
 	if app.SecretHash == nil {
 		return TokenResponse{}, tokenErr("unauthorized_client", "public clients can't use client_credentials")
+	}
+	if app.VerificationStatus != "verified" {
+		return TokenResponse{}, tokenErr("unauthorized_client", "a maker admin must verify the app before it can use client_credentials")
 	}
 	scopes, ok := parseScopes(req.Scope, []string{ScopeSubmissions}, ScopeSubmissions)
 	if !ok {

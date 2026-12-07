@@ -477,6 +477,8 @@ type Querier interface {
 	// applies this ratio to the minute-capped total so source amounts still add
 	// up exactly when several projects overlap a minute's 60-second cap.
 	ProjectsSourceTotals(ctx context.Context, arg ProjectsSourceTotalsParams) ([]ProjectsSourceTotalsRow, error)
+	// The programs people can submit to: live apps their owners made public
+	// and a maker admin verified.
 	PublicPrograms(ctx context.Context) ([]PublicProgramsRow, error)
 	// Adds a level read for the user to hackatime_trust_history: when the newest
 	// row has the same level, its checked_at moves forward; otherwise (a change,
@@ -615,7 +617,8 @@ type Querier interface {
 	// The slug and name of apps by id, deleted ones included: a submission
 	// keeps its program's name.
 	SubmissionPrograms(ctx context.Context, ids []uuid.UUID) ([]SubmissionProgramsRow, error)
-	// A live public app by slug: what a submission may be addressed to.
+	// A live public app a maker admin verified, by slug: what a submission may
+	// be addressed to (oauth.sql PublicPrograms lists the same apps).
 	SubmissionPublicProgram(ctx context.Context, slug string) (SubmissionPublicProgramRow, error)
 	// Time at the keyboard (user_minutes, label you, as /api/v1/me/summary
 	// counts it) for one project per UTC day in [from_time, to_time), and its

@@ -3,6 +3,7 @@ package router_test
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -69,4 +70,51 @@ func TestMakerAdminsCantDecideForThemselves(t *testing.T) {
 	if got := decide(other, "fraud-applications", sent, "rejected"); got != http.StatusOK {
 		t.Fatalf("another maker admin decides = %d, want 200", got)
 	}
+}
+
+// A public app is a program people can submit to only while a maker admin
+// has verified it: before that, and after its verification is revoked, it
+// isn't listed, can't be addressed by a submission and gets no
+// client-credentials token (oauth-11).
+func TestOnlyVerifiedAppsArePrograms(t *testing.T) {
+	s := newServer(t)
+	owner := s.signIn("fiona")
+	a := s.registerUnverifiedApp(owner, "stardance")
+	s.expect(request{method: http.MethodPatch, target: "/api/v1/me/apps/" + a.ID, browser: owner, body: `{"public": true}`}, http.StatusOK)
+	clientCredentials := url.Values{"grant_type": {"client_credentials"}, "scope": {"submissions"}}
+
+	isProgram := func() bool {
+		t.Helper()
+		listed := false
+		for _, p := range decode[map[string][]map[string]any](t, s.expect(request{target: "/api/v1/programs"}, http.StatusOK))["programs"] {
+			listed = listed || p["slug"] == "stardance"
+		}
+		_, err := s.st.SubmissionPublicProgram(context.Background(), "stardance")
+		if addressable := err == nil; addressable != listed {
+			t.Fatalf("listed = %v but addressable = %v (%v)", listed, addressable, err)
+		}
+		return listed
+	}
+	if isProgram() {
+		t.Fatal("an unverified app is a program")
+	}
+	rec := s.do(request{method: http.MethodPost, target: "/oauth/token", form: clientCredentials, basic: a.creds()})
+	if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec.Body.Bytes())["error"] != "unauthorized_client" {
+		t.Fatalf("client_credentials for an unverified app = %d %s", rec.Code, rec.Body)
+	}
+
+	s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps/" + a.ID + "/verification-request", browser: owner}, http.StatusAccepted)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/oauth-apps/" + a.ID + "/decision", browser: s.maker(),
+		body: `{"status": "verified"}`}, http.StatusOK)
+	if !isProgram() {
+		t.Fatal("a verified public app isn't a program")
+	}
+	s.expect(request{method: http.MethodPost, target: "/oauth/token", form: clientCredentials, basic: a.creds()}, http.StatusOK)
+
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/oauth-apps/" + a.ID + "/revoke-verification", browser: s.maker(),
+		body: `{"note": "Impersonates Stardance"}`}, http.StatusOK)
+	if isProgram() {
+		t.Fatal("an app whose verification was revoked is still a program")
+	}
+	s.expect(request{method: http.MethodPost, target: "/oauth/token", form: clientCredentials, basic: a.creds()}, http.StatusBadRequest)
 }

@@ -138,9 +138,13 @@
 				</dd>
 				<dt class="lbl">Program</dt>
 				<dd>
-					{a.public
-						? 'Takes submissions: people can send it their hours.'
-						: 'Doesn’t take submissions. Sign-in still works.'}
+					{#if !a.public}
+						Doesn’t take submissions. Sign-in still works.
+					{:else if a.verification_status === 'verified'}
+						Takes submissions: people can send it their hours.
+					{:else}
+						Will take submissions once a maker admin verifies the app.
+					{/if}
 				</dd>
 				<dt class="lbl">Client</dt>
 				<dd>{a.confidential ? 'Confidential, with a secret' : 'Public, no secret (PKCE)'}</dd>

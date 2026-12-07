@@ -31,9 +31,10 @@ GROUP BY d.id
 ORDER BY d.id;
 
 -- name: SubmissionPublicProgram :one
--- A live public app by slug: what a submission may be addressed to.
+-- A live public app a maker admin verified, by slug: what a submission may
+-- be addressed to (oauth.sql PublicPrograms lists the same apps).
 SELECT id, slug, name FROM oauth_apps
-WHERE slug = sqlc.arg(slug) AND public AND deleted_at IS NULL;
+WHERE slug = sqlc.arg(slug) AND public AND verification_status = 'verified' AND deleted_at IS NULL;
 
 -- name: SubmissionPrograms :many
 -- The slug and name of apps by id, deleted ones included: a submission

@@ -1126,7 +1126,7 @@ func (q *Queries) SubmissionPrograms(ctx context.Context, ids []uuid.UUID) ([]Su
 
 const submissionPublicProgram = `-- name: SubmissionPublicProgram :one
 SELECT id, slug, name FROM oauth_apps
-WHERE slug = $1 AND public AND deleted_at IS NULL
+WHERE slug = $1 AND public AND verification_status = 'verified' AND deleted_at IS NULL
 `
 
 type SubmissionPublicProgramRow struct {
@@ -1135,7 +1135,8 @@ type SubmissionPublicProgramRow struct {
 	Name string
 }
 
-// A live public app by slug: what a submission may be addressed to.
+// A live public app a maker admin verified, by slug: what a submission may
+// be addressed to (oauth.sql PublicPrograms lists the same apps).
 func (q *Queries) SubmissionPublicProgram(ctx context.Context, slug string) (SubmissionPublicProgramRow, error) {
 	row := q.db.QueryRow(ctx, submissionPublicProgram, slug)
 	var i SubmissionPublicProgramRow

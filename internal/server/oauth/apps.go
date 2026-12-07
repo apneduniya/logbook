@@ -496,7 +496,7 @@ func (s *Service) RemoveMember(ctx context.Context, user, appID uuid.UUID, usern
 	})
 }
 
-// Programs lists the live public apps, by name.
+// Programs lists the live public apps a maker admin verified, by name.
 func (s *Service) Programs(ctx context.Context) ([]Program, error) {
 	rows, err := s.st.PublicPrograms(ctx)
 	if err != nil {

@@ -2129,7 +2129,7 @@ func (q *Queries) OAuthTokensRevokeUser(ctx context.Context, arg OAuthTokensRevo
 
 const publicPrograms = `-- name: PublicPrograms :many
 SELECT slug, name, homepage_url FROM oauth_apps
-WHERE public AND deleted_at IS NULL
+WHERE public AND verification_status = 'verified' AND deleted_at IS NULL
 ORDER BY lower(name), slug
 `
 
@@ -2139,6 +2139,8 @@ type PublicProgramsRow struct {
 	HomepageUrl string
 }
 
+// The programs people can submit to: live apps their owners made public
+// and a maker admin verified.
 func (q *Queries) PublicPrograms(ctx context.Context) ([]PublicProgramsRow, error) {
 	rows, err := q.db.Query(ctx, publicPrograms)
 	if err != nil {
