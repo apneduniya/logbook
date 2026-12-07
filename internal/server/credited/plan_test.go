@@ -75,6 +75,12 @@ func TestParse(t *testing.T) {
 		{"bad cut code", with(func(r *RawItem) { r.Cuts = []string{"Rubber Stamp"} }), errCodes},
 		{"too many flags", with(func(r *RawItem) { r.Flags = make([]string, MaxCodes+1) }), errCodes},
 		{"server-only flag", with(func(r *RawItem) { r.Flags = []string{"multi_device"} }), errServerFlag},
+		{"agent minute with its harness", with(func(r *RawItem) { r.Label, r.Credited, r.AIHarness = "agent", 0, "codex" }), nil},
+		{"every supported harness", with(func(r *RawItem) { r.Label, r.Credited, r.AIHarness = "agent", 0, "gemini-cli" }), nil},
+		{"harness on a you minute", with(func(r *RawItem) { r.AIHarness = "claude-code" }), errAIHarness},
+		{"harness on an idle minute", with(func(r *RawItem) { r.Label, r.Credited, r.AIHarness = "idle", 0, "codex" }), errAIHarness},
+		{"unknown harness", with(func(r *RawItem) { r.Label, r.Credited, r.AIHarness = "agent", 0, "aider" }), errAIHarness},
+		{"harness in another case", with(func(r *RawItem) { r.Label, r.Credited, r.AIHarness = "agent", 0, "Codex" }), errAIHarness},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
