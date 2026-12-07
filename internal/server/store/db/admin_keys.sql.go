@@ -61,6 +61,66 @@ func (q *Queries) AdminAuditReads(ctx context.Context, arg AdminAuditReadsParams
 	return err
 }
 
+const adminFraudAuditReads = `-- name: AdminFraudAuditReads :exec
+INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, data)
+SELECT $1::uuid, 'fraud_squad.read', 'user', s.id, $2::jsonb
+FROM unnest($3::text[]) AS s(id)
+`
+
+type AdminFraudAuditReadsParams struct {
+	ActorUserID uuid.UUID
+	Data        []byte
+	SubjectIds  []string
+}
+
+// One fraud_squad.read audit row per user a Fraud Squad OAuth request read,
+// so user/audit_log lists it with the other reads about that user.
+func (q *Queries) AdminFraudAuditReads(ctx context.Context, arg AdminFraudAuditReadsParams) error {
+	_, err := q.db.Exec(ctx, adminFraudAuditReads, arg.ActorUserID, arg.Data, arg.SubjectIds)
+	return err
+}
+
+const adminFraudReadInsert = `-- name: AdminFraudReadInsert :one
+INSERT INTO fraud_api_reads (actor_user_id, oauth_app_id, oauth_token_id, method, path, path_truncated,
+                             params, params_truncated, subjects, status)
+VALUES ($1::uuid, $2, $3,
+        $4, $5, $6, $7::jsonb,
+        $8, $9::uuid[], $10)
+RETURNING id
+`
+
+type AdminFraudReadInsertParams struct {
+	ActorUserID     uuid.UUID
+	OauthAppID      uuid.UUID
+	OauthTokenID    uuid.UUID
+	Method          string
+	Path            string
+	PathTruncated   bool
+	Params          []byte
+	ParamsTruncated bool
+	Subjects        []uuid.UUID
+	Status          int32
+}
+
+// The fraud_api_reads row of one Fraud Squad OAuth request.
+func (q *Queries) AdminFraudReadInsert(ctx context.Context, arg AdminFraudReadInsertParams) (int64, error) {
+	row := q.db.QueryRow(ctx, adminFraudReadInsert,
+		arg.ActorUserID,
+		arg.OauthAppID,
+		arg.OauthTokenID,
+		arg.Method,
+		arg.Path,
+		arg.PathTruncated,
+		arg.Params,
+		arg.ParamsTruncated,
+		arg.Subjects,
+		arg.Status,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const adminKeyByPrefix = `-- name: AdminKeyByPrefix :one
 SELECT k.id, k.user_id, k.name, k.prefix, k.key_hash, k.created_at, k.last_used_at, k.revoked_at,
        u.username::text AS username, u.display_name, u.public_id, u.role
@@ -283,8 +343,9 @@ type AdminUserForUpdateRow struct {
 
 // Queries for internal/server/admin that write (ADR 0022): the admin role
 // and admin keys, which only the server's command line changes, and the
-// two writes an admin API request makes: its audit rows and its key's
-// last_used_at. Every read the admin API serves is in admin.sql.
+// writes an admin API request makes: its audit rows (and, for a Fraud Squad
+// OAuth token, its fraud_api_reads row) and its key's last_used_at. Every
+// read the admin API serves is in admin.sql.
 // Locks a user by username until the transaction ends, so a role change
 // and a key creation for that user never interleave.
 func (q *Queries) AdminUserForUpdate(ctx context.Context, username string) (AdminUserForUpdateRow, error) {

@@ -40,6 +40,11 @@ type Querier interface {
 	// Every stored evidence day of the user's devices, by device and day, and
 	// whether it has the block fields (ADR 0019).
 	AdminEvidenceDays(ctx context.Context, userID uuid.UUID) ([]AdminEvidenceDaysRow, error)
+	// One fraud_squad.read audit row per user a Fraud Squad OAuth request read,
+	// so user/audit_log lists it with the other reads about that user.
+	AdminFraudAuditReads(ctx context.Context, arg AdminFraudAuditReadsParams) error
+	// The fraud_api_reads row of one Fraud Squad OAuth request.
+	AdminFraudReadInsert(ctx context.Context, arg AdminFraudReadInsertParams) (int64, error)
 	// user/info's stats over the user's heartbeats with a time from 2000 to
 	// 2100, as Hackatime counts them; last_heartbeat_at is -1 without any.
 	AdminHeartbeatStats(ctx context.Context, userID uuid.UUID) (AdminHeartbeatStatsRow, error)
@@ -87,8 +92,9 @@ type Querier interface {
 	AdminUserCounts(ctx context.Context, userID uuid.UUID) (AdminUserCountsRow, error)
 	// Queries for internal/server/admin that write (ADR 0022): the admin role
 	// and admin keys, which only the server's command line changes, and the
-	// two writes an admin API request makes: its audit rows and its key's
-	// last_used_at. Every read the admin API serves is in admin.sql.
+	// writes an admin API request makes: its audit rows (and, for a Fraud Squad
+	// OAuth token, its fraud_api_reads row) and its key's last_used_at. Every
+	// read the admin API serves is in admin.sql.
 	// Locks a user by username until the transaction ends, so a role change
 	// and a key creation for that user never interleave.
 	AdminUserForUpdate(ctx context.Context, username string) (AdminUserForUpdateRow, error)
@@ -200,7 +206,6 @@ type Querier interface {
 	// The user's earliest heartbeat, or NULL. Reads one row from the oldest
 	// non-empty partition via the (user_id, time) primary key.
 	FirstHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
-	FraudAPIReadInsert(ctx context.Context, arg FraudAPIReadInsertParams) error
 	// A pending application, locked until the transaction ends so its decision
 	// is made on what was read.
 	FraudApplicationForDecision(ctx context.Context, id uuid.UUID) (FraudSquadApplication, error)

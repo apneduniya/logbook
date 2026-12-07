@@ -5,11 +5,14 @@
 //     `admin key create`, `admin key list` and `admin key revoke` (Command
 //     parses them), and authentication of an admin key on a request;
 //   - Handler: every route under /api/admin/v1/, behind a middleware that
-//     takes only an admin key (Authorization: Bearer lba_…; sessions, user
-//     API keys and OAuth tokens get 401), limits each key, and writes an
-//     admin.read audit row for every request before its answer (Keys
-//     writes them, parameters capped and recorded once per batch); it also
-//     bounds how many bundle exports run at once;
+//     takes an admin key (Authorization: Bearer lba_…) or a Fraud Squad
+//     OAuth token (lbo_… with fraud_review, which a FraudReader checks;
+//     sessions, user API keys and other credentials get 401 or 403),
+//     limits each credential, and audits every request before its answer:
+//     admin.read rows for a key, a fraud_api_reads row and fraud_squad.read
+//     rows for a token (Keys writes both, parameters capped alike and
+//     recorded once per batch); it also bounds how many bundle exports run
+//     at once;
 //   - Service: the reads those routes serve. The Hackatime-compatible calls
 //     (user/info, info_batch, heartbeats, projects, trust_logs,
 //     get_user_by_email, search_fuzzy) match Hackatime at 43bde10
@@ -25,8 +28,9 @@
 //
 // The API never changes user data: Service reads through Reads, whose
 // queries (store/queries/admin.sql) are all SELECTs, and the request path's
-// only writes are its audit rows and a key's last use. It doesn't own
-// submissions (package submissions builds bundles and decodes parts, within
-// its decode slots), evidence chains (ledger), trust levels (hackatime) or
-// how Ruby reads a date (rubydate).
+// only writes are its audit rows and a key's last use. It doesn't own Fraud
+// Squad tokens, apps or rosters (package oauth decides who holds
+// fraud_review), submissions (package submissions builds bundles and
+// decodes parts, within its decode slots), evidence chains (ledger), trust
+// levels (hackatime) or how Ruby reads a date (rubydate).
 package admin

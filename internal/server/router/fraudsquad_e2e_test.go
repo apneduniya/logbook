@@ -3,9 +3,11 @@ package router_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/apneduniya/logbook/internal/server/store/seedtest"
@@ -288,4 +290,130 @@ func TestMakerAdminRevokesVerification(t *testing.T) {
 	}
 	s.expect(request{method: http.MethodPost, target: revoke, browser: s.maker(), body: `{"note": "again"}`}, http.StatusConflict)
 	s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps/" + f.app.ID + "/verification-request", browser: f.owner}, http.StatusAccepted)
+}
+
+// tables hashes every table but the audit tables, the admin keys (their
+// last use moves), River's and the heartbeat partitions.
+func (s *server) tables() map[string]string {
+	s.t.Helper()
+	ctx := context.Background()
+	rows, err := s.st.Pool.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = 'public'
+		AND tablename NOT IN ('audit_log', 'fraud_api_reads', 'admin_keys', 'goose_db_version')
+		AND tablename NOT LIKE 'river%' AND tablename NOT LIKE 'heartbeats\_%'`)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			s.t.Fatal(err)
+		}
+		names = append(names, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, n := range names {
+		var sum string
+		if err := s.st.Pool.QueryRow(ctx, `SELECT coalesce(md5(string_agg(t::text, '|' ORDER BY t::text)), '') FROM "`+n+`" t`).Scan(&sum); err != nil {
+			s.t.Fatalf("%s: %v", n, err)
+		}
+		out[n] = sum
+	}
+	return out
+}
+
+// An investigator's token reads through the admin API: every call is
+// audited in fraud_api_reads, with the parameters it read, and in the audit
+// log of each user it read; failed calls and searches that find nobody are
+// audited too, and no call changes anything else (oauth-7, oauth-12).
+func TestFraudSquadReadsAreAuditedAndReadOnly(t *testing.T) {
+	s := newServer(t)
+	f := newFraudSquad(s)
+	before := s.tables()
+	reads := s.count(`SELECT count(*) FROM fraud_api_reads`)
+
+	for _, c := range []struct {
+		rq   request
+		want int
+	}{
+		{request{target: s.userInfo(f.orpheus)}, http.StatusOK},
+		{request{target: "/api/admin/v1/user/info?id=1"}, http.StatusNotFound},
+		{request{method: http.MethodPost, target: "/api/admin/v1/user/search_fuzzy", body: `{"query": "nobody-matches"}`}, http.StatusOK},
+		{request{method: http.MethodPost, target: "/api/admin/v1/user/convict", body: `{"id": 1}`}, http.StatusNotFound},
+	} {
+		c.rq.bearer = f.token.AccessToken
+		s.expect(c.rq, c.want)
+	}
+	if after := s.tables(); !maps.Equal(before, after) {
+		for name := range before {
+			if before[name] != after[name] {
+				t.Errorf("table %s changed", name)
+			}
+		}
+	}
+	if n := s.count(`SELECT count(*) FROM fraud_api_reads`) - reads; n != 4 {
+		t.Fatalf("fraud_api_reads rows = %d, want 4", n)
+	}
+	if n := s.count(`SELECT count(*) FROM fraud_api_reads WHERE actor_user_id = $1 AND oauth_app_id = $2
+		AND params->>'query' = 'nobody-matches' AND cardinality(subjects) = 0 AND status = 0`, f.ivan.id, f.app.ID); n != 1 {
+		t.Fatalf("the search that found nobody isn't audited with its query")
+	}
+	if n := s.count(`SELECT count(*) FROM fraud_api_reads WHERE path = '/api/admin/v1/user/info' AND status = 404`); n != 1 {
+		t.Fatalf("the failed read isn't audited with its status")
+	}
+
+	// A server admin sees the investigator's read in the user's audit log.
+	if _, err := s.adminKeys.Grant(context.Background(), "fiona"); err != nil {
+		t.Fatal(err)
+	}
+	key, err := s.adminKeys.CreateKey(context.Background(), "fiona", "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := strings.Replace(s.userInfo(f.orpheus), "user/info", "user/audit_log", 1)
+	log := decode[struct {
+		Entries []map[string]any `json:"entries"`
+	}](t, s.expect(request{target: target, bearer: key.Key}, http.StatusOK)).Entries
+	found := false
+	for _, e := range log {
+		actor, _ := e["actor"].(map[string]any)
+		found = found || (e["action"] == "fraud_squad.read" && actor["username"] == "ivan")
+	}
+	if !found {
+		t.Fatalf("orpheus's audit log has no Fraud Squad read by ivan: %v", log)
+	}
+}
+
+// Fraud Squad access needs every part of the chain: a verified app, an
+// approved roster naming the person, and their own consent. A member left
+// off the roster can't authorize the scope, an unverified app can't be
+// approved, and a token without the scope gets 403 (oauth-7).
+func TestFraudSquadAccessIsRefusedWithoutApproval(t *testing.T) {
+	s := newServer(t)
+	f := newFraudSquad(s)
+
+	// A member who isn't on the roster.
+	rita := s.signIn("rita")
+	s.setSlackID(rita, "U0RITA00001")
+	s.addMember(f.owner, f.app, "rita")
+	if loc := s.authorizeRedirect(rita, f.app, "profile fraud_review"); loc.Query().Get("error") != "invalid_scope" {
+		t.Fatalf("a member off the roster authorized fraud_review: %s", loc)
+	}
+	// The investigator's own token for ordinary reads doesn't reach it.
+	plain := s.exchange(f.app, s.authorize(f.ivan, f.app, "profile read"))
+	s.expect(request{target: s.userInfo(f.orpheus), bearer: plain.AccessToken}, http.StatusForbidden)
+
+	// An unverified app can't be approved.
+	draft := s.registerUnverifiedApp(f.owner, "draft")
+	s.addMember(f.owner, draft, "ivan")
+	id := s.applyForFraudSquad(f.owner, draft, ivanSlackID)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/fraud-applications/" + id + "/decision",
+		browser: s.maker(), body: `{"status": "approved"}`}, http.StatusBadRequest)
+	if loc := s.authorizeRedirect(f.ivan, draft, "profile fraud_review"); loc.Query().Get("error") != "invalid_scope" {
+		t.Fatalf("an unverified app got fraud_review: %s", loc)
+	}
 }

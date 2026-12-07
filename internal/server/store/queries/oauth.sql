@@ -173,12 +173,6 @@ WHERE f.app_id = sqlc.arg(app_id) AND u.id = sqlc.arg(user_id)
 -- name: FraudMembersForApp :many
 SELECT slack_id, added_at FROM fraud_squad_members WHERE app_id = $1 ORDER BY slack_id;
 
--- name: FraudAPIReadInsert :exec
-INSERT INTO fraud_api_reads (actor_user_id, oauth_app_id, oauth_token_id, method, path, params, subjects, status)
-VALUES (sqlc.arg(actor_user_id), sqlc.arg(oauth_app_id), sqlc.arg(oauth_token_id),
-        sqlc.arg(method), sqlc.arg(path), sqlc.arg(params)::jsonb,
-        sqlc.arg(subjects)::uuid[], sqlc.arg(status));
-
 -- name: OAuthAppLockOwned :one
 -- Locks a live app owned by owner_id against other changes to it for the
 -- rest of the transaction. FOR NO KEY UPDATE, not FOR UPDATE: a token

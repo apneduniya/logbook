@@ -119,38 +119,6 @@ func (q *Queries) AppReviewerDelete(ctx context.Context, arg AppReviewerDeletePa
 	return user_id, err
 }
 
-const fraudAPIReadInsert = `-- name: FraudAPIReadInsert :exec
-INSERT INTO fraud_api_reads (actor_user_id, oauth_app_id, oauth_token_id, method, path, params, subjects, status)
-VALUES ($1, $2, $3,
-        $4, $5, $6::jsonb,
-        $7::uuid[], $8)
-`
-
-type FraudAPIReadInsertParams struct {
-	ActorUserID  pgtype.UUID
-	OauthAppID   uuid.UUID
-	OauthTokenID uuid.UUID
-	Method       string
-	Path         string
-	Params       []byte
-	Subjects     []uuid.UUID
-	Status       int32
-}
-
-func (q *Queries) FraudAPIReadInsert(ctx context.Context, arg FraudAPIReadInsertParams) error {
-	_, err := q.db.Exec(ctx, fraudAPIReadInsert,
-		arg.ActorUserID,
-		arg.OauthAppID,
-		arg.OauthTokenID,
-		arg.Method,
-		arg.Path,
-		arg.Params,
-		arg.Subjects,
-		arg.Status,
-	)
-	return err
-}
-
 const fraudApplicationForDecision = `-- name: FraudApplicationForDecision :one
 SELECT id, app_id, organization, purpose, requested_slack_ids, submitted_by, status, decision_note, reviewed_by, created_at, reviewed_at FROM fraud_squad_applications WHERE id = $1 AND status = 'pending' FOR UPDATE
 `

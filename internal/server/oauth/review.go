@@ -2,9 +2,7 @@ package oauth
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/apneduniya/logbook/internal/server/store"
 	"github.com/apneduniya/logbook/internal/server/store/db"
@@ -332,59 +329,6 @@ func notAMember(ctx context.Context, q db.Querier, user, appID uuid.UUID) error 
 		return nil
 	}
 	return fmt.Errorf("checking the reviewer's membership: %w", err)
-}
-
-// AuditFraudRead records one read through a Fraud Squad OAuth token. Values
-// are bounded so search terms and unusually long paths cannot grow the audit
-// table without limit.
-func (s *Service) AuditFraudRead(ctx context.Context, userID, appID, tokenID uuid.UUID, subjects []uuid.UUID, method, path string, params map[string]string, status int) error {
-	if len(method) > 16 {
-		method = method[:16]
-	}
-	path = cutAuditString(path, 1024)
-	params = boundedAuditParams(params)
-	b, err := json.Marshal(params)
-	if err != nil {
-		return fmt.Errorf("encoding Fraud Squad audit parameters: %w", err)
-	}
-	if status < -1<<31 || status > 1<<31-1 {
-		return fmt.Errorf("fraud squad response status %d is outside int32 range", status)
-	}
-	if err := s.st.FraudAPIReadInsert(ctx, db.FraudAPIReadInsertParams{
-		ActorUserID: pgtype.UUID{Bytes: userID, Valid: true}, OauthAppID: appID, OauthTokenID: tokenID,
-		Method: method, Path: path, Params: b, Subjects: subjects, Status: int32(status),
-	}); err != nil {
-		return fmt.Errorf("writing Fraud Squad read audit: %w", err)
-	}
-	return nil
-}
-
-func boundedAuditParams(params map[string]string) map[string]string {
-	const maxBytes = 4096
-	const maxValue = 1024
-	out := make(map[string]string)
-	keys := slices.Sorted(maps.Keys(params))
-	used := 2 // braces
-	for _, key := range keys {
-		value := cutAuditString(params[key], maxValue)
-		pair, err := json.Marshal(map[string]string{key: value})
-		if err != nil || used+len(pair) > maxBytes {
-			continue
-		}
-		used += len(pair)
-		out[key] = value
-	}
-	return out
-}
-
-func cutAuditString(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	for limit > 0 && !utf8.RuneStart(value[limit]) {
-		limit--
-	}
-	return value[:limit]
 }
 
 func reviewDecision(status, note string) (string, string, error) {

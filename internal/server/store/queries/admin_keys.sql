@@ -1,7 +1,8 @@
 -- Queries for internal/server/admin that write (ADR 0022): the admin role
 -- and admin keys, which only the server's command line changes, and the
--- two writes an admin API request makes: its audit rows and its key's
--- last_used_at. Every read the admin API serves is in admin.sql.
+-- writes an admin API request makes: its audit rows (and, for a Fraud Squad
+-- OAuth token, its fraud_api_reads row) and its key's last_used_at. Every
+-- read the admin API serves is in admin.sql.
 
 -- name: AdminUserForUpdate :one
 -- Locks a user by username until the transaction ends, so a role change
@@ -68,3 +69,19 @@ FROM unnest(sqlc.arg(subject_ids)::text[]) AS s(id);
 -- An audit row for a server command-line action (no actor).
 INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, data)
 VALUES (NULL, sqlc.arg(action), sqlc.arg(subject_type), sqlc.arg(subject_id), sqlc.arg(data)::jsonb);
+
+-- name: AdminFraudReadInsert :one
+-- The fraud_api_reads row of one Fraud Squad OAuth request.
+INSERT INTO fraud_api_reads (actor_user_id, oauth_app_id, oauth_token_id, method, path, path_truncated,
+                             params, params_truncated, subjects, status)
+VALUES (sqlc.arg(actor_user_id)::uuid, sqlc.arg(oauth_app_id), sqlc.arg(oauth_token_id),
+        sqlc.arg(method), sqlc.arg(path), sqlc.arg(path_truncated), sqlc.arg(params)::jsonb,
+        sqlc.arg(params_truncated), sqlc.arg(subjects)::uuid[], sqlc.arg(status))
+RETURNING id;
+
+-- name: AdminFraudAuditReads :exec
+-- One fraud_squad.read audit row per user a Fraud Squad OAuth request read,
+-- so user/audit_log lists it with the other reads about that user.
+INSERT INTO audit_log (actor_user_id, action, subject_type, subject_id, data)
+SELECT sqlc.arg(actor_user_id)::uuid, 'fraud_squad.read', 'user', s.id, sqlc.arg(data)::jsonb
+FROM unnest(sqlc.arg(subject_ids)::text[]) AS s(id);

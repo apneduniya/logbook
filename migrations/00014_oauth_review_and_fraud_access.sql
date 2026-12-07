@@ -57,18 +57,23 @@ CREATE INDEX fraud_squad_members_application_idx ON fraud_squad_members (applica
 
 -- OAuth Fraud Squad API reads are audited separately from server admin-key
 -- reads. The user, app, token, target users, query details and result status
--- remain attributable after a token is revoked.
+-- remain attributable after a token is revoked. Parameters and path are
+-- capped as admin.read rows cap them, and the flags say when anything was
+-- cut. Each read also writes a fraud_squad.read audit_log row per user it
+-- read, pointing here, so user/audit_log lists it.
 CREATE TABLE fraud_api_reads (
-    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    actor_user_id   uuid REFERENCES users (id) ON DELETE SET NULL,
-    oauth_app_id    uuid NOT NULL,
-    oauth_token_id  uuid NOT NULL,
-    method          text NOT NULL,
-    path            text NOT NULL,
-    params          jsonb NOT NULL DEFAULT '{}'::jsonb,
-    subjects        uuid[] NOT NULL DEFAULT '{}'::uuid[],
-    status          integer NOT NULL DEFAULT 0,
-    created_at      timestamptz NOT NULL DEFAULT now()
+    id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    actor_user_id    uuid REFERENCES users (id) ON DELETE SET NULL,
+    oauth_app_id     uuid NOT NULL,
+    oauth_token_id   uuid NOT NULL,
+    method           text NOT NULL,
+    path             text NOT NULL,
+    path_truncated   boolean NOT NULL DEFAULT false,
+    params           jsonb NOT NULL DEFAULT '{}'::jsonb,
+    params_truncated boolean NOT NULL DEFAULT false,
+    subjects         uuid[] NOT NULL DEFAULT '{}'::uuid[],
+    status           integer NOT NULL DEFAULT 0,
+    created_at       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX fraud_api_reads_actor_idx ON fraud_api_reads (actor_user_id, created_at DESC);
 CREATE INDEX fraud_api_reads_app_idx ON fraud_api_reads (oauth_app_id, created_at DESC);
