@@ -65,7 +65,9 @@ type fxBlock struct {
 // 2026-11-20) opens with a repo snapshot and holds the rest.
 //
 // Minute m is computed at T = m rounded down to 10 minutes + 40 minutes,
-// with H the last row logged before T, so each key covers 10 minutes.
+// with H the last row logged before T, so each key covers 10 minutes. The
+// agent runs the current rules (struggle.RulesVersion) unless built with
+// buildFixture.
 type fixture struct {
 	priv   ed25519.PrivateKey
 	dev    Device
@@ -77,10 +79,14 @@ type fixture struct {
 }
 
 func newFixture(t testing.TB) *fixture {
-	return newFixtureWithAgentPresence(t, false)
+	return buildFixture(t, struggle.RulesVersion, false)
 }
 
-func newFixtureWithAgentPresence(t testing.TB, inputDuringAgent bool) *fixture {
+// buildFixture builds the fixture as an agent running rules computes and
+// signs it: rules v1 is what released v0.2.0 agents run. inputDuringAgent
+// adds one input at 00:26, while the person watches the agent, so rules v2
+// counts one with-AI minute.
+func buildFixture(t testing.TB, rules string, inputDuringAgent bool) *fixture {
 	t.Helper()
 	var evs []logged
 	add := func(when time.Time, row func(seq int64) evidence.Row) { evs = append(evs, logged{at: when, row: row}) }
@@ -172,7 +178,7 @@ func newFixtureWithAgentPresence(t testing.TB, inputDuringAgent bool) *fixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := evidence.Day{DeviceID: devA, Day: b.day, PrevChainHash: prev, ContentHash: blk.ContentHash, RulesVersion: struggle.RulesVersion,
+		d := evidence.Day{DeviceID: devA, Day: b.day, PrevChainHash: prev, ContentHash: blk.ContentHash, RulesVersion: rules,
 			SeqFrom: b.from, SeqTo: b.to, Buckets: blk.Buckets, TimeFrom: blk.TimeFrom, TimeTo: blk.TimeTo}
 		chain, sig, err := evidence.Sign(f.priv, d)
 		if err != nil {
@@ -180,7 +186,7 @@ func newFixtureWithAgentPresence(t testing.TB, inputDuringAgent bool) *fixture {
 		}
 		fb := fxBlock{list: list, byKey: map[uint64][]evidence.Row{}, rec: EvidenceRecord{
 			Day: b.day, PrevChainHash: prev, ContentHash: blk.ContentHash, ChainHash: chain, Signature: sig,
-			RulesVersion: struggle.RulesVersion, EventCounts: blk.Counts, SeqFrom: b.from, SeqTo: b.to, Buckets: blk.Buckets,
+			RulesVersion: rules, EventCounts: blk.Counts, SeqFrom: b.from, SeqTo: b.to, Buckets: blk.Buckets,
 			TimeFrom: blk.TimeFrom, TimeTo: blk.TimeTo,
 		}}
 		for _, r := range rows {
@@ -204,7 +210,7 @@ func newFixtureWithAgentPresence(t testing.TB, inputDuringAgent bool) *fixture {
 				H = seq
 			}
 		}
-		res, err := replay.Run(f.rows, replay.Key{T: T, H: H}, struggle.RulesVersion, nil)
+		res, err := replay.Run(f.rows, replay.Key{T: T, H: H}, rules, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +219,7 @@ func newFixtureWithAgentPresence(t testing.TB, inputDuringAgent bool) *fixture {
 				continue
 			}
 			row := Minute{DeviceID: devA, Minute: m, Project: r.Project, Label: string(r.Label), Credited: r.Credited,
-				Cuts: sortedCopy(r.Cuts), Flags: sortedCopy(r.Flags), RulesVersion: struggle.RulesVersion,
+				Cuts: sortedCopy(r.Cuts), Flags: sortedCopy(r.Flags), RulesVersion: rules,
 				ComputedAt: ptr(T), Snapshot: ptr(H)}
 			if r.Project == "app" {
 				f.frozen = append(f.frozen, row)
