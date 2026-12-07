@@ -207,7 +207,7 @@ Three kinds of credential reach the API, and each is accepted only by its own mi
 |---|---|---|
 | `logbook_session` cookie (+ `X-CSRF-Token` on writes) | `RequireSession`, `OptionalSession` (web UI routes, `/api/v1/me/*`, consent) | API-key and OAuth routes |
 | API key (UUID) | `RequireAPIKey` (ingest, agent) | session routes, OAuth routes (`RequireScope`) |
-| OAuth access token (`lbo_…`, programs.md) | the program API (`authenticated/*`, `users/{id}/*`, `my/heartbeats`, through `router.ProgramCredentials`); `oauth.RequireScope` / `OptionalScope` (Logbook's own bearer routes) | session routes, API-key routes |
+| OAuth access token (`lbo_…`, programs.md) | the program API (`authenticated/*`, `users/{id}/*`, `my/heartbeats`, through `router.ProgramCredentials`); `oauth.RequireScope` / `OptionalScope` (Logbook's own bearer routes); the admin API, with `fraud_review` only (admin.md) | session routes, API-key routes |
 
 `httpapi.CurrentUser.Via` is `session`, `api_key` or `oauth` accordingly. An OAuth token never matches the API-key format, and session middleware reads only the cookie, so a token sent to the wrong kind of route is `401`. Tests in `internal/server/oauth` (`TestCredentialsDontCross`) pin this with the real middleware, and `internal/server/router` (`TestCredentialsWorkOnlyWhereDocumented`) on the real routes.
 

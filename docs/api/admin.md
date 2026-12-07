@@ -4,8 +4,8 @@ Read-only investigation endpoints (ADR 0022). Package: `internal/server/admin` (
 
 ## Auth
 
-- `Authorization: Bearer lba_…`, a server-issued admin key, or a user-granted `lbo_…` OAuth token with `fraud_review` from an app approved for Fraud Squad and a user Slack ID selected by that app's approved application. Cookies, query keys, Basic credentials and refresh/client-credentials tokens are never accepted.
-- Admin keys retain their server-admin authorization. Fraud Squad OAuth access is read-only and restricted to the selected Slack IDs; Logbook checks app verification, scope and current membership on each request. Missing or invalid credentials return `401`; a token without Fraud Squad authorization returns `403`.
+- `Authorization: Bearer lba_…`, a server-issued admin key, or a user-granted `lbo_…` OAuth token with `fraud_review` (a Fraud Squad token, [programs.md](programs.md#oauth-app-verification-and-fraud-squad-requests)). Cookies, query keys, Basic credentials, refresh tokens and client-credentials tokens are never accepted.
+- Admin keys retain their server-admin authorization. A Fraud Squad token reads exactly what an admin key reads, about any user, and nothing else. On each request Logbook checks that its app is still verified and has `fraud_review`, that the investigator's Slack ID is still on the app's roster and that they are still a member of the app. Missing, invalid or revoked credentials return `401`; a token without the scope, or whose app or investigator fails those checks, returns `403`.
 - Failed authentications are limited per client: a burst of 30, refilled at one every two seconds, then `429`. A valid credential is never held back by that failed-authentication limit.
 - A key is `lba_` plus 256 random bits in unpadded base64url (47 characters). Only its SHA-256 is stored (`admin_keys`, migration `00010`), with the first 16 characters (`lba_` and 12 more) in clear as its **prefix**: the key is looked up by its prefix and its hash compared in constant time. The key itself is printed once and never stored, logged or audited.
 - Rate limit per key: a burst of 300, refilled at 300 per minute (`429` with `Retry-After`).
