@@ -1,6 +1,6 @@
 rules v1
-rows 40: you=38 agent=2 idle=0; credited 2280s (38.0 min)
-cuts: agent_alone=2
+rows 40: you=40 agent=0 idle=0; credited 2400s (40.0 min)
+cuts: -
 flags: -
 
 2026-11-20T10:00Z  you   60  app      cuts=- flags=-
@@ -19,14 +19,14 @@ flags: -
 2026-11-20T10:13Z  you   60  app      cuts=- flags=-
 2026-11-20T10:14Z  you   60  app      cuts=- flags=-
 2026-11-20T10:15Z  you   60  app      cuts=- flags=-
-2026-11-20T10:16Z  agent  0  app      cuts=agent_alone flags=-
+2026-11-20T10:16Z  you   60  app      cuts=- flags=-
 2026-11-20T10:17Z  you   60  app      cuts=- flags=-
 2026-11-20T10:18Z  you   60  app      cuts=- flags=-
 2026-11-20T10:19Z  you   60  app      cuts=- flags=-
 2026-11-20T10:20Z  you   60  app      cuts=- flags=-
 2026-11-20T10:21Z  you   60  app      cuts=- flags=-
 2026-11-20T10:22Z  you   60  app      cuts=- flags=-
-2026-11-20T10:23Z  agent  0  app      cuts=agent_alone flags=-
+2026-11-20T10:23Z  you   60  app      cuts=- flags=-
 2026-11-20T10:24Z  you   60  app      cuts=- flags=-
 2026-11-20T10:25Z  you   60  app      cuts=- flags=-
 2026-11-20T10:26Z  you   60  app      cuts=- flags=-

@@ -95,14 +95,7 @@ func (tl *timeline) label(i int, events []projectEvent) []Minute {
 			Cuts: append([]string{}, cuts...), Flags: []string{}}
 	}
 
-	// A recent input can cover thinking time during ordinary editing, but it
-	// must not make an agent's whole run look like the person was working.
-	// While an agent is busy, require input in this exact minute.
-	present := tl.recentlyPresent(i)
-	if tl.busy[i] {
-		present = tl.present[i]
-	}
-	if present && tl.focusAllowed(i) {
+	if tl.recentlyPresent(i) && tl.focusAllowed(i) {
 		// Split the minute by the person's own signals; only without any,
 		// by every event (an agent's or editor's) that names a project.
 		counts := tl.humanProjects[i]

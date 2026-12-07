@@ -1,10 +1,10 @@
 rules v1
-rows 30: you=29 agent=1 idle=0; credited 1740s (29.0 min)
-cuts: agent_alone=1
+rows 30: you=30 agent=0 idle=0; credited 1800s (30.0 min)
+cuts: -
 flags: -
 
 2026-11-20T10:00Z  you   60  app      cuts=- flags=-
-2026-11-20T10:01Z  agent  0  app      cuts=agent_alone flags=-
+2026-11-20T10:01Z  you   60  app      cuts=- flags=-
 2026-11-20T10:02Z  you   60  app      cuts=- flags=-
 2026-11-20T10:03Z  you   60  app      cuts=- flags=-
 2026-11-20T10:04Z  you   60  app      cuts=- flags=-
