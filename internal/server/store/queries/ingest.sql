@@ -57,14 +57,15 @@ SELECT time FROM heartbeats WHERE user_id = sqlc.arg(user_id)::uuid ORDER BY tim
 -- ranges: each one gets its own index range scan on (user_id, time) with
 -- runtime partition pruning, so a batch spread over months reads only the
 -- few minutes around each heartbeat, not everything in between.
-SELECT h.time, h.fields_hash, h.project, h.language, h.editor, h.operating_system, h.category
+SELECT h.time, h.fields_hash, h.source, h.project, h.language, h.editor, h.operating_system, h.category
 FROM (
     -- Two set-returning functions in one SELECT list are zipped row by row.
     SELECT unnest(sqlc.arg(range_starts)::timestamptz[]) AS lo,
            unnest(sqlc.arg(range_ends)::timestamptz[]) AS hi
 ) r
 CROSS JOIN LATERAL (
-    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.operating_system, hb.category
+    SELECT hb.time, hb.fields_hash, hb.source, hb.project, hb.language, hb.editor, hb.operating_system,
+           hb.category
     FROM heartbeats hb
     WHERE hb.user_id = sqlc.arg(user_id)::uuid
       AND hb.time >= r.lo
@@ -79,12 +80,13 @@ CROSS JOIN LATERAL (
 UNION
 -- The latest heartbeat before each range, so the first heartbeat in a range
 -- knows its gap (a long break is credited 2 minutes, a first-ever heartbeat 0).
-SELECT p.time, p.fields_hash, p.project, p.language, p.editor, p.operating_system, p.category
+SELECT p.time, p.fields_hash, p.source, p.project, p.language, p.editor, p.operating_system, p.category
 FROM (
     SELECT unnest(sqlc.arg(range_starts)::timestamptz[]) AS lo
 ) r2
 CROSS JOIN LATERAL (
-    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.operating_system, hb.category
+    SELECT hb.time, hb.fields_hash, hb.source, hb.project, hb.language, hb.editor, hb.operating_system,
+           hb.category
     FROM heartbeats hb
     WHERE hb.user_id = sqlc.arg(user_id)::uuid
       AND hb.time < r2.lo
@@ -106,17 +108,21 @@ WITH fresh AS (
         unnest(sqlc.arg(editors)::text[]) AS editor,
         unnest(sqlc.arg(operating_systems)::text[]) AS operating_system,
         unnest(sqlc.arg(categories)::text[]) AS category,
-        unnest(sqlc.arg(seconds)::smallint[]) AS seconds
+        unnest(sqlc.arg(seconds)::smallint[]) AS seconds,
+        unnest(sqlc.arg(imported)::boolean[]) AS imported
 ),
 upserted AS (
-    INSERT INTO user_minutes (user_id, minute, project, language, editor, operating_system, category, label, seconds)
-    SELECT sqlc.arg(user_id)::uuid, f.minute, f.project, f.language, f.editor, f.operating_system, f.category, 'you', f.seconds
+    INSERT INTO user_minutes (
+        user_id, minute, project, language, editor, operating_system, category, label, seconds, imported
+    )
+    SELECT sqlc.arg(user_id)::uuid, f.minute, f.project, f.language, f.editor, f.operating_system,
+           f.category, 'you', f.seconds, f.imported
     FROM fresh f
     ON CONFLICT (user_id, minute, project, language, editor, operating_system, category, label)
-    DO UPDATE SET seconds = EXCLUDED.seconds
+    DO UPDATE SET seconds = EXCLUDED.seconds, imported = EXCLUDED.imported
     -- Skip unchanged rows: most minutes of a recomputed window keep their
     -- value, and rewriting them would only produce dead tuples and WAL.
-    WHERE user_minutes.seconds IS DISTINCT FROM EXCLUDED.seconds
+    WHERE (user_minutes.seconds, user_minutes.imported) IS DISTINCT FROM (EXCLUDED.seconds, EXCLUDED.imported)
 )
 DELETE FROM user_minutes um
 USING (

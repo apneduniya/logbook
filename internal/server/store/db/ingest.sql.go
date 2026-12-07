@@ -105,14 +105,15 @@ func (q *Queries) LastHeartbeatTime(ctx context.Context, userID uuid.UUID) (time
 }
 
 const listRollupHeartbeats = `-- name: ListRollupHeartbeats :many
-SELECT h.time, h.fields_hash, h.project, h.language, h.editor, h.operating_system, h.category
+SELECT h.time, h.fields_hash, h.source, h.project, h.language, h.editor, h.operating_system, h.category
 FROM (
     -- Two set-returning functions in one SELECT list are zipped row by row.
     SELECT unnest($1::timestamptz[]) AS lo,
            unnest($2::timestamptz[]) AS hi
 ) r
 CROSS JOIN LATERAL (
-    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.operating_system, hb.category
+    SELECT hb.time, hb.fields_hash, hb.source, hb.project, hb.language, hb.editor, hb.operating_system,
+           hb.category
     FROM heartbeats hb
     WHERE hb.user_id = $3::uuid
       AND hb.time >= r.lo
@@ -125,12 +126,13 @@ CROSS JOIN LATERAL (
     OFFSET 0
 ) h
 UNION
-SELECT p.time, p.fields_hash, p.project, p.language, p.editor, p.operating_system, p.category
+SELECT p.time, p.fields_hash, p.source, p.project, p.language, p.editor, p.operating_system, p.category
 FROM (
     SELECT unnest($1::timestamptz[]) AS lo
 ) r2
 CROSS JOIN LATERAL (
-    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.operating_system, hb.category
+    SELECT hb.time, hb.fields_hash, hb.source, hb.project, hb.language, hb.editor, hb.operating_system,
+           hb.category
     FROM heartbeats hb
     WHERE hb.user_id = $3::uuid
       AND hb.time < r2.lo
@@ -149,6 +151,7 @@ type ListRollupHeartbeatsParams struct {
 type ListRollupHeartbeatsRow struct {
 	Time            time.Time
 	FieldsHash      []byte
+	Source          string
 	Project         string
 	Language        string
 	Editor          string
@@ -175,6 +178,7 @@ func (q *Queries) ListRollupHeartbeats(ctx context.Context, arg ListRollupHeartb
 		if err := rows.Scan(
 			&i.Time,
 			&i.FieldsHash,
+			&i.Source,
 			&i.Project,
 			&i.Language,
 			&i.Editor,
@@ -238,17 +242,21 @@ WITH fresh AS (
         unnest($7::text[]) AS editor,
         unnest($8::text[]) AS operating_system,
         unnest($9::text[]) AS category,
-        unnest($10::smallint[]) AS seconds
+        unnest($10::smallint[]) AS seconds,
+        unnest($11::boolean[]) AS imported
 ),
 upserted AS (
-    INSERT INTO user_minutes (user_id, minute, project, language, editor, operating_system, category, label, seconds)
-    SELECT $3::uuid, f.minute, f.project, f.language, f.editor, f.operating_system, f.category, 'you', f.seconds
+    INSERT INTO user_minutes (
+        user_id, minute, project, language, editor, operating_system, category, label, seconds, imported
+    )
+    SELECT $3::uuid, f.minute, f.project, f.language, f.editor, f.operating_system,
+           f.category, 'you', f.seconds, f.imported
     FROM fresh f
     ON CONFLICT (user_id, minute, project, language, editor, operating_system, category, label)
-    DO UPDATE SET seconds = EXCLUDED.seconds
+    DO UPDATE SET seconds = EXCLUDED.seconds, imported = EXCLUDED.imported
     -- Skip unchanged rows: most minutes of a recomputed window keep their
     -- value, and rewriting them would only produce dead tuples and WAL.
-    WHERE user_minutes.seconds IS DISTINCT FROM EXCLUDED.seconds
+    WHERE (user_minutes.seconds, user_minutes.imported) IS DISTINCT FROM (EXCLUDED.seconds, EXCLUDED.imported)
 )
 DELETE FROM user_minutes um
 USING (
@@ -277,6 +285,7 @@ type ReplaceUserMinutesParams struct {
 	OperatingSystems []string
 	Categories       []string
 	Seconds          []int16
+	Imported         []bool
 }
 
 // Makes the 'you' rows inside the given windows equal to the supplied set in
@@ -294,6 +303,7 @@ func (q *Queries) ReplaceUserMinutes(ctx context.Context, arg ReplaceUserMinutes
 		arg.OperatingSystems,
 		arg.Categories,
 		arg.Seconds,
+		arg.Imported,
 	)
 	return err
 }

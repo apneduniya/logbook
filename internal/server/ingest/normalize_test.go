@@ -151,8 +151,8 @@ func TestIngestClearsPlaceholders(t *testing.T) {
 	}
 	want := []minuteRow{
 		// Each gap is credited to the later heartbeat (Hackatime's rule).
-		{Minute: base, Project: "Unknown", Language: "", Editor: "vscode", Category: "coding", Label: "you", Seconds: 60},
-		{Minute: base.Add(time.Minute), Project: "alpha", Language: "Go", Editor: "vscode", Category: "coding", Label: "you", Seconds: 60},
+		{Minute: base, Project: "Unknown", Language: "", Editor: "vscode", OperatingSystem: "Unknown", Category: "coding", Label: "you", Seconds: 60},
+		{Minute: base.Add(time.Minute), Project: "alpha", Language: "Go", Editor: "vscode", OperatingSystem: "Unknown", Category: "coding", Label: "you", Seconds: 60},
 	}
 	if got := minutesOf(t, st, user); !reflect.DeepEqual(got, want) {
 		t.Fatalf("user_minutes =\n%+v\nwant\n%+v", got, want)

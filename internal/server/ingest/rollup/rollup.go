@@ -44,6 +44,8 @@ func (k Key) compare(o Key) int {
 type Heartbeat struct {
 	Time time.Time
 	Key  Key
+	// Imported is true for heartbeats from the Hackatime history import.
+	Imported bool
 }
 
 // Row is one user_minutes row: seconds credited to Key during Minute.
@@ -51,6 +53,10 @@ type Row struct {
 	Minute  time.Time
 	Key     Key
 	Seconds int16
+	// Imported is true when only imported heartbeats reach into Minute, so
+	// its time is Hackatime history that Logbook never received itself.
+	// Every row of a minute has the same value.
+	Imported bool
 }
 
 // Range is the half-open time interval [Start, End).
@@ -129,23 +135,34 @@ func Compute(hbs []Heartbeat, windows []Range) []Row {
 	}
 	// Exact integer durations, so the result doesn't depend on summation order.
 	credit := map[time.Time]map[Key]time.Duration{}
+	// received marks the minutes a heartbeat that Logbook received itself
+	// (not imported) reaches into.
+	received := map[time.Time]bool{}
 	// hbs[0] has no known predecessor: it is either the user's first heartbeat
 	// (credited 0, as in Hackatime) or a context row whose own credit lies
-	// before every window.
+	// before every window. The same holds for heartbeats at its instant.
+	first := 0 // index of the first heartbeat at hbs[i].Time
 	for i := 1; i < len(hbs); i++ {
 		end := hbs[i].Time
-		gap := end.Sub(hbs[i-1].Time)
-		if gap <= 0 {
+		if end.After(hbs[i-1].Time) {
+			first = i
+		}
+		if first == 0 {
 			continue
 		}
-		start := end.Add(-min(gap, Timeout))
+		// Every heartbeat at one instant reaches back over the same span, but
+		// only the first one is credited it: the others have a zero gap.
+		start := end.Add(-min(end.Sub(hbs[first-1].Time), Timeout))
 		key := normalizeKey(hbs[i].Key)
 		for m := start.UTC().Truncate(time.Minute); m.Before(end); m = m.Add(time.Minute) {
 			if !inWindows(windows, m) {
 				continue
 			}
+			if !hbs[i].Imported {
+				received[m] = true
+			}
 			lo, hi := maxTime(start, m), minTime(end, m.Add(time.Minute))
-			if hi.After(lo) {
+			if i == first && hi.After(lo) {
 				if credit[m] == nil {
 					credit[m] = map[Key]time.Duration{}
 				}
@@ -162,7 +179,10 @@ func Compute(hbs []Heartbeat, windows []Range) []Row {
 
 	var rows []Row
 	for _, m := range minutes {
-		rows = append(rows, roundMinute(m, credit[m])...)
+		for _, r := range roundMinute(m, credit[m]) {
+			r.Imported = !received[m]
+			rows = append(rows, r)
+		}
 	}
 	return rows
 }

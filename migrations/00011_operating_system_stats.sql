@@ -2,6 +2,11 @@
 ALTER TABLE user_minutes
     ADD COLUMN operating_system text NOT NULL DEFAULT 'Unknown';
 
+-- True when only heartbeats from the Hackatime import reach into the minute
+-- (see internal/server/ingest/rollup). Filled in by the rollup.
+ALTER TABLE user_minutes
+    ADD COLUMN imported boolean NOT NULL DEFAULT false;
+
 -- Heartbeats already retain the operating system. Use the most common
 -- heartbeat OS within each old minute rollup so existing dashboards retain
 -- their history without adding or removing seconds.
@@ -33,7 +38,8 @@ ALTER TABLE user_minutes
     DROP CONSTRAINT user_minutes_pkey;
 
 ALTER TABLE user_minutes
-    DROP COLUMN operating_system;
+    DROP COLUMN operating_system,
+    DROP COLUMN imported;
 
 ALTER TABLE user_minutes
     ADD PRIMARY KEY (user_id, minute, project, language, editor, category, label);

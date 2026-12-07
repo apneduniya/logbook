@@ -448,4 +448,5 @@ type UserMinute struct {
 	Label           string
 	Seconds         int16
 	OperatingSystem string
+	Imported        bool
 }

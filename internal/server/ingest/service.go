@@ -189,10 +189,14 @@ func recompute(ctx context.Context, q *db.Queries, userID uuid.UUID, windows []r
 	}
 	hbs := make([]rollup.Heartbeat, len(stored))
 	for i, h := range stored {
-		hbs[i] = rollup.Heartbeat{Time: h.Time, Key: rollup.Key{
-			Project: h.Project, Language: h.Language, Editor: h.Editor,
-			OperatingSystem: h.OperatingSystem, Category: h.Category,
-		}}
+		hbs[i] = rollup.Heartbeat{
+			Time: h.Time,
+			Key: rollup.Key{
+				Project: h.Project, Language: h.Language, Editor: h.Editor,
+				OperatingSystem: h.OperatingSystem, Category: h.Category,
+			},
+			Imported: h.Source == SourceImport,
+		}
 	}
 	rows := rollup.Compute(hbs, windows)
 
@@ -207,9 +211,10 @@ func recompute(ctx context.Context, q *db.Queries, userID uuid.UUID, windows []r
 		OperatingSystems: make([]string, len(rows)),
 		Categories:       make([]string, len(rows)),
 		Seconds:          make([]int16, len(rows)),
+		Imported:         make([]bool, len(rows)),
 	}
 	for i, r := range rows {
-		p.Minutes[i], p.Seconds[i] = r.Minute, r.Seconds
+		p.Minutes[i], p.Seconds[i], p.Imported[i] = r.Minute, r.Seconds, r.Imported
 		p.Projects[i], p.Languages[i], p.Editors[i] = r.Key.Project, r.Key.Language, r.Key.Editor
 		p.OperatingSystems[i], p.Categories[i] = r.Key.OperatingSystem, r.Key.Category
 	}
