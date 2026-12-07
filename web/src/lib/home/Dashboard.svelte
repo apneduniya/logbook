@@ -205,7 +205,7 @@
 					Longest streak: {today.streak.longest}
 					{today.streak.longest === 1 ? 'day' : 'days'}
 				</p>
-				<span>Counted coding time builds your streak.</span>
+				<span>Time at the keyboard builds your streak.</span>
 			</div>
 		</DashPanel>
 	</div>
