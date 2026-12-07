@@ -17,10 +17,10 @@
 	</a>
 	{#if !bare}
 		<nav aria-label="Site">
-			<a class="link hide-narrow" href={resolve('/') + '#philosophy'}>Philosophy</a>
-			<a class="link" href={resolve('/') + '#features'}>Features</a>
-			<a class="link hide-narrow" href={resolve('/') + '#integrations'}>Integrations</a>
-			<a class="link hide-narrow" href={resolve('/') + '#faq'}>FAQ</a>
+			<a class="link hide-narrow" href={resolve('/#philosophy')}>Philosophy</a>
+			<a class="link" href={resolve('/#features')}>Features</a>
+			<a class="link hide-narrow" href={resolve('/#integrations')}>Integrations</a>
+			<a class="link hide-narrow" href={resolve('/#faq')}>FAQ</a>
 			<a class="link" href={REPO_URL} rel="external">GitHub</a>
 			<button class="signin" type="button" onclick={() => app.signIn()}>Sign in</button>
 		</nav>

@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import DocsShell from './DocsShell.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 
-	type DocLink = { label: string; href: string };
+	// Section links all leave the app (the docs site, Hack Club Auth).
+	type DocLink = { label: string; href: `https://${string}` };
 	type DocSection = {
 		title: string;
 		paragraphs?: string[];
@@ -439,11 +441,7 @@
 						</ul>{/if}
 					{#if item.links}<ul class="related-links">
 							{#each item.links as link (link.href)}<li>
-									<a
-										href={link.href}
-										target={link.href.startsWith('http') ? '_blank' : undefined}
-										rel={link.href.startsWith('http') ? 'noreferrer' : undefined}
-									>
+									<a href={link.href} target="_blank" rel="external noreferrer">
 										{link.label}
 									</a>
 								</li>{/each}
@@ -460,11 +458,7 @@
 								</ul>{/if}
 							{#if subsection.links}<ul class="related-links">
 									{#each subsection.links as link (link.href)}<li>
-											<a
-												href={link.href}
-												target={link.href.startsWith('http') ? '_blank' : undefined}
-												rel={link.href.startsWith('http') ? 'noreferrer' : undefined}
-											>
+											<a href={link.href} target="_blank" rel="external noreferrer">
 												{link.label}
 											</a>
 										</li>{/each}
@@ -477,7 +471,7 @@
 	{:else}
 		<Panel title="Documentation page not found">
 			<p>Choose a section from the documentation navigation.</p>
-			<a href="/docs">← Overview</a>
+			<a href={resolve('/docs')}>← Overview</a>
 		</Panel>
 	{/if}
 </DocsShell>

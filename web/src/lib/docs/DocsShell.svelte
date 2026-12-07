@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { EDITOR_GUIDES, editorGuidePath } from './hackatime-guides';
+	import { resolve } from '$app/paths';
+	import { EDITOR_GUIDES } from './hackatime-guides';
 
 	type TocItem = { id: string; label: string; level?: number };
 	let {
@@ -19,7 +20,8 @@
 		markdown?: string;
 	} = $props();
 
-	let editorsOpen = $state(false);
+	// Open on an editor's page; the button and search open and close it.
+	let editorsOpen = $derived(Boolean(activeEditorSlug));
 	let searchOpen = $state(false);
 	let editorQuery = $state('');
 	let articleColumn: HTMLElement | undefined = $state();
@@ -28,10 +30,6 @@
 			item.title.toLowerCase().includes(editorQuery.trim().toLowerCase())
 		)
 	);
-
-	$effect(() => {
-		editorsOpen = Boolean(activeEditorSlug);
-	});
 
 	async function copyMarkdown() {
 		const content = markdown || articleColumn?.innerText || window.location.href;
@@ -45,7 +43,7 @@
 
 <div class="docs-shell">
 	<header class="docs-topbar">
-		<a href="/" class="brand" title="Return to Logbook Home">
+		<a href={resolve('/')} class="brand" title="Return to Logbook Home">
 			<span class="brand-mark">L</span><span>Logbook <span class="brand-muted">Docs</span></span>
 		</a>
 		{#if searchOpen}
@@ -60,7 +58,7 @@
 		<button
 			class="search-toggle"
 			type="button"
-			aria-label={searchOpen ? 'Close search' : 'Search docs'}
+			aria-label={searchOpen ? 'Close search' : 'Search editor guides'}
 			onclick={() => {
 				searchOpen = !searchOpen;
 				if (searchOpen) editorsOpen = true;
@@ -74,14 +72,23 @@
 		<aside class="left-rail" aria-label="Documentation navigation">
 			<nav class="global-nav">
 				<div class="audience-nav" aria-label="Program and review guides">
-					<a href="/docs/oauth#reviewers"><span class="nav-icon">▤</span>I review submissions</a>
-					<a href="/docs/oauth#programs"><span class="nav-icon">♧</span>I run a program</a>
-					<a href="/docs/oauth#fraud-squad"><span class="nav-icon">⌕</span>I'm on Fraud Squad</a>
+					<a href={resolve('/docs/[section]#reviewers', { section: 'oauth' })}>
+						<span class="nav-icon">▤</span>I review submissions
+					</a>
+					<a href={resolve('/docs/[section]#programs', { section: 'oauth' })}>
+						<span class="nav-icon">♧</span>I run a program
+					</a>
+					<a href={resolve('/docs/[section]#fraud-squad', { section: 'oauth' })}>
+						<span class="nav-icon">⌕</span>I'm on Fraud Squad
+					</a>
 				</div>
-				<a class:active={activeSection === 'overview'} href="/docs">
+				<a class:active={activeSection === 'overview'} href={resolve('/docs')}>
 					<span class="nav-icon">⌂</span>Overview
 				</a>
-				<a class:active={activeSection === 'getting-started'} href="/docs/getting-started">
+				<a
+					class:active={activeSection === 'getting-started'}
+					href={resolve('/docs/[section]', { section: 'getting-started' })}
+				>
 					<span class="nav-icon">↗</span>Getting started
 				</a>
 				<button
@@ -105,7 +112,7 @@
 							<a
 								class:current={item.slug === activeEditorSlug}
 								aria-current={item.slug === activeEditorSlug ? 'page' : undefined}
-								href={editorGuidePath(item.slug)}
+								href={resolve('/docs/editors/[slug]', { slug: encodeURIComponent(item.slug) })}
 							>
 								{item.title}
 							</a>
@@ -115,13 +122,22 @@
 							</p>{/if}
 					</div>
 				{/if}
-				<a class:active={activeSection === 'configuration'} href="/docs/configuration">
+				<a
+					class:active={activeSection === 'configuration'}
+					href={resolve('/docs/[section]', { section: 'configuration' })}
+				>
 					<span class="nav-icon">☷</span>Configuration
 				</a>
-				<a class:active={activeSection === 'oauth'} href="/docs/oauth">
+				<a
+					class:active={activeSection === 'oauth'}
+					href={resolve('/docs/[section]', { section: 'oauth' })}
+				>
 					<span class="nav-icon">⚿</span>OAuth
 				</a>
-				<a class:active={activeSection === 'troubleshooting'} href="/docs/troubleshooting">
+				<a
+					class:active={activeSection === 'troubleshooting'}
+					href={resolve('/docs/[section]', { section: 'troubleshooting' })}
+				>
 					<span class="nav-icon">ⓘ</span>Troubleshooting
 				</a>
 			</nav>
@@ -132,9 +148,10 @@
 			</div>
 		</aside>
 
-		<main bind:this={articleColumn} class="article-column">
+		<!-- The layout's <main> holds the whole shell, so this is a div. -->
+		<div bind:this={articleColumn} class="article-column">
 			{@render children()}
-		</main>
+		</div>
 
 		<aside class="right-rail" aria-label="Page tools">
 			{#if toc.length}
@@ -146,7 +163,7 @@
 				</nav>
 			{/if}
 			<div class="page-tools">
-				{#if editHref}<a href={editHref} target="_blank" rel="noreferrer">
+				{#if editHref}<a href={editHref} target="_blank" rel="external noreferrer">
 						↗ <span>Edit on GitHub</span>
 					</a>{/if}
 				<a

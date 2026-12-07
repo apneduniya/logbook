@@ -34,7 +34,3 @@ export const EDITOR_GUIDES: EditorGuide[] = Object.entries(sourceModules)
 		};
 	})
 	.sort((a, b) => a.title.localeCompare(b.title));
-
-export function editorGuidePath(slug: string): string {
-	return `/docs/editors/${encodeURIComponent(slug)}`;
-}
