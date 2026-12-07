@@ -299,12 +299,14 @@ export class Api {
 
 	// The submitter's own submissions
 
-	async mySubmissions(signal?: AbortSignal): Promise<SubmissionSummary[]> {
+	/** @param keepSession see #call: a 401 is the caller's to handle. */
+	async mySubmissions(signal?: AbortSignal, keepSession = false): Promise<SubmissionSummary[]> {
 		const r = await this.#call<{ submissions: SubmissionSummary[] }>(
 			'GET',
 			'/api/v1/me/submissions',
 			undefined,
-			signal
+			signal,
+			keepSession
 		);
 		return r.submissions;
 	}
