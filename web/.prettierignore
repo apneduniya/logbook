@@ -7,3 +7,6 @@ bun.lockb
 
 # Miscellaneous
 /static/
+
+# Hackatime's editor guides, kept close to upstream (src/lib/docs/hackatime/README.md)
+/src/lib/docs/hackatime/

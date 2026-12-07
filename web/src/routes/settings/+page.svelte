@@ -146,7 +146,8 @@
 <div class="stack">
 	<Panel title="Appearance" meta="Saved on this browser">
 		<p class="mute max-w-[64ch]">
-			Choose a palette and how it appears. System follows this device; Light and Dark stay fixed even if you use Logbook on another operating system.
+			Choose a palette and how it appears. System follows this device; Light and Dark stay fixed
+			even if you use Logbook on another operating system.
 		</p>
 		<div class="mode-picker" role="group" aria-label="Appearance mode">
 			{#each [{ id: 'system', label: 'System' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }] as mode (mode.id)}
@@ -155,7 +156,9 @@
 					class:chosen={selectedMode === mode.id}
 					aria-pressed={selectedMode === mode.id}
 					onclick={() => previewMode(mode.id as AppearanceMode)}
-				>{mode.label}</button>
+				>
+					{mode.label}
+				</button>
 			{/each}
 		</div>
 		{#each ['T3', 'Hackatime'] as group (group)}
@@ -194,7 +197,10 @@
 			<span>Slack ID</span>
 			<div class="grid gap-1.5">
 				<code class="mono">{app.user?.slack_id || 'Not shared by Hack Club Auth'}</code>
-				<span class="hint">Private to your account. Enable the slack_id scope in your Hack Club Auth app, then sign in again if it is missing.</span>
+				<span class="hint">
+					Private to your account. Enable the slack_id scope in your Hack Club Auth app, then sign
+					in again if it is missing.
+				</span>
 			</div>
 		</div>
 		<form class="form" onsubmit={saveProfile}>
@@ -458,7 +464,9 @@
 		text-align: left;
 		font: inherit;
 		cursor: pointer;
-		transition: border-color 120ms ease, background-color 120ms ease;
+		transition:
+			border-color 120ms ease,
+			background-color 120ms ease;
 	}
 	.theme-option.chosen {
 		border-color: var(--color-accent);

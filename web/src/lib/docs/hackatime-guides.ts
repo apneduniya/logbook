@@ -18,7 +18,7 @@ function titleFrom(markdown: string, slug: string): string {
 	return slug
 		.replace(/\+/g, ' plus ')
 		.split('-')
-		.map((part) => part ? part[0].toUpperCase() + part.slice(1) : '')
+		.map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ''))
 		.join(' ');
 }
 
@@ -38,4 +38,3 @@ export const EDITOR_GUIDES: EditorGuide[] = Object.entries(sourceModules)
 export function editorGuidePath(slug: string): string {
 	return `/docs/editors/${encodeURIComponent(slug)}`;
 }
-

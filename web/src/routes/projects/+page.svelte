@@ -56,7 +56,9 @@
 				name={p.name}
 				note={note(p)}
 				keyboard={duration(p.total_seconds)}
-				counted={p.credited_seconds === null ? '—' : duration(p.credited_seconds + (p.ai_seconds ?? 0))}
+				counted={p.credited_seconds === null
+					? '—'
+					: duration(p.credited_seconds + (p.ai_seconds ?? 0))}
 				live={!!p.last_activity && app.now - Date.parse(p.last_activity) < LIVE_MS}
 			/>
 		{:else}
@@ -70,7 +72,8 @@
 	<p class="px-3.5 py-3">
 		<span class="lbl">{shown.length} of {data.projects.length}.</span>
 		<span class="hint">
-			Tracked combines human time credited by the agent and AI-only time; keyboard is raw editor time.
+			Tracked combines human time credited by the agent and AI-only time; keyboard is raw editor
+			time.
 		</span>
 	</p>
 </Panel>
@@ -91,14 +94,22 @@
 		gap: 12px;
 		padding: 14px;
 	}
-	.empty-state { grid-column: 1 / -1; padding: 5px 2px; }
+	.empty-state {
+		grid-column: 1 / -1;
+		padding: 5px 2px;
+	}
 	input[type='checkbox'] {
 		accent-color: var(--color-ink);
 	}
 	@media (max-width: 1050px) {
-		.project-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.project-cards {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 	@media (max-width: 640px) {
-		.project-cards { grid-template-columns: 1fr; padding: 10px; }
+		.project-cards {
+			grid-template-columns: 1fr;
+			padding: 10px;
+		}
 	}
 </style>

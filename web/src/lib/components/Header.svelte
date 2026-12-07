@@ -10,7 +10,9 @@
 	const user = $derived(app.user!);
 	const avatarUrl = $derived(
 		user.avatar_url ||
-		(user.slack_id ? `https://cachet.dunkirk.sh/users/${encodeURIComponent(user.slack_id)}/r` : '')
+			(user.slack_id
+				? `https://cachet.dunkirk.sh/users/${encodeURIComponent(user.slack_id)}/r`
+				: '')
 	);
 	let failedAvatarUrl = $state('');
 	const profileHref = $derived(
@@ -135,11 +137,29 @@
 		color: var(--color-ink);
 		text-decoration: none;
 	}
-	.user-card:hover { background: var(--color-surface-raised); }
-	.avatar { width: 40px; height: 40px; flex: none; border-radius: 50%; object-fit: cover; }
-	.username { overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-	.tabs { display: grid; gap: 5px; }
-	.tab, .logout {
+	.user-card:hover {
+		background: var(--color-surface-raised);
+	}
+	.avatar {
+		width: 40px;
+		height: 40px;
+		flex: none;
+		border-radius: 50%;
+		object-fit: cover;
+	}
+	.username {
+		overflow: hidden;
+		font-size: 14px;
+		font-weight: 700;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.tabs {
+		display: grid;
+		gap: 5px;
+	}
+	.tab,
+	.logout {
 		display: flex;
 		align-items: center;
 		gap: 11px;
@@ -151,23 +171,82 @@
 		font-size: 14px;
 		font-weight: 570;
 		text-decoration: none;
-		transition: background 140ms ease-out, color 140ms ease-out;
+		transition:
+			background 140ms ease-out,
+			color 140ms ease-out;
 	}
-	.tab:not([aria-current]):hover, .logout:hover:not(:disabled) { background: var(--color-surface-raised); color: var(--color-ink); }
-	.tab[aria-current] { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-contrast); }
-	.nav-icon { display: inline-grid; width: 20px; flex: none; place-items: center; font-size: 17px; }
-	.account { display: grid; gap: 10px; margin-top: auto; padding: 13px 2px 0; border-top: 1px solid var(--color-rule); }
-	.agent-status { min-height: 17px; padding: 0 8px; }
-	.logout { width: 100%; background: none; text-align: left; cursor: pointer; }
-	.logout:disabled { cursor: progress; opacity: .6; }
-	.err { padding: 0 8px; color: var(--color-accent-strong); }
+	.tab:not([aria-current]):hover,
+	.logout:hover:not(:disabled) {
+		background: var(--color-surface-raised);
+		color: var(--color-ink);
+	}
+	.tab[aria-current] {
+		background: var(--color-accent);
+		border-color: var(--color-accent);
+		color: var(--color-accent-contrast);
+	}
+	.nav-icon {
+		display: inline-grid;
+		width: 20px;
+		flex: none;
+		place-items: center;
+		font-size: 17px;
+	}
+	.account {
+		display: grid;
+		gap: 10px;
+		margin-top: auto;
+		padding: 13px 2px 0;
+		border-top: 1px solid var(--color-rule);
+	}
+	.agent-status {
+		min-height: 17px;
+		padding: 0 8px;
+	}
+	.logout {
+		width: 100%;
+		background: none;
+		text-align: left;
+		cursor: pointer;
+	}
+	.logout:disabled {
+		cursor: progress;
+		opacity: 0.6;
+	}
+	.err {
+		padding: 0 8px;
+		color: var(--color-accent-strong);
+	}
 	@media (max-width: 900px) {
-		.hdr { align-items: center; padding-inline: 9px; }
-		.user-card { justify-content: center; width: 100%; min-height: 58px; margin-bottom: 16px; padding: 0; }
-		.username, .nav-text, .agent-status, .logout span:not(.nav-icon) { display: none; }
-		.tabs { width: 100%; }
-		.tab, .logout { justify-content: center; padding-inline: 0; }
-		.account { width: 100%; justify-items: center; }
+		.hdr {
+			align-items: center;
+			padding-inline: 9px;
+		}
+		.user-card {
+			justify-content: center;
+			width: 100%;
+			min-height: 58px;
+			margin-bottom: 16px;
+			padding: 0;
+		}
+		.username,
+		.nav-text,
+		.agent-status,
+		.logout span:not(.nav-icon) {
+			display: none;
+		}
+		.tabs {
+			width: 100%;
+		}
+		.tab,
+		.logout {
+			justify-content: center;
+			padding-inline: 0;
+		}
+		.account {
+			width: 100%;
+			justify-items: center;
+		}
 	}
 	@media (max-width: 680px) {
 		.hdr {
@@ -177,15 +256,59 @@
 			border-right: 0;
 			border-bottom: 1px solid var(--color-rule);
 		}
-		.user-card { justify-content: flex-start; width: auto; min-height: 40px; margin: 0; padding: 0; border: 0; }
-		.username { display: inline; }
-		.tabs { display: flex; order: 3; gap: 4px; width: 100%; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
-		.tabs::-webkit-scrollbar { display: none; }
-		.tab { flex: 0 0 auto; justify-content: flex-start; gap: 7px; min-height: 36px; padding: 0 10px; }
-		.nav-text { display: inline; font-size: 12px; }
-		.nav-icon { width: auto; font-size: 14px; }
-		.account { position: absolute; top: 8px; right: 12px; width: auto; margin: 0; padding: 0; border: 0; }
-		.logout { min-height: 36px; padding: 4px 8px; }
-		.logout span:not(.nav-icon) { display: inline; }
+		.user-card {
+			justify-content: flex-start;
+			width: auto;
+			min-height: 40px;
+			margin: 0;
+			padding: 0;
+			border: 0;
+		}
+		.username {
+			display: inline;
+		}
+		.tabs {
+			display: flex;
+			order: 3;
+			gap: 4px;
+			width: 100%;
+			margin-top: 8px;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		.tabs::-webkit-scrollbar {
+			display: none;
+		}
+		.tab {
+			flex: 0 0 auto;
+			justify-content: flex-start;
+			gap: 7px;
+			min-height: 36px;
+			padding: 0 10px;
+		}
+		.nav-text {
+			display: inline;
+			font-size: 12px;
+		}
+		.nav-icon {
+			width: auto;
+			font-size: 14px;
+		}
+		.account {
+			position: absolute;
+			top: 8px;
+			right: 12px;
+			width: auto;
+			margin: 0;
+			padding: 0;
+			border: 0;
+		}
+		.logout {
+			min-height: 36px;
+			padding: 4px 8px;
+		}
+		.logout span:not(.nav-icon) {
+			display: inline;
+		}
 	}
 </style>

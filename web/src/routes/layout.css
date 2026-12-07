@@ -89,7 +89,9 @@
 		scrollbar-width: none;
 		-ms-overflow-style: none;
 	}
-	html::-webkit-scrollbar { display: none; }
+	html::-webkit-scrollbar {
+		display: none;
+	}
 	body {
 		min-height: 100dvh;
 	}
@@ -286,8 +288,8 @@
 }
 .wrap.authenticated .btn:hover:not(:disabled) {
 	border-color: var(--color-accent);
-		background: var(--color-surface-raised);
-		color: var(--color-ink);
+	background: var(--color-surface-raised);
+	color: var(--color-ink);
 }
 .wrap.authenticated .field {
 	min-height: 38px;
