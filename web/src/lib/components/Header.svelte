@@ -220,14 +220,17 @@
 	@media (max-width: 720px) {
 		.hdr {
 			position: sticky;
+			align-items: flex-start;
 			height: auto;
 			padding: 8px 12px;
 			border-right: 0;
 			border-bottom: 1px solid var(--color-rule);
 		}
+		/* Left, and clear of Logout on the right, however long the name. */
 		.user-card {
 			justify-content: flex-start;
 			width: auto;
+			max-width: calc(100% - 120px);
 			min-height: 40px;
 			margin: 0;
 			padding: 0;
