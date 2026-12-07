@@ -1,6 +1,8 @@
 package autostart
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -135,14 +137,6 @@ func TestLaunchd(t *testing.T) {
 	r.fail = nil
 
 	r.calls = nil
-	if err := l.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(r.calls, []string{"launchctl kickstart -k gui/501/dev.boogles.logbook"}) {
-		t.Fatalf("Start ran %q", r.calls)
-	}
-
-	r.calls = nil
 	if err := l.Uninstall(); err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +148,94 @@ func TestLaunchd(t *testing.T) {
 	}
 	if ok, _ := l.Installed(); ok {
 		t.Fatal("plist still present")
+	}
+}
+
+// Start after Install, as `logbook install` runs them. A job Install has
+// just loaded is already running the new binary (RunAtLoad): restarting it
+// at once made launchd wait out ThrottleInterval, longer than the command
+// timeout, and v0.2.0's install failed and rolled back on macOS. Only a
+// job that was already loaded and unchanged is restarted, with a timeout
+// longer than ThrottleInterval.
+func TestLaunchdStartAfterInstall(t *testing.T) {
+	const svc = "gui/501/dev.boogles.logbook"
+	tests := []struct {
+		name string
+		// loaded: launchctl print finds the job; samePlist: the plist on
+		// disk is the one Install writes.
+		loaded, samePlist bool
+		wantStart         []string
+	}{
+		{"fresh install", false, false, nil},
+		{"plist written but not loaded", false, true, nil},
+		{"loaded with a changed plist", true, false, nil},
+		{"loaded and unchanged (upgrade in place)", true, true, []string{"launchctl kickstart -k " + svc}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &fakeRunner{}
+			l := NewLaunchd(t.TempDir(), t.TempDir(), 501, r)
+			l.sleep = func(time.Duration) {}
+			if tt.samePlist {
+				if err := os.MkdirAll(filepath.Dir(l.Path()), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(l.Path(), LaunchdPlist("/bin/logbook", l.logPath), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			loaded := tt.loaded
+			r.fn = func(c string) error {
+				switch {
+				case strings.HasPrefix(c, "launchctl print") && !loaded:
+					return errFake
+				case strings.HasPrefix(c, "launchctl bootout"):
+					loaded = false
+				case strings.HasPrefix(c, "launchctl bootstrap"):
+					loaded = true
+				}
+				return nil
+			}
+			if err := l.Install("/bin/logbook"); err != nil {
+				t.Fatal(err)
+			}
+			r.calls, r.timeouts = nil, nil
+			if err := l.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(r.calls, tt.wantStart) {
+				t.Fatalf("Start ran %q, want %q", r.calls, tt.wantStart)
+			}
+			for _, d := range r.timeouts {
+				if d <= launchdThrottle*time.Second {
+					t.Fatalf("kickstart timeout %s, want more than ThrottleInterval (%d s)", d, launchdThrottle)
+				}
+			}
+		})
+	}
+}
+
+// A failed kickstart is reported, so install rolls back.
+func TestLaunchdStartFailure(t *testing.T) {
+	r := &fakeRunner{fail: map[string]error{"launchctl kickstart": errFake}}
+	l := NewLaunchd(t.TempDir(), t.TempDir(), 501, r)
+	if err := l.Start(); !errors.Is(err, errFake) {
+		t.Fatalf("Start() = %v, want the kickstart error", err)
+	}
+}
+
+func TestWithDefaultTimeout(t *testing.T) {
+	ctx, cancel := withDefaultTimeout(context.Background())
+	defer cancel()
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) > commandTimeout {
+		t.Fatalf("no deadline given: deadline %v, %v; want commandTimeout", d, ok)
+	}
+	long, cancelLong := context.WithTimeout(context.Background(), kickstartTimeout)
+	defer cancelLong()
+	ctx, cancel = withDefaultTimeout(long)
+	defer cancel()
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) <= commandTimeout {
+		t.Fatalf("a longer deadline was cut to %v", time.Until(d))
 	}
 }
 
