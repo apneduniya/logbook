@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
@@ -29,7 +28,6 @@ type Querier interface {
 	ProjectsSettingsList(ctx context.Context, userID uuid.UUID) ([]db.Project, error)
 	ProjectsSettingsGet(ctx context.Context, arg db.ProjectsSettingsGetParams) (db.Project, error)
 	ProjectsCreditedTotals(ctx context.Context, arg db.ProjectsCreditedTotalsParams) ([]db.ProjectsCreditedTotalsRow, error)
-	ProjectsAllSourceTotals(ctx context.Context, userID uuid.UUID) ([]db.ProjectsAllSourceTotalsRow, error)
 	StatsUserHasDevices(ctx context.Context, userID uuid.UUID) (bool, error)
 }
 
@@ -68,9 +66,12 @@ type Project struct {
 	Name string `json:"name"`
 	// TotalSeconds is raw (heartbeat) time labelled "you".
 	TotalSeconds int64 `json:"total_seconds"`
-	// These raw seconds split activity by its heartbeat source.
-	HackatimeSeconds *int64 `json:"hackatime_seconds,omitempty"`
-	LogbookSeconds   *int64 `json:"logbook_seconds,omitempty"`
+	// HackatimeSeconds is the part of TotalSeconds in imported minutes, which
+	// only heartbeats from the Hackatime import reach into (see package
+	// ingest/rollup). LogbookSeconds is the rest: minutes that a heartbeat
+	// Logbook received itself reaches into. They add up to TotalSeconds.
+	HackatimeSeconds int64 `json:"hackatime_seconds"`
+	LogbookSeconds   int64 `json:"logbook_seconds"`
 	// CreditedSeconds is human time credited by the agent, capped at 60 s per
 	// minute across devices (ADR 0014); null when the user has never registered a device.
 	CreditedSeconds *int64 `json:"credited_seconds"`
@@ -115,15 +116,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) ([]Project, error)
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.st.ProjectsAllSourceTotals(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("querying project source totals: %w", err)
-	}
-	perProject := make([]db.ProjectsSourceTotalsRow, len(sources))
-	for i, source := range sources {
-		perProject[i] = db.ProjectsSourceTotalsRow(source)
-	}
-	return merge(totals, settings, credited, perProject), nil
+	return merge(totals, settings, credited), nil
 }
 
 // credited returns the user's credited totals per project, or nil when the
@@ -146,19 +139,6 @@ func (s *Service) credited(ctx context.Context, userID uuid.UUID, project pgtype
 	return rows, nil
 }
 
-func (s *Service) sourceTotals(ctx context.Context, userID uuid.UUID, project string) ([]db.ProjectsSourceTotalsRow, error) {
-	var rows []db.ProjectsSourceTotalsRow
-	err := s.st.InTx(ctx, func(q *db.Queries) error {
-		var err error
-		rows, err = q.ProjectsSourceTotals(ctx, db.ProjectsSourceTotalsParams{UserID: userID, Project: project})
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reading heartbeat source totals: %w", err)
-	}
-	return rows, nil
-}
-
 // Get returns one of the user's projects or ErrNotFound.
 func (s *Service) Get(ctx context.Context, userID uuid.UUID, name string) (Project, error) {
 	totals, err := s.st.ProjectsMinuteTotals(ctx, db.ProjectsMinuteTotalsParams{
@@ -175,15 +155,11 @@ func (s *Service) Get(ctx context.Context, userID uuid.UUID, name string) (Proje
 	case !store.IsNotFound(err):
 		return Project{}, fmt.Errorf("reading project settings: %w", err)
 	}
-	sources, err := s.sourceTotals(ctx, userID, name)
-	if err != nil {
-		return Project{}, fmt.Errorf("querying project source totals: %w", err)
-	}
 	credited, err := s.credited(ctx, userID, pgtype.Text{String: name, Valid: true})
 	if err != nil {
 		return Project{}, err
 	}
-	ps := merge(totals, settings, credited, sources)
+	ps := merge(totals, settings, credited)
 	if len(ps) == 0 {
 		return Project{}, ErrNotFound
 	}
@@ -287,15 +263,8 @@ func optBool(b *bool) pgtype.Bool {
 // merge joins per-language totals, settings rows and credited totals into
 // sorted projects. A nil credited means the user has no device, so
 // CreditedSeconds stays null; otherwise every project gets a value.
-func merge(totals []db.ProjectsMinuteTotalsRow, settings []db.Project, credited []db.ProjectsCreditedTotalsRow, sources []db.ProjectsSourceTotalsRow) []Project {
+func merge(totals []db.ProjectsMinuteTotalsRow, settings []db.Project, credited []db.ProjectsCreditedTotalsRow) []Project {
 	byName := map[string]*Project{}
-	var importedByName map[string]float64
-	if sources != nil {
-		importedByName = make(map[string]float64, len(sources))
-		for _, source := range sources {
-			importedByName[source.Project] = source.ImportedFraction
-		}
-	}
 	get := func(name string) *Project {
 		p, ok := byName[name]
 		if !ok {
@@ -307,6 +276,7 @@ func merge(totals []db.ProjectsMinuteTotalsRow, settings []db.Project, credited 
 	for _, t := range totals {
 		p := get(t.Project)
 		p.TotalSeconds += t.Seconds
+		p.HackatimeSeconds += t.ImportedSeconds
 		if t.Seconds > 0 {
 			p.Languages = append(p.Languages, Language{Name: t.Language, Seconds: t.Seconds})
 		}
@@ -329,12 +299,7 @@ func merge(totals []db.ProjectsMinuteTotalsRow, settings []db.Project, credited 
 	}
 	out := make([]Project, 0, len(byName))
 	for _, p := range byName {
-		if importedByName != nil {
-			fraction := max(0, min(1, importedByName[p.Name]))
-			imported := int64(math.Round(float64(p.TotalSeconds) * fraction))
-			tracked := p.TotalSeconds - imported
-			p.HackatimeSeconds, p.LogbookSeconds = &imported, &tracked
-		}
+		p.LogbookSeconds = p.TotalSeconds - p.HackatimeSeconds
 		if credited != nil && p.CreditedSeconds == nil {
 			p.CreditedSeconds = new(int64)
 		}

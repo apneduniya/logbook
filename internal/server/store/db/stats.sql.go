@@ -265,55 +265,6 @@ func (q *Queries) ProfileUpdate(ctx context.Context, arg ProfileUpdateParams) (P
 	return i, err
 }
 
-const projectsAllSourceTotals = `-- name: ProjectsAllSourceTotals :many
-WITH ordered AS (
-    SELECT (CASE WHEN project = '' THEN 'Unknown' ELSE project END)::text AS project, source, time,
-           lag(time) OVER (ORDER BY time, fields_hash) AS previous_time
-    FROM heartbeats
-    WHERE user_id = $1::uuid
-), intervals AS (
-    SELECT project, source,
-           extract(epoch FROM time -
-               greatest(previous_time, time - interval '2 minutes')) AS seconds
-    FROM ordered
-    WHERE previous_time IS NOT NULL
-      AND time > previous_time
-)
-SELECT project,
-       coalesce(sum(seconds) FILTER (WHERE source = 'import') / nullif(sum(seconds), 0), 0)::float8
-           AS imported_fraction
-FROM intervals
-GROUP BY project
-`
-
-type ProjectsAllSourceTotalsRow struct {
-	Project          string
-	ImportedFraction float64
-}
-
-// The same source split for every project in one pass, for the dashboard's
-// project list. Previous heartbeat is global to the user, matching the
-// per-project query above.
-func (q *Queries) ProjectsAllSourceTotals(ctx context.Context, userID uuid.UUID) ([]ProjectsAllSourceTotalsRow, error) {
-	rows, err := q.db.Query(ctx, projectsAllSourceTotals, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ProjectsAllSourceTotalsRow{}
-	for rows.Next() {
-		var i ProjectsAllSourceTotalsRow
-		if err := rows.Scan(&i.Project, &i.ImportedFraction); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const projectsCreditedTotals = `-- name: ProjectsCreditedTotals :many
 WITH human AS (
     SELECT v.project, coalesce(sum(v.seconds), 0)::bigint AS seconds,
@@ -386,6 +337,7 @@ func (q *Queries) ProjectsCreditedTotals(ctx context.Context, arg ProjectsCredit
 const projectsMinuteTotals = `-- name: ProjectsMinuteTotals :many
 SELECT project, language,
        coalesce(sum(seconds) FILTER (WHERE label = 'you'), 0)::bigint AS seconds,
+       coalesce(sum(seconds) FILTER (WHERE label = 'you' AND imported), 0)::bigint AS imported_seconds,
        max(minute)::timestamptz AS last_minute
 FROM user_minutes
 WHERE user_id = $1
@@ -399,13 +351,16 @@ type ProjectsMinuteTotalsParams struct {
 }
 
 type ProjectsMinuteTotalsRow struct {
-	Project    string
-	Language   string
-	Seconds    int64
-	LastMinute time.Time
+	Project         string
+	Language        string
+	Seconds         int64
+	ImportedSeconds int64
+	LastMinute      time.Time
 }
 
-// Per (project, language): credited seconds and last activity of any label.
+// Per (project, language): raw seconds, the part of them in imported minutes
+// (only heartbeats from the Hackatime import reach into them), and the last
+// minute of any label.
 func (q *Queries) ProjectsMinuteTotals(ctx context.Context, arg ProjectsMinuteTotalsParams) ([]ProjectsMinuteTotalsRow, error) {
 	rows, err := q.db.Query(ctx, projectsMinuteTotals, arg.UserID, arg.Project)
 	if err != nil {
@@ -419,6 +374,7 @@ func (q *Queries) ProjectsMinuteTotals(ctx context.Context, arg ProjectsMinuteTo
 			&i.Project,
 			&i.Language,
 			&i.Seconds,
+			&i.ImportedSeconds,
 			&i.LastMinute,
 		); err != nil {
 			return nil, err
@@ -578,65 +534,6 @@ func (q *Queries) ProjectsSettingsUpsert(ctx context.Context, arg ProjectsSettin
 		&i.UpdatedAt,
 	)
 	return i, err
-}
-
-const projectsSourceTotals = `-- name: ProjectsSourceTotals :many
-WITH intervals AS (
-    SELECT (CASE WHEN heartbeat.project = '' THEN 'Unknown' ELSE heartbeat.project END)::text AS project,
-           heartbeat.source,
-           extract(epoch FROM heartbeat.time -
-               greatest(previous.time, heartbeat.time - interval '2 minutes')) AS seconds
-    FROM heartbeats AS heartbeat
-    CROSS JOIN LATERAL (
-        SELECT prior.time
-        FROM heartbeats AS prior
-        WHERE prior.user_id = heartbeat.user_id
-          AND (prior.time, prior.fields_hash) < (heartbeat.time, heartbeat.fields_hash)
-        ORDER BY prior.time DESC, prior.fields_hash DESC
-        LIMIT 1
-    ) AS previous
-    WHERE heartbeat.user_id = $1::uuid
-      AND (CASE WHEN heartbeat.project = '' THEN 'Unknown' ELSE heartbeat.project END) = $2::text
-      AND heartbeat.time > previous.time
-)
-SELECT project,
-       coalesce(sum(seconds) FILTER (WHERE source = 'import') / nullif(sum(seconds), 0), 0)::float8
-           AS imported_fraction
-FROM intervals
-GROUP BY project
-`
-
-type ProjectsSourceTotalsParams struct {
-	UserID  uuid.UUID
-	Project string
-}
-
-type ProjectsSourceTotalsRow struct {
-	Project          string
-	ImportedFraction float64
-}
-
-// Compute the imported share of a project's raw activity. The project page
-// applies this ratio to the minute-capped total so source amounts still add
-// up exactly when several projects overlap a minute's 60-second cap.
-func (q *Queries) ProjectsSourceTotals(ctx context.Context, arg ProjectsSourceTotalsParams) ([]ProjectsSourceTotalsRow, error) {
-	rows, err := q.db.Query(ctx, projectsSourceTotals, arg.UserID, arg.Project)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ProjectsSourceTotalsRow{}
-	for rows.Next() {
-		var i ProjectsSourceTotalsRow
-		if err := rows.Scan(&i.Project, &i.ImportedFraction); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const statsBreakdown = `-- name: StatsBreakdown :many
