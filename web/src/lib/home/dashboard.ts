@@ -47,6 +47,34 @@ export function osName(name: string): string {
 	);
 }
 
+/**
+ * The time a summary counts, each minute once: counted time (credited by
+ * the agent) plus the minutes the agent worked alone. Without a device ever
+ * (credited fields null), time at the keyboard. Cut minutes keep their
+ * label but count 0, so this reads credited_seconds, not the labels.
+ */
+export function trackedSeconds(s: Summary): number {
+	if (s.credited_seconds === null || s.credited_labels === null) return s.total_seconds;
+	return s.credited_seconds + s.credited_labels.agent;
+}
+
+/**
+ * Imported Hackatime history to add on All Time: the project list's
+ * hackatime_seconds, which count only minutes that Hackatime's heartbeats
+ * alone reach, so a minute Logbook tracked is never added again. Without a
+ * device, keyboard time already includes the import, and other ranges have
+ * no imported figure from the API, so both add 0.
+ */
+export function importedSeconds(range: Range, s: Summary, projects: Project[]): number {
+	if (range !== 'all' || s.credited_seconds === null) return 0;
+	return projects.reduce((sum, p) => sum + (p.hackatime_seconds ?? 0), 0);
+}
+
+/** "Total time": tracked time plus, on All Time, imported Hackatime history. */
+export function totalSeconds(range: Range, s: Summary, projects: Project[]): number {
+	return trackedSeconds(s) + importedSeconds(range, s, projects);
+}
+
 /** A project's tracked time: counted (or at the keyboard, without a device) plus agent alone. */
 export function projectSeconds(p: SummaryProject): number {
 	return (p.credited_seconds ?? p.seconds) + p.ai_seconds;

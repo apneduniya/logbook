@@ -9,7 +9,14 @@
 	import { app } from '#lib/app.svelte.ts';
 	import { duration, rangeLabel } from '#lib/format.ts';
 	import type { Project, Range, Summary, Today } from '#lib/types.ts';
-	import { editorTotals, osName, todayIntro, type Week } from './dashboard.ts';
+	import {
+		editorTotals,
+		osName,
+		todayIntro,
+		totalSeconds,
+		trackedSeconds,
+		type Week
+	} from './dashboard.ts';
 	import { rangeSearch } from './range.ts';
 	import CodingRhythm from './CodingRhythm.svelte';
 	import DashPanel from './DashPanel.svelte';
@@ -49,17 +56,8 @@
 	});
 
 	const editors = $derived(editorTotals(summary.editors));
-	const summaryLabels = $derived(summary.credited_labels ?? summary.labels);
-	const todayLabels = $derived(today.credited_labels ?? today.labels);
-	const importedTime = $derived(
-		range === 'all' && summary.credited_labels !== null
-			? projects.reduce((sum, project) => sum + (project.hackatime_seconds ?? 0), 0)
-			: 0
-	);
-	const totalTime = $derived(summaryLabels.you + summaryLabels.agent + importedTime);
-	const intro = $derived(
-		todayIntro(todayLabels.you + todayLabels.agent, today.languages, today.editors)
-	);
+	const totalTime = $derived(totalSeconds(range, summary, projects));
+	const intro = $derived(todayIntro(trackedSeconds(today), today.languages, today.editors));
 	const dateMeta = $derived(rangeLabel(summary.start, summary.end));
 
 	function changeRange(selected: Range) {
