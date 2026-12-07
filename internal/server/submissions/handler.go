@@ -27,7 +27,11 @@ const (
 	decisionBurst = 30
 	// Program API reads per token: a burst of 600, refilled at 600 a
 	// minute (ADR 0021).
-	programBurst   = 600
+	programBurst = 600
+	// Submitter checks per member and per program app (not per token,
+	// which an app can mint at will): a burst of 120, refilled at 120 an
+	// hour (ADR 0023).
+	checkBurst     = 120
 	limiterMaxKeys = 10_000
 	limiterIdleTTL = time.Hour
 )
@@ -57,6 +61,9 @@ type Handler struct {
 	uploads *uploadGate
 
 	uploadLimit, planLimit, reviewLimit, decisionLimit, programLimit httpapi.Middleware
+	// checkLimit is shared by both submitter-check routes; their keys
+	// ("user:", "app:") don't overlap.
+	checkLimit *httpapi.RateLimiter
 }
 
 // NewHandler returns a Handler.
@@ -71,6 +78,7 @@ func NewHandler(svc *Service, opts HandlerOptions) *Handler {
 		reviewLimit:   limiter(reviewBurst, time.Minute).Middleware(opts.ClientKey),
 		decisionLimit: limiter(decisionBurst, time.Minute).Middleware(httpapi.UserKey),
 		programLimit:  limiter(programBurst, time.Minute).Middleware(httpapi.OAuthTokenKey),
+		checkLimit:    limiter(checkBurst, time.Hour),
 	}
 }
 
@@ -96,6 +104,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/me/apps/{id}/submissions", httpapi.Chain(httpapi.Handle(h.ofApp), noStore, o.RequireSession))
 	mux.Handle("GET /api/v1/submissions", httpapi.Chain(httpapi.Handle(h.ofProgram), noStore, o.RequireSubmissionsScope, h.programLimit))
 	mux.Handle("GET /api/v1/submissions/{id}", httpapi.Chain(httpapi.Handle(h.ofProgramOne), noStore, o.RequireSubmissionsScope, h.programLimit))
+
+	// The submitter check (ADR 0023): a program member, by review link, or
+	// the program's own client token, by id, asks whether a submission is
+	// a given account's and hears only match or no match.
+	mux.Handle("POST /api/v1/review/{token}/submitter-check", httpapi.Chain(httpapi.Handle(h.checkSubmitterByToken),
+		reviewHeaders, o.RequireSession, h.checkLimit.Middleware(httpapi.UserKey)))
+	mux.Handle("POST /api/v1/submissions/{id}/submitter-check", httpapi.Chain(httpapi.Handle(h.checkSubmitterOfProgram),
+		noStore, o.RequireSubmissionsScope, h.checkLimit.Middleware(appKey)))
 }
 
 // noStore keeps responses that carry review links out of caches.
@@ -420,6 +436,54 @@ func (h *Handler) ofProgramOne(w http.ResponseWriter, r *http.Request) error {
 		Packet any `json:"packet"`
 		*History
 	}{Summary: out.Summary, Packet: reviewerPacket(out.Packet), History: out.History})
+	return nil
+}
+
+// appKey keys the submitter check's limit on the program app of the
+// request's client-credentials token: an app can mint new tokens at will,
+// so a per-token budget wouldn't bound it.
+func appKey(r *http.Request) string {
+	if t, ok := httpapi.OAuthTokenFrom(r.Context()); ok {
+		return "app:" + t.AppID.String()
+	}
+	return ""
+}
+
+func (h *Handler) checkSubmitterByToken(w http.ResponseWriter, r *http.Request) error {
+	user, err := currentUser(r)
+	if err != nil {
+		return err
+	}
+	var q SubmitterQuery
+	if err := httpapi.DecodeJSON(w, r, &q); err != nil {
+		return err
+	}
+	match, err := h.svc.CheckSubmitterByToken(r.Context(), user, r.PathValue("token"), q)
+	if err != nil {
+		return mapError(err)
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"match": match})
+	return nil
+}
+
+func (h *Handler) checkSubmitterOfProgram(w http.ResponseWriter, r *http.Request) error {
+	app, err := appOfToken(r)
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r, ErrNotFound)
+	if err != nil {
+		return err
+	}
+	var q SubmitterQuery
+	if err := httpapi.DecodeJSON(w, r, &q); err != nil {
+		return err
+	}
+	match, err := h.svc.CheckSubmitterOfProgram(r.Context(), app, id, q)
+	if err != nil {
+		return mapError(err)
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"match": match})
 	return nil
 }
 

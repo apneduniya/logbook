@@ -612,6 +612,9 @@ type Querier interface {
 	// locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
 	// waits for a decision being recorded, or the decision sees the ban.
 	SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error)
+	// The submitter's username and linked Slack ID ('' when none), for a
+	// program's submitter check (ADR 0023). Never served to reviewers.
+	SubmissionSubmitterNames(ctx context.Context, id uuid.UUID) (SubmissionSubmitterNamesRow, error)
 	// One of the user's devices, revoked or not.
 	SubmissionUserDevice(ctx context.Context, arg SubmissionUserDeviceParams) (SubmissionUserDeviceRow, error)
 	SubmissionWithdraw(ctx context.Context, arg SubmissionWithdrawParams) error

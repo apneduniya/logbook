@@ -318,6 +318,14 @@ ORDER BY d.submission_id, d.decided_at DESC, d.id DESC;
 -- waits for a decision being recorded, or the decision sees the ban.
 SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE;
 
+-- name: SubmissionSubmitterNames :one
+-- The submitter's username and linked Slack ID ('' when none), for a
+-- program's submitter check (ADR 0023). Never served to reviewers.
+SELECT u.username::text AS username, u.slack_id
+FROM submissions s
+JOIN users u ON u.id = s.user_id
+WHERE s.id = $1;
+
 -- name: SubmissionDecisionInsert :one
 INSERT INTO submission_decisions (submission_id, value, approved_seconds, reason, decided_by, decided_at)
 VALUES (sqlc.arg(submission_id), sqlc.arg(value), sqlc.narg(approved_seconds), sqlc.arg(reason),

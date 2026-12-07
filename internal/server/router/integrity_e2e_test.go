@@ -3,6 +3,7 @@ package router_test
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -67,4 +68,35 @@ func TestBannedAccountIsRestricted(t *testing.T) {
 	s.expect(ban, http.StatusOK)
 	s.expect(request{method: http.MethodDelete, target: "/api/v1/session", browser: alice}, http.StatusNoContent)
 	s.expect(request{target: "/api/v1/session", browser: alice}, http.StatusUnauthorized)
+}
+
+// A program asks with its own client-credentials token whether one of its
+// submissions is its applicant's and hears only yes or no; no other
+// credential reaches the check (ADR 0023).
+func TestProgramChecksTheSubmitter(t *testing.T) {
+	s := newServer(t)
+	owner, other, orpheus := s.signIn("fiona"), s.signIn("mallory"), s.signIn("orpheus")
+	terra, rival := s.registerApp(owner, "terra"), s.registerApp(other, "rival")
+	target := "/api/v1/submissions/" + s.seedSubmission(orpheus.id, terra.ID).String() + "/submitter-check"
+	clientToken := func(a app) string {
+		form := url.Values{"grant_type": {"client_credentials"}, "scope": {"submissions"}}
+		return decode[token](t, s.expect(request{method: http.MethodPost, target: "/oauth/token", form: form, basic: a.creds()}, http.StatusOK)).AccessToken
+	}
+	terraTok := clientToken(terra)
+	check := func(rq request, want int) map[string]any {
+		t.Helper()
+		rq.method, rq.target = http.MethodPost, target
+		return decode[map[string]any](t, s.expect(rq, want))
+	}
+	if got := check(request{bearer: terraTok, body: `{"username": "orpheus"}`}, http.StatusOK); got["match"] != true || len(got) != 1 {
+		t.Fatalf("the submitter = %v", got)
+	}
+	if got := check(request{bearer: terraTok, body: `{"username": "fiona"}`}, http.StatusOK); got["match"] != false {
+		t.Fatalf("someone else = %v", got)
+	}
+	userTok := s.exchange(terra, s.authorize(orpheus, terra, "profile read")).AccessToken
+	check(request{bearer: clientToken(rival), body: `{"username": "orpheus"}`}, http.StatusNotFound)
+	check(request{bearer: userTok, body: `{"username": "orpheus"}`}, http.StatusForbidden)
+	check(request{browser: owner, body: `{"username": "orpheus"}`}, http.StatusUnauthorized)
+	check(request{body: `{"username": "orpheus"}`}, http.StatusUnauthorized)
 }

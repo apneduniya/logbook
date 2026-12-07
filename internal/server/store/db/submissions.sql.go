@@ -1395,6 +1395,27 @@ func (q *Queries) SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (
 	return banned, err
 }
 
+const submissionSubmitterNames = `-- name: SubmissionSubmitterNames :one
+SELECT u.username::text AS username, u.slack_id
+FROM submissions s
+JOIN users u ON u.id = s.user_id
+WHERE s.id = $1
+`
+
+type SubmissionSubmitterNamesRow struct {
+	Username string
+	SlackID  string
+}
+
+// The submitter's username and linked Slack ID (” when none), for a
+// program's submitter check (ADR 0023). Never served to reviewers.
+func (q *Queries) SubmissionSubmitterNames(ctx context.Context, id uuid.UUID) (SubmissionSubmitterNamesRow, error) {
+	row := q.db.QueryRow(ctx, submissionSubmitterNames, id)
+	var i SubmissionSubmitterNamesRow
+	err := row.Scan(&i.Username, &i.SlackID)
+	return i, err
+}
+
 const submissionUserDevice = `-- name: SubmissionUserDevice :one
 SELECT id, name, os, public_key FROM devices
 WHERE id = $1 AND user_id = $2
