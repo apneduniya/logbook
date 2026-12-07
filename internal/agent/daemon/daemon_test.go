@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -214,6 +215,11 @@ func TestEndToEndUploadAndMirror(t *testing.T) {
 	s := e.localStatus(t)
 	if !s.DaemonRunning || s.Logbook.Queue.Pending != 0 || s.Hackatime.Queue.Pending != 0 || s.Logbook.Worker.LastSuccess.IsZero() {
 		t.Fatalf("status = %+v", s)
+	}
+	// The web app offers submitting from the page only to an agent that
+	// says it can.
+	if !slices.Equal(s.Capabilities, []string{"browser_submit"}) {
+		t.Fatalf("capabilities = %q", s.Capabilities)
 	}
 	if err := stop(); err != nil {
 		t.Fatalf("stop: %v", err)

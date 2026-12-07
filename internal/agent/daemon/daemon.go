@@ -1,24 +1,19 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/apneduniya/logbook/internal/agent/config"
-	"github.com/apneduniya/logbook/internal/agent/crediting"
-	"github.com/apneduniya/logbook/internal/agent/devicekey"
 	"github.com/apneduniya/logbook/internal/agent/localapi"
 	"github.com/apneduniya/logbook/internal/agent/localdb"
 	"github.com/apneduniya/logbook/internal/agent/localkey"
@@ -26,9 +21,8 @@ import (
 	"github.com/apneduniya/logbook/internal/agent/serverapi"
 	"github.com/apneduniya/logbook/internal/agent/status"
 	"github.com/apneduniya/logbook/internal/agent/statuspage"
-	"github.com/apneduniya/logbook/internal/agent/submit"
 	"github.com/apneduniya/logbook/internal/agent/upload"
-	"github.com/apneduniya/logbook/pkg/replay"
+	"github.com/apneduniya/logbook/internal/agent/websubmit"
 	"github.com/apneduniya/logbook/pkg/wire"
 )
 
@@ -170,19 +164,23 @@ func Run(ctx context.Context, o Options) error {
 			return status.Snapshot{}, err
 		}
 		s.DaemonRunning, s.StartedAt = true, started.UTC()
+		s.Capabilities = []string{localapi.CapabilityBrowserSubmit}
 		s.Logbook.Worker.NextAttempt = workers[0].State().NextAttempt
 		s.Hackatime.Worker.NextAttempt = workers[1].State().NextAttempt
 		s.Crediting.Minutes.NextAttempt = credit.NextAttempt()
 		return s, nil
 	}
 	activeTime := otlp.New(otlp.Options{Store: db, Token: otlpToken(set.Get), Logger: log})
+	// Submissions the web app starts (ADR 0009): each step redeems the
+	// page's grant first.
+	web := websubmit.New(websubmit.Options{
+		Settings: set.Get, Server: serverapi.New(NewSubmitHTTPClient(), o.UserAgent), Log: db,
+	})
 	api := localapi.New(localapi.Options{
 		Settings: set.Get, Store: db, Status: snapshot, Page: page, Client: client,
 		UserAgent: o.UserAgent, Logger: log, MirrorEnabled: upload.MirrorEnabled,
-		Submit: func(ctx context.Context, in localapi.SubmissionRequest, preview bool) (string, error) {
-			return browserSubmit(ctx, in, preview, set.Get(), db, o.UserAgent)
-		},
-		OTLP: activeTime.Handler(),
+		Submitter: web,
+		OTLP:      activeTime.Handler(),
 		OnEnqueue: func() {
 			for _, w := range workers {
 				w.Kick()
@@ -256,63 +254,6 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	return nil
-}
-
-func browserSubmit(ctx context.Context, in localapi.SubmissionRequest, preview bool, cfg config.Config, db *localdb.DB, userAgent string) (string, error) {
-	server := strings.TrimRight(cfg.ServerURL, "/")
-	if cfg.APIKey == "" || server == "" {
-		return "", errors.New("the local agent is not signed in to Logbook")
-	}
-	marks, err := db.Prefix(ctx, "device.")
-	if err != nil {
-		return "", fmt.Errorf("reading this device's registration: %w", err)
-	}
-	switch {
-	case marks[devicekey.KeyRevokedKey] != "":
-		return "", devicekey.ErrRevoked
-	case marks[devicekey.KeyID] == "":
-		return "", errors.New("this device is not registered yet; leave the agent running and try again")
-	case marks[devicekey.KeyServer] != server:
-		return "", fmt.Errorf("this device is registered with %s, not %s; restart the agent to register it", marks[devicekey.KeyServer], server)
-	}
-	deviceID := marks[devicekey.KeyID]
-	var previewPath string
-	request := submit.Request{Project: in.Project, From: in.From, To: in.To, Program: in.Program, Yes: !preview}
-	if preview {
-		f, err := os.CreateTemp("", "logbook-submit-preview-*.json")
-		if err != nil {
-			return "", fmt.Errorf("creating a private preview file: %w", err)
-		}
-		previewPath = f.Name()
-		if err := f.Close(); err != nil {
-			_ = os.Remove(previewPath)
-			return "", fmt.Errorf("closing the private preview file: %w", err)
-		}
-		defer func() { _ = os.Remove(previewPath) }()
-		request.Preview = previewPath
-	}
-	client := NewHTTPClient()
-	client.Timeout = serverapi.UploadTimeout
-	if transport, ok := client.Transport.(*http.Transport); ok {
-		transport.ResponseHeaderTimeout = 5 * time.Minute
-	}
-	var output bytes.Buffer
-	err = submit.Run(ctx, request, submit.Env{
-		Server: serverapi.New(client, userAgent), Target: serverapi.Target{BaseURL: server, APIKey: cfg.APIKey},
-		DeviceID: deviceID, Prove: func(ctx context.Context, keys []replay.Key) (crediting.Proofs, error) {
-			return crediting.BuildProofs(ctx, db, deviceID, keys)
-		}, Out: &output,
-	})
-	if err != nil {
-		return "", err
-	}
-	summary := output.String()
-	if preview {
-		if i := strings.Index(summary, "\nWrote the request body"); i >= 0 {
-			summary = summary[:i]
-		}
-	}
-	return strings.TrimSpace(summary), nil
 }
 
 // otlpToken returns the token Claude Code's OTLP exporter must send, derived
