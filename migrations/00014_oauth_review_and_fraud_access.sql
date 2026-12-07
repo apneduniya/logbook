@@ -31,7 +31,8 @@ CREATE TABLE fraud_squad_applications (
     app_id              uuid NOT NULL REFERENCES oauth_apps (id) ON DELETE CASCADE,
     organization        text NOT NULL CHECK (char_length(organization) BETWEEN 1 AND 120),
     purpose             text NOT NULL CHECK (char_length(purpose) BETWEEN 1 AND 2000),
-    requested_slack_ids text[] NOT NULL CHECK (cardinality(requested_slack_ids) BETWEEN 1 AND 50),
+    -- At most every member of the app: its owner and 50 reviewers.
+    requested_slack_ids text[] NOT NULL CHECK (cardinality(requested_slack_ids) BETWEEN 1 AND 51),
     submitted_by        uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
     status              text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
     decision_note       text NOT NULL DEFAULT '',
