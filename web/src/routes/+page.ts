@@ -1,8 +1,8 @@
 import { page } from '$app/state';
 import { app, ME } from '#lib/app.svelte.ts';
 import { addDays } from '#lib/format.ts';
-import type { Summary } from '#lib/types.ts';
 import { loadFailed } from '#lib/load.ts';
+import { allTimeRanges, mergeSummaries } from '#lib/home/alltime.ts';
 import { parseRange } from '#lib/home/range.ts';
 import type { PageLoad } from './$types';
 
@@ -45,26 +45,15 @@ async function dashboard(url: URL) {
 	const range = parseRange(url.searchParams.get('range'));
 	const today = await api.today();
 	const end = today.end;
-	// The year (365 days) feeds the year grid, the 14-day streak strip and the
-	// previous period's totals; the range summary has the per-range breakdowns.
-	// It also tells a user with no device yet whether they have history to see.
+	// The year (365 days) is the Last year range's summary.
 	const yearStart = addDays(end, -364);
 	const rangeStart = range === '30d' ? addDays(end, -29) : addDays(end, -6);
-	const [year, hackatime] = await Promise.all([
-		api.summary({ start: yearStart, end }),
-		api.hackatime()
-	]);
-
-	const signedInUser = app.session?.user;
-	if (!signedInUser) throw new Error('Your session ended. Sign in again.');
-	const firstSeen = signedInUser.created_at.slice(0, 10);
-	const importStart = hackatime.linked ? hackatime.import?.from_date : undefined;
-	const allTimeStart = importStart && importStart < firstSeen ? importStart : firstSeen;
+	const year = await api.summary({ start: yearStart, end });
 	const rangeRequest =
 		range === 'year'
 			? Promise.resolve(null)
 			: range === 'all'
-				? allTimeSummary(api, allTimeStart, end)
+				? allTimeSummary(api, end, today.timezone)
 				: api.summary({ start: rangeStart, end });
 	const [projects, rangeSummary, projectTimeline] = await Promise.all([
 		api.projects(),
@@ -91,106 +80,10 @@ async function loadProjectTimeline(api: typeof app.api, end: string) {
 	);
 }
 
-// The API caps one summary query at 366 days. All Time is assembled from
-// those bounded responses, retaining the server's exact per-minute totals.
-async function allTimeSummary(api: typeof app.api, first: string, end: string) {
-	const chunks: Promise<Summary>[] = [];
-	for (let start = first; start <= end;) {
-		const candidate = addDays(start, 365);
-		const chunkEnd = candidate < end ? candidate : end;
-		chunks.push(api.summary({ start, end: chunkEnd }));
-		start = addDays(chunkEnd, 1);
-	}
-	const summaries = await Promise.all(chunks);
-	const firstSummary = summaries[0];
-	const lastSummary = summaries[summaries.length - 1];
-	const sumNamed = (key: 'languages' | 'editors' | 'operating_systems' | 'categories') => {
-		const totals = new Map<string, number>();
-		for (const summary of summaries) {
-			for (const item of summary[key])
-				totals.set(item.name, (totals.get(item.name) ?? 0) + item.seconds);
-		}
-		return [...totals.entries()]
-			.map(([name, seconds]) => ({ name, seconds }))
-			.sort((a, b) => b.seconds - a.seconds || a.name.localeCompare(b.name));
-	};
-	const projects = new Map<
-		string,
-		{ seconds: number; credited: number; ai: number; hasCredited: boolean }
-	>();
-	for (const summary of summaries) {
-		for (const item of summary.projects) {
-			const total = projects.get(item.name) ?? {
-				seconds: 0,
-				credited: 0,
-				ai: 0,
-				hasCredited: true
-			};
-			total.seconds += item.seconds;
-			if (item.credited_seconds === null) total.hasCredited = false;
-			else total.credited += item.credited_seconds;
-			total.ai += item.ai_seconds;
-			projects.set(item.name, total);
-		}
-	}
-	const days = summaries.flatMap((summary) => summary.days);
-	const rhythm = new Map<string, number>();
-	for (const summary of summaries) {
-		for (const bucket of summary.coding_rhythm) {
-			const key = `${bucket.weekday}:${bucket.hour}`;
-			rhythm.set(key, (rhythm.get(key) ?? 0) + bucket.seconds);
-		}
-	}
-	const codingRhythm = Array.from({ length: 7 * 24 }, (_, slot) => {
-		const weekday = Math.floor(slot / 24);
-		const hour = slot % 24;
-		return { weekday, hour, seconds: rhythm.get(`${weekday}:${hour}`) ?? 0 };
-	});
-	const creditedSeconds = summaries.every((summary) => summary.credited_seconds !== null)
-		? summaries.reduce((sum, summary) => sum + (summary.credited_seconds ?? 0), 0)
-		: null;
-	const creditedLabels = summaries.every((summary) => summary.credited_labels !== null)
-		? summaries.reduce(
-				(sum, summary) => ({
-					you: sum.you + (summary.credited_labels?.you ?? 0),
-					agent: sum.agent + (summary.credited_labels?.agent ?? 0),
-					idle: sum.idle + (summary.credited_labels?.idle ?? 0)
-				}),
-				{ you: 0, agent: 0, idle: 0 }
-			)
-		: null;
-	const multiDeviceMinutes = summaries.every((summary) => summary.multi_device_minutes !== null)
-		? summaries.reduce((sum, summary) => sum + (summary.multi_device_minutes ?? 0), 0)
-		: null;
-	return {
-		start: firstSummary.start,
-		end: lastSummary.end,
-		timezone: firstSummary.timezone,
-		total_seconds: summaries.reduce((sum, summary) => sum + summary.total_seconds, 0),
-		labels: summaries.reduce(
-			(sum, summary) => ({
-				you: sum.you + summary.labels.you,
-				agent: sum.agent + summary.labels.agent,
-				idle: sum.idle + summary.labels.idle
-			}),
-			{ you: 0, agent: 0, idle: 0 }
-		),
-		credited_seconds: creditedSeconds,
-		credited_labels: creditedLabels,
-		multi_device_minutes: multiDeviceMinutes,
-		projects: [...projects.entries()]
-			.map(([name, value]) => ({
-				name,
-				seconds: value.seconds,
-				credited_seconds: value.hasCredited ? value.credited : null,
-				ai_seconds: value.ai
-			}))
-			.sort((a, b) => b.seconds - a.seconds || a.name.localeCompare(b.name)),
-		languages: sumNamed('languages'),
-		editors: sumNamed('editors'),
-		operating_systems: sumNamed('operating_systems'),
-		categories: sumNamed('categories'),
-		coding_rhythm: codingRhythm,
-		days
-	};
+// All Time: one summary per calendar year since Logbook's history starts
+// (the API caps a summary at 366 days), merged. It starts where the data
+// does, whatever the Hackatime link or the account's creation date say.
+async function allTimeSummary(api: typeof app.api, end: string, timezone: string) {
+	const parts = await Promise.all(allTimeRanges(end).map((r) => api.summary(r)));
+	return mergeSummaries(parts, end, timezone);
 }
