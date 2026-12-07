@@ -12,9 +12,14 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// hcaScopes includes the account fields shown in Settings: email, name and
-// the user's Slack ID. See HCA's /docs/api for the scope list.
-var hcaScopes = []string{"email", "name", "slack_id"}
+// hcaScopes are the account fields sign-in asks for: email, name and the
+// user's Slack ID. See HCA's /docs/api for the scope list. The HCA app must
+// allow slack_id; while it doesn't, sign-in falls back to hcaScopesNoSlack
+// (handler.go, callback).
+var (
+	hcaScopes        = []string{"email", "name", "slack_id"}
+	hcaScopesNoSlack = []string{"email", "name"}
+)
 
 // maxMeBody caps the /api/v1/me response we read.
 const maxMeBody = 64 << 10
@@ -70,9 +75,14 @@ func newHCAClient(cfg HCAConfig, redirectURL string, client *http.Client) *hcaCl
 
 func (c *hcaClient) configured() bool { return c.oauth != nil }
 
-// authURL returns the authorize URL with state and an S256 PKCE challenge.
-func (c *hcaClient) authURL(state, verifier string) string {
-	return c.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
+// authURL returns the authorize URL with state and an S256 PKCE challenge,
+// asking for hcaScopes, or hcaScopesNoSlack when noSlack is set.
+func (c *hcaClient) authURL(state, verifier string, noSlack bool) string {
+	cfg := *c.oauth
+	if noSlack {
+		cfg.Scopes = hcaScopesNoSlack
+	}
+	return cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
 }
 
 // identity exchanges an authorization code and fetches the signed-in identity.

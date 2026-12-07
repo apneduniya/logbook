@@ -53,7 +53,7 @@ LOGBOOK_HCA_CLIENT_ID=<Hack Club Auth client ID>
 LOGBOOK_HCA_CLIENT_SECRET=<Hack Club Auth client secret>
 ```
 
-Set the Hack Club Auth callback URL to `http://localhost:8080/auth/callback`. To enable the maker Admin panel for selected linked Slack IDs, optionally set `LOGBOOK_ADMIN_PANEL_SLACK_IDS` to a comma-separated list. Admin panel access does not grant investigator access; Fraud Squad access requires its own approval and OAuth consent.
+Set the Hack Club Auth callback URL to `http://localhost:8080/auth/callback`, and allow the app the `email`, `name` and `slack_id` scopes. Sign-in asks for all three. Production needs the same: enable `slack_id` on the Hack Club Auth app before deploying a server that asks for it. Until then people still sign in, without a Slack ID ([auth.md](docs/api/auth.md#get-authlogin)). To enable the maker Admin panel for selected linked Slack IDs, optionally set `LOGBOOK_ADMIN_PANEL_SLACK_IDS` to a comma-separated list. Admin panel access does not grant investigator access; Fraud Squad access requires its own approval and OAuth consent.
 
 To import existing Hackatime history, register a Hackatime OAuth app with callback URL `http://localhost:8080/auth/hackatime/callback` and add its credentials to `deploy/.env`:
 

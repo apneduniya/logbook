@@ -2,6 +2,9 @@ package auth_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 )
 
@@ -53,4 +56,61 @@ func TestSlackIDHeldByAnotherAccount(t *testing.T) {
 	}
 	// The holder keeps signing in with it.
 	e.login(fakeIdentity{ID: "ident!a", FirstName: "Ada", SlackID: "U0SHARED001"})
+}
+
+// lastCookie is the last cookie named name the response sets: the one a
+// browser keeps.
+func lastCookie(rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	var out *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == name {
+			out = c
+		}
+	}
+	return out
+}
+
+// When the HCA app doesn't allow the slack_id scope, HCA refuses the
+// sign-in with invalid_scope. Logbook then asks again without it, once, so
+// people can still sign in before the deploy step is done (oauth-8).
+func TestSignInFallsBackWithoutSlackID(t *testing.T) {
+	e := newEnv(t)
+	refuse := func(state string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		return e.do(req{target: "/auth/callback?error=invalid_scope&state=" + url.QueryEscape(state), cookies: []*http.Cookie{cookie}})
+	}
+	retry := func(rec *httptest.ResponseRecorder) (*url.URL, *http.Cookie) {
+		t.Helper()
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil || rec.Code != http.StatusFound || loc.Path != "/oauth/authorize" {
+			t.Fatalf("refused sign-in = %d %q, want a new HCA authorize", rec.Code, rec.Header().Get("Location"))
+		}
+		if got := loc.Query().Get("scope"); got != "email name" {
+			t.Fatalf("retry asks for %q, want email name", got)
+		}
+		c := lastCookie(rec, "logbook_oauth")
+		if c == nil || c.Value == "" || c.MaxAge <= 0 {
+			t.Fatalf("retry state cookie = %+v", c)
+		}
+		return loc, c
+	}
+
+	ap := e.startLogin("/settings")
+	loc, cookie := retry(refuse(ap.state, ap.cookie))
+	code := e.hca.issueCode(loc.Query().Get("code_challenge"), fakeIdentity{ID: "ident!x", FirstName: "Xe"})
+	rec := e.do(req{target: "/auth/callback?code=" + url.QueryEscape(code) + "&state=" + url.QueryEscape(loc.Query().Get("state")),
+		cookies: []*http.Cookie{cookie}})
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/settings" {
+		t.Fatalf("callback after the retry = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if got := e.slackIDOf("ident!x"); got != "" {
+		t.Fatalf("Slack ID = %q, want none", got)
+	}
+
+	// A refusal of the retry fails the sign-in instead of looping.
+	ap = e.startLogin("")
+	loc, cookie = retry(refuse(ap.state, ap.cookie))
+	if rec := refuse(loc.Query().Get("state"), cookie); rec.Header().Get("Location") != "/?auth_error=access_denied" {
+		t.Fatalf("refused retry = %d %q, want access_denied", rec.Code, rec.Header().Get("Location"))
+	}
 }
