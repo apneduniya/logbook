@@ -45,6 +45,10 @@ const (
 // is on 10 June 2026, inside every default range.
 var now = time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 
+// makerSlackID is the Slack ID of the maker admin (maker), the one entry
+// of LOGBOOK_ADMIN_PANEL_SLACK_IDS.
+const makerSlackID = "U0MAKER0001"
+
 // server is the real API handler (router.New) over a fresh database.
 type server struct {
 	t         *testing.T
@@ -53,6 +57,8 @@ type server struct {
 	box       *secretbox.Box
 	adminKeys *admin.Keys
 	oauthSvc  *oauth.Service
+	// panel is the maker admin's session, made on first use (maker).
+	panel *browser
 }
 
 func newServer(t *testing.T) *server {
@@ -61,7 +67,7 @@ func newServer(t *testing.T) *server {
 	key := bytes.Repeat([]byte("k"), 32)
 	authSvc, err := auth.New(st, auth.Options{
 		BaseURL: "http://127.0.0.1:8080", WebURL: webOrigin, SecretKey: key,
-		InsecureCookies: true, DevLogin: true,
+		InsecureCookies: true, DevLogin: true, AdminPanelSlackIDs: []string{makerSlackID},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +106,7 @@ func newServer(t *testing.T) *server {
 		Submissions: submissions.NewService(st, box, submissions.Options{ReviewBaseURL: webOrigin, Members: oauthSvc, Now: clock}),
 		Admin:       admin.NewService(st, checker, clock),
 		AdminKeys:   adminKeys,
-	}, router.Options{WebOrigin: webOrigin})
+	}, router.Options{WebOrigin: webOrigin, AdminPanelSlackIDs: []string{makerSlackID}})
 	return &server{t: t, st: st, h: h, box: box, adminKeys: adminKeys, oauthSvc: oauthSvc}
 }
 
@@ -219,22 +225,47 @@ type app struct {
 
 func (a app) creds() *[2]string { return &[2]string{a.ClientID, a.ClientSecret} }
 
-// registerApp registers a confidential app as owner.
+// registerApp registers a confidential app as owner and has the maker
+// admin verify it, so it may ask for read.
 func (s *server) registerApp(owner *browser, slug string) app {
+	s.t.Helper()
+	a := s.registerUnverifiedApp(owner, slug)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps/" + a.ID + "/verification-request", browser: owner}, http.StatusAccepted)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/oauth-apps/" + a.ID + "/decision", browser: s.maker(),
+		body: `{"status": "verified"}`}, http.StatusOK)
+	return a
+}
+
+// registerUnverifiedApp registers a confidential app as owner, asking for
+// profile and read, and leaves it unverified.
+func (s *server) registerUnverifiedApp(owner *browser, slug string) app {
 	s.t.Helper()
 	body := `{"name": "Program ` + slug + `", "slug": "` + slug + `", "redirect_uris": ["` + callback + `"], "homepage_url": "https://program.test", "scopes": ["profile", "read"]}`
 	a := decode[app](s.t, s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps", browser: owner, body: body}, http.StatusCreated))
-	id, err := uuid.Parse(a.ID)
-	if err != nil {
+	if _, err := uuid.Parse(a.ID); err != nil {
 		s.t.Fatal(err)
 	}
-	if _, err := s.oauthSvc.RequestOAuthAppVerification(context.Background(), owner.id, id); err != nil {
-		s.t.Fatalf("request app verification: %v", err)
-	}
-	if err := s.oauthSvc.ReviewOAuthApp(context.Background(), owner.id, id, "verified", ""); err != nil {
-		s.t.Fatalf("verify app: %v", err)
-	}
 	return a
+}
+
+// maker returns the maker admin's session: maker, whose linked Slack ID is
+// in the server's LOGBOOK_ADMIN_PANEL_SLACK_IDS.
+func (s *server) maker() *browser {
+	s.t.Helper()
+	if s.panel == nil {
+		s.panel = s.signIn("maker")
+		s.setSlackID(s.panel, makerSlackID)
+	}
+	return s.panel
+}
+
+// setSlackID links a Slack ID to user's account, as signing in with Hack
+// Club Auth does.
+func (s *server) setSlackID(user *browser, slackID string) {
+	s.t.Helper()
+	if _, err := s.st.Pool.Exec(context.Background(), `UPDATE users SET slack_id = $2 WHERE id = $1`, user.id, slackID); err != nil {
+		s.t.Fatal(err)
+	}
 }
 
 // authorize runs GET /oauth/authorize and the consent page's calls for

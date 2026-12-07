@@ -173,7 +173,7 @@ func (s *Service) exchangeCode(ctx context.Context, app db.OAuthAppByIDRow, req 
 		if failure = checkCode(c, app, req, now); failure != nil {
 			return nil // commit: the code stays used
 		}
-		active, err := grantCovers(ctx, q, c.UserID, app.ID, c.Scopes)
+		active, err := grantCovers(ctx, q, app, c.UserID, c.Scopes)
 		if err != nil {
 			return err
 		}
@@ -213,9 +213,9 @@ func checkCode(c db.OauthCode, app db.OAuthAppByIDRow, req TokenRequest, now tim
 }
 
 // grantCovers reports whether user still has an active grant to the app
-// that includes scopes.
-func grantCovers(ctx context.Context, q *db.Queries, user, appID uuid.UUID, scopes []string) (bool, error) {
-	g, err := q.OAuthGrantActive(ctx, db.OAuthGrantActiveParams{UserID: user, AppID: appID})
+// that includes scopes, and may still be issued them (scopesUsable).
+func grantCovers(ctx context.Context, q *db.Queries, app db.OAuthAppByIDRow, user uuid.UUID, scopes []string) (bool, error) {
+	g, err := q.OAuthGrantActive(ctx, db.OAuthGrantActiveParams{UserID: user, AppID: app.ID})
 	if store.IsNotFound(err) {
 		return false, nil
 	}
@@ -225,14 +225,25 @@ func grantCovers(ctx context.Context, q *db.Queries, user, appID uuid.UUID, scop
 	if !covers(g.Scopes, scopes) {
 		return false, nil
 	}
-	if slices.Contains(scopes, ScopeFraudReview) {
-		allowed, err := q.FraudMemberAllowed(ctx, db.FraudMemberAllowedParams{AppID: appID, UserID: user})
-		if err != nil {
-			return false, fmt.Errorf("checking Fraud Squad membership: %w", err)
-		}
-		return allowed, nil
+	return scopesUsable(ctx, q, app, user, scopes)
+}
+
+// scopesUsable reports whether user may be issued a token with scopes for
+// the app now: the app must still offer them (an app loses read when its
+// verification is reset or rejected), and fraud_review needs the user on
+// the app's Fraud Squad roster and still a member of the app.
+func scopesUsable(ctx context.Context, q db.Querier, app db.OAuthAppByIDRow, user uuid.UUID, scopes []string) (bool, error) {
+	if !covers(availableUserScopes(app), scopes) {
+		return false, nil
 	}
-	return true, nil
+	if !slices.Contains(scopes, ScopeFraudReview) {
+		return true, nil
+	}
+	allowed, err := q.FraudMemberAllowed(ctx, db.FraudMemberAllowedParams{AppID: app.ID, UserID: user})
+	if err != nil {
+		return false, fmt.Errorf("checking Fraud Squad membership: %w", err)
+	}
+	return allowed, nil
 }
 
 // refresh redeems a refresh token (RFC 6749 §6): the old access and refresh
@@ -307,6 +318,14 @@ func (s *Service) refresh(ctx context.Context, app db.OAuthAppByIDRow, req Token
 			return fmt.Errorf("revoking old token: %w", err)
 		}
 		if !active || !covers(grant.Scopes, scopes) {
+			failure = errBadRefresh
+			return nil
+		}
+		usable, err := scopesUsable(ctx, q, app, user, scopes)
+		if err != nil {
+			return err
+		}
+		if !usable {
 			failure = errBadRefresh
 			return nil
 		}

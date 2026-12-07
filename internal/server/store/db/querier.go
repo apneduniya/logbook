@@ -205,7 +205,13 @@ type Querier interface {
 	FraudApplicationInsert(ctx context.Context, arg FraudApplicationInsertParams) (FraudSquadApplication, error)
 	FraudApplicationSetDecision(ctx context.Context, arg FraudApplicationSetDecisionParams) (FraudSquadApplication, error)
 	FraudApplicationsForReview(ctx context.Context) ([]FraudApplicationsForReviewRow, error)
+	// Whether the user may use the app's Fraud Squad access now: their linked
+	// Slack ID is on the app's approved roster and they are still a member of
+	// the app. Checked on every authorize, consent, code exchange, refresh and
+	// admin API request.
 	FraudMemberAllowed(ctx context.Context, arg FraudMemberAllowedParams) (bool, error)
+	// Takes the user's linked Slack ID off the app's Fraud Squad roster.
+	FraudMemberDeleteUser(ctx context.Context, arg FraudMemberDeleteUserParams) (int64, error)
 	FraudMemberInsert(ctx context.Context, arg FraudMemberInsertParams) error
 	FraudMembersDeleteApp(ctx context.Context, appID uuid.UUID) error
 	FraudMembersForApp(ctx context.Context, appID uuid.UUID) ([]FraudMembersForAppRow, error)

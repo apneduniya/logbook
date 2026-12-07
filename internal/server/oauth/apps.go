@@ -460,7 +460,9 @@ func (s *Service) AddMember(ctx context.Context, user, appID uuid.UUID, username
 }
 
 // RemoveMember removes a reviewer. Owner only; the owner can't be removed.
-// Audited app.member_remove.
+// The reviewer also leaves the app's Fraud Squad roster, and their grant to
+// the app, unused codes and tokens are revoked, so whatever access they had
+// through the app ends at once. Audited app.member_remove.
 func (s *Service) RemoveMember(ctx context.Context, user, appID uuid.UUID, username string) error {
 	return s.st.InTx(ctx, func(q *db.Queries) error {
 		app, err := ownedApp(ctx, q, user, appID)
@@ -483,8 +485,17 @@ func (s *Service) RemoveMember(ctx context.Context, user, appID uuid.UUID, usern
 			}
 			return fmt.Errorf("removing member: %w", err)
 		}
+		rosterRemoved, err := q.FraudMemberDeleteUser(ctx, db.FraudMemberDeleteUserParams{AppID: appID, UserID: target.ID})
+		if err != nil {
+			return fmt.Errorf("removing member from the Fraud Squad roster: %w", err)
+		}
+		_, tokens, err := revokeUserAccess(ctx, q, target.ID, appID, s.now())
+		if err != nil {
+			return err
+		}
 		return audit(ctx, q, user, "app.member_remove", appID, map[string]any{
 			"user_id": target.ID, "username": target.Username,
+			"fraud_roster_removed": rosterRemoved > 0, "tokens_revoked": tokens,
 		})
 	})
 }

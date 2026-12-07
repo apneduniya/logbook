@@ -1,0 +1,153 @@
+package router_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strconv"
+	"testing"
+
+	"github.com/apneduniya/logbook/internal/server/store/seedtest"
+)
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// addMember makes username a reviewer of owner's app.
+func (s *server) addMember(owner *browser, a app, username string) {
+	s.t.Helper()
+	s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps/" + a.ID + "/members", browser: owner,
+		body: `{"username": "` + username + `"}`}, http.StatusCreated)
+}
+
+// applyForFraudSquad sends owner's Fraud Squad application for app a,
+// naming slackIDs, and returns its id.
+func (s *server) applyForFraudSquad(owner *browser, a app, slackIDs ...string) string {
+	s.t.Helper()
+	body := mustJSON(s.t, map[string]any{
+		"organization": "Fraud Squad", "purpose": "Checking hours before payouts", "slack_ids": slackIDs,
+	})
+	out := decode[map[string]map[string]any](s.t, s.expect(request{method: http.MethodPost,
+		target: "/api/v1/me/apps/" + a.ID + "/fraud-application", browser: owner, body: body}, http.StatusCreated))
+	return out["application"]["id"].(string)
+}
+
+// approveFraudSquad has owner apply for Fraud Squad access for app a, naming
+// slackIDs, and the maker admin approve it.
+func (s *server) approveFraudSquad(owner *browser, a app, slackIDs ...string) {
+	s.t.Helper()
+	id := s.applyForFraudSquad(owner, a, slackIDs...)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/fraud-applications/" + id + "/decision",
+		browser: s.maker(), body: `{"status": "approved"}`}, http.StatusOK)
+}
+
+// authorizeRedirect runs GET /oauth/authorize for user and returns where
+// it sends the browser: the consent page, or the app's redirect URI.
+func (s *server) authorizeRedirect(user *browser, a app, scope string) *url.URL {
+	s.t.Helper()
+	q := url.Values{
+		"client_id": {a.ClientID}, "redirect_uri": {callback}, "response_type": {"code"},
+		"scope": {scope}, "state": {"st8"},
+	}
+	rec := s.do(request{target: "/oauth/authorize?" + q.Encode(), browser: user})
+	if rec.Code != http.StatusFound {
+		s.t.Fatalf("authorize = %d %s", rec.Code, rec.Body)
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return loc
+}
+
+// count runs a count query.
+func (s *server) count(sql string, args ...any) int {
+	s.t.Helper()
+	var n int
+	if err := s.st.Pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		s.t.Fatalf("%s: %v", sql, err)
+	}
+	return n
+}
+
+// userInfo is the admin API's user/info path for user.
+func (s *server) userInfo(user *browser) string {
+	s.t.Helper()
+	return "/api/admin/v1/user/info?id=" + strconv.FormatInt(seedtest.PublicID(s.t, s.st, user.id), 10)
+}
+
+// fraudSquad is an approved Fraud Squad set-up: fiona's verified app terra,
+// with ivan, an investigator on its approved roster, holding a token with
+// fraud_review, and orpheus, the user investigated.
+type fraudSquad struct {
+	owner, ivan, orpheus *browser
+	app                  app
+	token                token
+}
+
+const ivanSlackID = "U0IVAN00001"
+
+func newFraudSquad(s *server) fraudSquad {
+	s.t.Helper()
+	f := fraudSquad{owner: s.signIn("fiona"), ivan: s.signIn("ivan"), orpheus: s.signIn("orpheus")}
+	s.setSlackID(f.ivan, ivanSlackID)
+	f.app = s.registerApp(f.owner, "terra")
+	s.addMember(f.owner, f.app, "ivan")
+	s.approveFraudSquad(f.owner, f.app, ivanSlackID)
+	f.token = s.exchange(f.app, s.authorize(f.ivan, f.app, "profile fraud_review"))
+	s.expect(request{target: s.userInfo(f.orpheus), bearer: f.token.AccessToken}, http.StatusOK)
+	return f
+}
+
+// Removing an investigator from the app ends their Fraud Squad access at
+// once: their roster entry goes, their tokens stop working, and they can't
+// mint new ones, even after being added back (oauth-1).
+func TestRemovingAMemberEndsTheirFraudSquadAccess(t *testing.T) {
+	s := newServer(t)
+	f := newFraudSquad(s)
+	target := s.userInfo(f.orpheus)
+
+	s.expect(request{method: http.MethodDelete, target: "/api/v1/me/apps/" + f.app.ID + "/members/ivan", browser: f.owner}, http.StatusNoContent)
+
+	s.expect(request{target: target, bearer: f.token.AccessToken}, http.StatusUnauthorized)
+	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {f.token.RefreshToken}}
+	s.expect(request{method: http.MethodPost, target: "/oauth/token", form: refresh, basic: f.app.creds()}, http.StatusBadRequest)
+	if n := s.count(`SELECT count(*) FROM fraud_squad_members WHERE app_id = $1`, f.app.ID); n != 0 {
+		t.Fatalf("roster rows after removal = %d, want 0", n)
+	}
+	if n := s.count(`SELECT count(*) FROM oauth_grants WHERE app_id = $1 AND user_id = $2 AND revoked_at IS NULL`, f.app.ID, f.ivan.id); n != 0 {
+		t.Fatalf("ivan still has %d live grants", n)
+	}
+	if loc := s.authorizeRedirect(f.ivan, f.app, "profile fraud_review"); loc.Query().Get("error") != "invalid_scope" {
+		t.Fatalf("removed member's authorize went to %s, want invalid_scope", loc)
+	}
+
+	// Added back, ivan is a member again but not on any approved roster.
+	s.addMember(f.owner, f.app, "ivan")
+	if loc := s.authorizeRedirect(f.ivan, f.app, "profile fraud_review"); loc.Query().Get("error") != "invalid_scope" {
+		t.Fatalf("re-added member's authorize went to %s, want invalid_scope", loc)
+	}
+}
+
+// A roster entry alone isn't enough: the investigator must still be a
+// member of the app on every request (oauth-1).
+func TestFraudSquadAccessNeedsCurrentMembership(t *testing.T) {
+	s := newServer(t)
+	f := newFraudSquad(s)
+	if _, err := s.st.Pool.Exec(context.Background(), `DELETE FROM app_members WHERE app_id = $1 AND user_id = $2`, f.app.ID, f.ivan.id); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.count(`SELECT count(*) FROM fraud_squad_members WHERE app_id = $1`, f.app.ID); n != 1 {
+		t.Fatalf("roster rows = %d, want ivan's", n)
+	}
+	s.expect(request{target: s.userInfo(f.orpheus), bearer: f.token.AccessToken}, http.StatusForbidden)
+	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {f.token.RefreshToken}}
+	s.expect(request{method: http.MethodPost, target: "/oauth/token", form: refresh, basic: f.app.creds()}, http.StatusBadRequest)
+}

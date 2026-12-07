@@ -118,11 +118,23 @@ ON CONFLICT (app_id, slack_id) DO UPDATE
 SET application_id = EXCLUDED.application_id, added_at = EXCLUDED.added_at;
 
 -- name: FraudMemberAllowed :one
+-- Whether the user may use the app's Fraud Squad access now: their linked
+-- Slack ID is on the app's approved roster and they are still a member of
+-- the app. Checked on every authorize, consent, code exchange, refresh and
+-- admin API request.
 SELECT EXISTS (
     SELECT 1 FROM fraud_squad_members f
-    JOIN users u ON u.id = sqlc.arg(user_id) AND u.slack_id = f.slack_id
+    JOIN users u ON u.id = sqlc.arg(user_id) AND u.slack_id <> '' AND upper(u.slack_id) = f.slack_id
+    JOIN app_members m ON m.app_id = f.app_id AND m.user_id = u.id
     WHERE f.app_id = sqlc.arg(app_id)
 );
+
+-- name: FraudMemberDeleteUser :execrows
+-- Takes the user's linked Slack ID off the app's Fraud Squad roster.
+DELETE FROM fraud_squad_members f
+USING users u
+WHERE f.app_id = sqlc.arg(app_id) AND u.id = sqlc.arg(user_id)
+  AND u.slack_id <> '' AND f.slack_id = upper(u.slack_id);
 
 -- name: FraudMembersForApp :many
 SELECT slack_id, added_at FROM fraud_squad_members WHERE app_id = $1 ORDER BY slack_id;

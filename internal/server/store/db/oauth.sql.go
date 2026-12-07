@@ -333,7 +333,8 @@ func (q *Queries) FraudApplicationsForReview(ctx context.Context) ([]FraudApplic
 const fraudMemberAllowed = `-- name: FraudMemberAllowed :one
 SELECT EXISTS (
     SELECT 1 FROM fraud_squad_members f
-    JOIN users u ON u.id = $1 AND u.slack_id = f.slack_id
+    JOIN users u ON u.id = $1 AND u.slack_id <> '' AND upper(u.slack_id) = f.slack_id
+    JOIN app_members m ON m.app_id = f.app_id AND m.user_id = u.id
     WHERE f.app_id = $2
 )
 `
@@ -343,11 +344,36 @@ type FraudMemberAllowedParams struct {
 	AppID  uuid.UUID
 }
 
+// Whether the user may use the app's Fraud Squad access now: their linked
+// Slack ID is on the app's approved roster and they are still a member of
+// the app. Checked on every authorize, consent, code exchange, refresh and
+// admin API request.
 func (q *Queries) FraudMemberAllowed(ctx context.Context, arg FraudMemberAllowedParams) (bool, error) {
 	row := q.db.QueryRow(ctx, fraudMemberAllowed, arg.UserID, arg.AppID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const fraudMemberDeleteUser = `-- name: FraudMemberDeleteUser :execrows
+DELETE FROM fraud_squad_members f
+USING users u
+WHERE f.app_id = $1 AND u.id = $2
+  AND u.slack_id <> '' AND f.slack_id = upper(u.slack_id)
+`
+
+type FraudMemberDeleteUserParams struct {
+	AppID  uuid.UUID
+	UserID uuid.UUID
+}
+
+// Takes the user's linked Slack ID off the app's Fraud Squad roster.
+func (q *Queries) FraudMemberDeleteUser(ctx context.Context, arg FraudMemberDeleteUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, fraudMemberDeleteUser, arg.AppID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const fraudMemberInsert = `-- name: FraudMemberInsert :exec
