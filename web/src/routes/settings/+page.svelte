@@ -198,8 +198,9 @@
 			<div class="grid gap-1.5">
 				<code class="mono">{app.user?.slack_id || 'Not shared by Hack Club Auth'}</code>
 				<span class="hint">
-					Private to your account. Enable the slack_id scope in your Hack Club Auth app, then sign
-					in again if it is missing.
+					Hack Club Auth shares it when you sign in. It links you to Fraud Squad rosters and
+					maker-admin access; only you and maker admins see it. Give it to an app owner who asks for
+					Fraud Squad access. Missing? Sign out and in again.
 				</span>
 			</div>
 		</div>
