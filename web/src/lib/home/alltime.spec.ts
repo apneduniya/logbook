@@ -130,6 +130,7 @@ describe('mergeSummaries', () => {
 			],
 			languages: [{ name: 'Go', seconds: 100 }],
 			editors: [{ name: 'vscode', seconds: 100 }],
+			ai_editors: [{ name: 'claude-code', seconds: 120 }],
 			operating_systems: [{ name: 'linux', seconds: 100 }],
 			categories: [{ name: 'coding', seconds: 100 }],
 			coding_rhythm: [{ weekday: 0, hour: 9, seconds: 100 }]
@@ -168,6 +169,7 @@ describe('mergeSummaries', () => {
 			{ name: 'Rust', seconds: 200 }
 		]);
 		expect(got.editors).toEqual([{ name: 'vscode', seconds: 400 }]);
+		expect(got.ai_editors).toEqual([{ name: 'claude-code', seconds: 120 }]);
 		expect(got.coding_rhythm).toHaveLength(168);
 		expect(got.coding_rhythm[9]).toEqual({ weekday: 0, hour: 9, seconds: 300 });
 		expect(got.coding_rhythm[167]).toEqual({ weekday: 6, hour: 23, seconds: 100 });

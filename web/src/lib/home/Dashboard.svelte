@@ -58,7 +58,7 @@
 		return () => resize.disconnect();
 	});
 
-	const editors = $derived(editorTotals(summary.editors));
+	const editors = $derived(editorTotals([...summary.editors, ...(summary.ai_editors ?? [])]));
 	const totalTime = $derived(totalSeconds(range, summary, projects));
 	const intro = $derived(todayIntro(trackedSeconds(today), today.languages, today.editors));
 	const dateMeta = $derived(rangeLabel(summary.start, summary.end));

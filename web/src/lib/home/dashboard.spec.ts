@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Range, Summary } from '#lib/types.ts';
 import {
+	editorTotals,
 	importedSeconds,
 	needsAgent,
 	rhythmLookup,
@@ -211,5 +212,24 @@ describe('rhythmLookup', () => {
 		expect(got.seconds(6, 0)).toBe(60);
 		expect(got.seconds(3, 12)).toBe(0);
 		expect(got.max).toBe(3240);
+	});
+});
+
+describe('editorTotals', () => {
+	it('adds keyboard and agent time under the name people know', () => {
+		expect(
+			editorTotals([
+				{ name: 'vscode', seconds: 3000 },
+				{ name: 'code', seconds: 60 },
+				{ name: 'cursor', seconds: 600 },
+				{ name: 'claude-code', seconds: 300 },
+				{ name: 'cursor', seconds: 120 },
+				{ name: 'zed', seconds: 0 }
+			])
+		).toEqual([
+			{ name: 'VS Code', seconds: 3060 },
+			{ name: 'Cursor', seconds: 720 },
+			{ name: 'Claude Code', seconds: 300 }
+		]);
 	});
 });

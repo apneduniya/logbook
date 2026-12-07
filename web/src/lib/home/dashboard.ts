@@ -191,7 +191,9 @@ export function pieSectorPath(start: number, end: number): string {
 
 /**
  * Editors by the name people know them by ("vscode" and "code" are both VS
- * Code), largest first, without empty ones.
+ * Code), largest first, without empty ones. The home passes keyboard time
+ * per editor and agent time per AI tool together, so Claude Code's minutes
+ * show beside the editors.
  */
 export function editorTotals(editors: Named[]): Named[] {
 	const names = new Map<string, number>();

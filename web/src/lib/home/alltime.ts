@@ -116,6 +116,7 @@ export function mergeSummaries(parts: Summary[], end: string, timezone: string):
 			.sort((a, b) => b.seconds - a.seconds || a.name.localeCompare(b.name)),
 		languages: sumNamed(parts.map((s) => s.languages)),
 		editors: sumNamed(parts.map((s) => s.editors)),
+		ai_editors: sumNamed(parts.map((s) => s.ai_editors ?? [])),
 		operating_systems: sumNamed(parts.map((s) => s.operating_systems)),
 		categories: sumNamed(parts.map((s) => s.categories)),
 		coding_rhythm: Array.from({ length: 7 * 24 }, (_, slot) => {

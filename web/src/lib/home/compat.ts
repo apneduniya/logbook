@@ -16,6 +16,7 @@ export function withSummaryDefaults<T extends Summary>(s: T): T {
 		projects: (loose.projects ?? []).map((p) => ({ ...p, ai_seconds: p.ai_seconds ?? 0 })),
 		languages: loose.languages ?? [],
 		editors: loose.editors ?? [],
+		ai_editors: loose.ai_editors ?? [],
 		operating_systems: loose.operating_systems ?? [],
 		categories: loose.categories ?? [],
 		coding_rhythm: loose.coding_rhythm ?? [],

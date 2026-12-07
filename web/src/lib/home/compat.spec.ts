@@ -42,6 +42,7 @@ describe('withSummaryDefaults', () => {
 		const got = withSummaryDefaults(oldSummary);
 		expect(got.operating_systems).toEqual([]);
 		expect(got.coding_rhythm).toEqual([]);
+		expect(got.ai_editors).toEqual([]);
 		expect(got.projects).toEqual([
 			{ name: 'logbook', seconds: 10000, credited_seconds: 8000, ai_seconds: 0 }
 		]);
