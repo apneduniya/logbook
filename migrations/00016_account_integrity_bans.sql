@@ -32,6 +32,8 @@ CREATE TABLE integrity_reports (
 );
 CREATE INDEX integrity_reports_open_idx ON integrity_reports (created_at DESC, id)
     WHERE status = 'open';
+CREATE INDEX integrity_reports_user_open_idx ON integrity_reports (user_id)
+    WHERE status = 'open';
 
 -- +goose Down
 DROP TABLE integrity_reports;

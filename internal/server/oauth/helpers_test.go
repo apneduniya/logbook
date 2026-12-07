@@ -341,6 +341,14 @@ func (e *env) count(sql string, args ...any) int {
 	return n
 }
 
+// exec runs a statement the helpers don't cover.
+func (e *env) exec(sql string, args ...any) {
+	e.t.Helper()
+	if _, err := e.st.Pool.Exec(context.Background(), sql, args...); err != nil {
+		e.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
 func actions(t *testing.T, st *store.Store, actor uuid.UUID) []string {
 	t.Helper()
 	var out []string

@@ -10,11 +10,28 @@ SELECT * FROM users WHERE hca_id = $1;
 -- name: UserSlackID :one
 SELECT slack_id FROM users WHERE id = $1;
 
--- name: UserBySlackID :one
+-- Logbook bans (ADR 0024). A maker admin names the account by username, by
+-- linked Slack ID or by an open integrity report; the account is then
+-- locked by id (UserLockForBan) for the ban or unban.
+
+-- name: UserIDByUsername :one
+SELECT id FROM users WHERE username = sqlc.arg(username);
+
+-- name: UserIDBySlackID :one
+-- slack_id is compared in upper case; an account without one has ''.
+SELECT id FROM users WHERE upper(slack_id) = sqlc.arg(slack_id) AND slack_id <> '';
+
+-- name: IntegrityReportOpenUser :one
+-- The account an open integrity report is about, the report locked until
+-- the transaction ends so a dismissal can't close it meanwhile.
+SELECT user_id FROM integrity_reports WHERE id = $1 AND status = 'open' FOR UPDATE;
+
+-- name: UserLockForBan :one
+-- An account's ban state, locked until the transaction ends. A ban, an
+-- unban, a decision on the account's submission (SubmissionSubmitterBanned)
+-- and an API key's creation all take this row's lock.
 SELECT id, username::text AS username, slack_id, role, banned_at, ban_reason
-FROM users
-WHERE upper(slack_id) = sqlc.arg(slack_id) AND slack_id <> ''
-FOR UPDATE;
+FROM users WHERE id = $1 FOR UPDATE;
 
 -- name: UserBanSet :one
 UPDATE users
@@ -26,8 +43,16 @@ RETURNING id, username::text AS username, slack_id, role, banned_at, ban_reason;
 -- name: UserBanClear :one
 UPDATE users
 SET banned_at = NULL, ban_reason = '', banned_by = NULL
-WHERE upper(slack_id) = sqlc.arg(slack_id) AND banned_at IS NOT NULL AND role <> 'admin'
-RETURNING id, username::text AS username, slack_id, role, banned_at, ban_reason;
+WHERE id = sqlc.arg(id) AND banned_at IS NOT NULL AND role <> 'admin'
+RETURNING id;
+
+-- name: IntegrityReportsCloseForBan :execrows
+-- Closes every open report about a banned account, with the ban's reason
+-- as the note: the inbox holds only reports a maker admin can act on.
+UPDATE integrity_reports
+SET status = 'ban_applied', reviewer_note = sqlc.arg(reviewer_note),
+    reviewed_by = sqlc.arg(reviewed_by), reviewed_at = sqlc.arg(reviewed_at)::timestamptz
+WHERE user_id = sqlc.arg(user_id) AND status = 'open';
 
 -- name: UsersListBanned :many
 SELECT id, username::text AS username, slack_id, role, banned_at, ban_reason

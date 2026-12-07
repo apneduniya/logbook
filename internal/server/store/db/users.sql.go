@@ -139,34 +139,60 @@ func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) 
 	return err
 }
 
+const integrityReportOpenUser = `-- name: IntegrityReportOpenUser :one
+SELECT user_id FROM integrity_reports WHERE id = $1 AND status = 'open' FOR UPDATE
+`
+
+// The account an open integrity report is about, the report locked until
+// the transaction ends so a dismissal can't close it meanwhile.
+func (q *Queries) IntegrityReportOpenUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, integrityReportOpenUser, id)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
+const integrityReportsCloseForBan = `-- name: IntegrityReportsCloseForBan :execrows
+UPDATE integrity_reports
+SET status = 'ban_applied', reviewer_note = $1,
+    reviewed_by = $2, reviewed_at = $3::timestamptz
+WHERE user_id = $4 AND status = 'open'
+`
+
+type IntegrityReportsCloseForBanParams struct {
+	ReviewerNote string
+	ReviewedBy   pgtype.UUID
+	ReviewedAt   time.Time
+	UserID       uuid.UUID
+}
+
+// Closes every open report about a banned account, with the ban's reason
+// as the note: the inbox holds only reports a maker admin can act on.
+func (q *Queries) IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) (int64, error) {
+	result, err := q.db.Exec(ctx, integrityReportsCloseForBan,
+		arg.ReviewerNote,
+		arg.ReviewedBy,
+		arg.ReviewedAt,
+		arg.UserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const userBanClear = `-- name: UserBanClear :one
 UPDATE users
 SET banned_at = NULL, ban_reason = '', banned_by = NULL
-WHERE upper(slack_id) = $1 AND banned_at IS NOT NULL AND role <> 'admin'
-RETURNING id, username::text AS username, slack_id, role, banned_at, ban_reason
+WHERE id = $1 AND banned_at IS NOT NULL AND role <> 'admin'
+RETURNING id
 `
 
-type UserBanClearRow struct {
-	ID        uuid.UUID
-	Username  string
-	SlackID   string
-	Role      string
-	BannedAt  *time.Time
-	BanReason string
-}
-
-func (q *Queries) UserBanClear(ctx context.Context, slackID string) (UserBanClearRow, error) {
-	row := q.db.QueryRow(ctx, userBanClear, slackID)
-	var i UserBanClearRow
-	err := row.Scan(
-		&i.ID,
-		&i.Username,
-		&i.SlackID,
-		&i.Role,
-		&i.BannedAt,
-		&i.BanReason,
-	)
-	return i, err
+func (q *Queries) UserBanClear(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, userBanClear, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const userBanSet = `-- name: UserBanSet :one
@@ -212,14 +238,39 @@ func (q *Queries) UserBanSet(ctx context.Context, arg UserBanSetParams) (UserBan
 	return i, err
 }
 
-const userBySlackID = `-- name: UserBySlackID :one
-SELECT id, username::text AS username, slack_id, role, banned_at, ban_reason
-FROM users
-WHERE upper(slack_id) = $1 AND slack_id <> ''
-FOR UPDATE
+const userIDBySlackID = `-- name: UserIDBySlackID :one
+SELECT id FROM users WHERE upper(slack_id) = $1 AND slack_id <> ''
 `
 
-type UserBySlackIDRow struct {
+// slack_id is compared in upper case; an account without one has ”.
+func (q *Queries) UserIDBySlackID(ctx context.Context, slackID string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, userIDBySlackID, slackID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const userIDByUsername = `-- name: UserIDByUsername :one
+
+SELECT id FROM users WHERE username = $1
+`
+
+// Logbook bans (ADR 0024). A maker admin names the account by username, by
+// linked Slack ID or by an open integrity report; the account is then
+// locked by id (UserLockForBan) for the ban or unban.
+func (q *Queries) UserIDByUsername(ctx context.Context, username string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, userIDByUsername, username)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const userLockForBan = `-- name: UserLockForBan :one
+SELECT id, username::text AS username, slack_id, role, banned_at, ban_reason
+FROM users WHERE id = $1 FOR UPDATE
+`
+
+type UserLockForBanRow struct {
 	ID        uuid.UUID
 	Username  string
 	SlackID   string
@@ -228,9 +279,12 @@ type UserBySlackIDRow struct {
 	BanReason string
 }
 
-func (q *Queries) UserBySlackID(ctx context.Context, slackID string) (UserBySlackIDRow, error) {
-	row := q.db.QueryRow(ctx, userBySlackID, slackID)
-	var i UserBySlackIDRow
+// An account's ban state, locked until the transaction ends. A ban, an
+// unban, a decision on the account's submission (SubmissionSubmitterBanned)
+// and an API key's creation all take this row's lock.
+func (q *Queries) UserLockForBan(ctx context.Context, id uuid.UUID) (UserLockForBanRow, error) {
+	row := q.db.QueryRow(ctx, userLockForBan, id)
+	var i UserLockForBanRow
 	err := row.Scan(
 		&i.ID,
 		&i.Username,

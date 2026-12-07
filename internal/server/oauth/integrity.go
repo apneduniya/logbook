@@ -67,11 +67,74 @@ func (s *Service) BannedAccounts(ctx context.Context) ([]BannedAccount, error) {
 	return out, nil
 }
 
-// BanUser restricts a Logbook account identified by Slack ID. If reportID is
-// set, the report must belong to that account and still be open. The report
-// is evidence for a human review, never a ban trigger by itself.
-func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, slackID, reason string, reportID uuid.UUID) (BannedAccount, error) {
-	ids, err := cleanSlackIDs([]string{slackID})
+// BanTarget names the account a ban or an unban is for (ADR 0024): exactly
+// one of a Logbook username, a linked Slack ID or, for a ban only, an open
+// integrity report, whose account it then is. Accounts that never linked
+// Slack can still be named by username or by their report.
+type BanTarget struct {
+	Username string
+	SlackID  string
+	ReportID uuid.UUID
+}
+
+// clean trims t and checks that it names one account: exactly one field
+// set (a report only when reports is true) and a well-formed Slack ID.
+func (t BanTarget) clean(reports bool) (BanTarget, error) {
+	t.Username = strings.TrimSpace(t.Username)
+	t.SlackID = strings.ToUpper(strings.TrimSpace(t.SlackID))
+	named := 0
+	for _, set := range []bool{t.Username != "", t.SlackID != "", t.ReportID != uuid.Nil} {
+		if set {
+			named++
+		}
+	}
+	switch {
+	case !reports && t.ReportID != uuid.Nil:
+		return t, fmt.Errorf("%w: name the account by username or Slack ID", ErrInvalid)
+	case named != 1 && reports:
+		return t, fmt.Errorf("%w: give exactly one of username, slack_id or report_id", ErrInvalid)
+	case named != 1:
+		return t, fmt.Errorf("%w: give exactly one of username or slack_id", ErrInvalid)
+	case t.SlackID != "" && !slackIDRe.MatchString(t.SlackID):
+		return t, fmt.Errorf("%w: slack_id isn't a Slack member ID", ErrInvalid)
+	}
+	return t, nil
+}
+
+// account is the id of the account t names: ErrUserNotFound for an unknown
+// username or Slack ID, ErrNotFound for a report that isn't open. A report
+// stays locked until the transaction ends.
+func (t BanTarget) account(ctx context.Context, q *db.Queries) (uuid.UUID, error) {
+	var id uuid.UUID
+	var err error
+	switch {
+	case t.ReportID != uuid.Nil:
+		id, err = q.IntegrityReportOpenUser(ctx, t.ReportID)
+		if store.IsNotFound(err) {
+			return uuid.Nil, ErrNotFound
+		}
+	case t.Username != "":
+		id, err = q.UserIDByUsername(ctx, t.Username)
+	default:
+		id, err = q.UserIDBySlackID(ctx, t.SlackID)
+	}
+	if store.IsNotFound(err) {
+		return uuid.Nil, ErrUserNotFound
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("finding the account to restrict: %w", err)
+	}
+	return id, nil
+}
+
+// BanUser restricts the account who names (ADR 0024). A report is evidence
+// for a human review, never a ban trigger by itself; banning closes every
+// open report about the account, with the reason as their note. Accounts
+// with the admin role, and those whose Slack ID protected reports (the
+// configured maker admins; nil protects none), can't be banned here
+// (ErrCannotBanAdmin).
+func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget, reason string, protected func(slackID string) bool) (BannedAccount, error) {
+	who, err := who.clean(true)
 	if err != nil {
 		return BannedAccount{}, err
 	}
@@ -82,14 +145,15 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, slackID, reas
 	now := s.now()
 	var out BannedAccount
 	err = s.st.InTx(ctx, func(q *db.Queries) error {
-		target, err := q.UserBySlackID(ctx, ids[0])
-		if store.IsNotFound(err) {
-			return ErrUserNotFound
-		}
+		id, err := who.account(ctx, q)
 		if err != nil {
-			return fmt.Errorf("looking up Slack ID for account restriction: %w", err)
+			return err
 		}
-		if target.Role == "admin" {
+		target, err := q.UserLockForBan(ctx, id)
+		if err != nil {
+			return fmt.Errorf("locking the account to restrict: %w", err)
+		}
+		if target.Role == "admin" || (protected != nil && target.SlackID != "" && protected(target.SlackID)) {
 			return ErrCannotBanAdmin
 		}
 		if target.BannedAt != nil {
@@ -111,17 +175,15 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, slackID, reas
 		if _, err := q.OAuthCodesBurnForUser(ctx, db.OAuthCodesBurnForUserParams{UserID: target.ID, UsedAt: now}); err != nil {
 			return fmt.Errorf("burning account OAuth codes: %w", err)
 		}
-		if reportID != uuid.Nil {
-			if _, err := q.IntegrityReportSetBanned(ctx, db.IntegrityReportSetBannedParams{
-				ID: reportID, UserID: target.ID, ReviewedBy: pgUUID(reviewer), ReviewedAt: now, ReviewerNote: reason,
-			}); store.IsNotFound(err) {
-				return ErrNotFound
-			} else if err != nil {
-				return fmt.Errorf("closing integrity report: %w", err)
-			}
+		closed, err := q.IntegrityReportsCloseForBan(ctx, db.IntegrityReportsCloseForBanParams{
+			UserID: target.ID, ReviewedBy: pgUUID(reviewer), ReviewedAt: now, ReviewerNote: reason,
+		})
+		if err != nil {
+			return fmt.Errorf("closing integrity reports: %w", err)
 		}
 		if err := auditAccount(ctx, q, reviewer, target.ID, "user.ban", map[string]any{
-			"slack_id": target.SlackID, "reason": reason, "report_id": optionalUUID(reportID),
+			"username": target.Username, "slack_id": target.SlackID, "reason": reason,
+			"report_id": optionalUUID(who.ReportID), "reports_closed": closed,
 		}); err != nil {
 			return err
 		}
@@ -132,20 +194,22 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, slackID, reas
 	return out, err
 }
 
-// UnbanUser removes an active Logbook restriction by Slack ID. API keys and
-// OAuth tokens revoked when the ban was applied remain revoked.
-func (s *Service) UnbanUser(ctx context.Context, reviewer uuid.UUID, slackID string) error {
-	ids, err := cleanSlackIDs([]string{slackID})
+// UnbanUser removes the restriction of the account who names, by username
+// or Slack ID. API keys, OAuth grants, tokens and codes revoked when the
+// ban was applied stay revoked.
+func (s *Service) UnbanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget) error {
+	who, err := who.clean(false)
 	if err != nil {
 		return err
 	}
 	return s.st.InTx(ctx, func(q *db.Queries) error {
-		target, err := q.UserBySlackID(ctx, ids[0])
-		if store.IsNotFound(err) {
-			return ErrUserNotFound
-		}
+		id, err := who.account(ctx, q)
 		if err != nil {
-			return fmt.Errorf("looking up Slack ID for account unrestriction: %w", err)
+			return err
+		}
+		target, err := q.UserLockForBan(ctx, id)
+		if err != nil {
+			return fmt.Errorf("locking the account to unrestrict: %w", err)
 		}
 		if target.Role == "admin" {
 			return ErrCannotBanAdmin
@@ -153,12 +217,14 @@ func (s *Service) UnbanUser(ctx context.Context, reviewer uuid.UUID, slackID str
 		if target.BannedAt == nil {
 			return ErrUserNotBanned
 		}
-		if _, err := q.UserBanClear(ctx, ids[0]); store.IsNotFound(err) {
+		if _, err := q.UserBanClear(ctx, target.ID); store.IsNotFound(err) {
 			return ErrUserNotBanned
 		} else if err != nil {
 			return fmt.Errorf("removing account restriction: %w", err)
 		}
-		return auditAccount(ctx, q, reviewer, target.ID, "user.unban", map[string]any{"slack_id": target.SlackID})
+		return auditAccount(ctx, q, reviewer, target.ID, "user.unban", map[string]any{
+			"username": target.Username, "slack_id": target.SlackID,
+		})
 	})
 }
 
