@@ -72,27 +72,30 @@
 				{/each}
 			</div>
 		</div>
-		<table class="sr-only">
-			<caption>Project time per week, last 12 weeks</caption>
-			<thead>
-				<tr>
-					<th scope="col">Week</th>
-					{#each timeline.names as name (name)}<th scope="col">{name}</th>{/each}
-					<th scope="col">Total</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each timeline.rows as week (week.start)}
+		<!-- A table can't be shrunk to 1 px; its wrapper can, so it never widens the page. -->
+		<div class="sr-only">
+			<table>
+				<caption>Project time per week, last 12 weeks</caption>
+				<thead>
 					<tr>
-						<th scope="row">{weekLabel(week.start)} – {weekLabel(week.end)}</th>
-						{#each week.segments as segment (segment.name)}<td>
-								{duration(segment.seconds)}
-							</td>{/each}
-						<td>{duration(week.total)}</td>
+						<th scope="col">Week</th>
+						{#each timeline.names as name (name)}<th scope="col">{name}</th>{/each}
+						<th scope="col">Total</th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each timeline.rows as week (week.start)}
+						<tr>
+							<th scope="row">{weekLabel(week.start)} – {weekLabel(week.end)}</th>
+							{#each week.segments as segment (segment.name)}<td>
+									{duration(segment.seconds)}
+								</td>{/each}
+							<td>{duration(week.total)}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 		{#if hovered}
 			<div
 				use:portal

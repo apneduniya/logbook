@@ -82,22 +82,25 @@
 				</div>
 			{/if}
 		</div>
-		<table class="sr-only">
-			<caption>Keyboard time per weekday and hour, local time</caption>
-			<thead>
-				<tr>
-					<th scope="col">Day</th>
-					{#each hours as hour (hour)}<th scope="col">{hourLabel(hour)}</th>{/each}
-				</tr>
-			</thead>
-			<tbody>
-				{#each RHYTHM_FULL_DAYS as day, weekday (day)}
+		<!-- A table can't be shrunk to 1 px; its wrapper can, so it never widens the page. -->
+		<div class="sr-only">
+			<table>
+				<caption>Keyboard time per weekday and hour, local time</caption>
+				<thead>
 					<tr>
-						<th scope="row">{day}</th>
-						{#each hours as hour (hour)}<td>{duration(lookup.seconds(weekday, hour))}</td>{/each}
+						<th scope="col">Day</th>
+						{#each hours as hour (hour)}<th scope="col">{hourLabel(hour)}</th>{/each}
 					</tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each RHYTHM_FULL_DAYS as day, weekday (day)}
+						<tr>
+							<th scope="row">{day}</th>
+							{#each hours as hour (hour)}<td>{duration(lookup.seconds(weekday, hour))}</td>{/each}
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	{/if}
 </DashPanel>
