@@ -14,9 +14,11 @@ import (
 
 // TestAdminAPIRefusesEveryOtherCredential sends the admin API every
 // credential the server issues, on the real handler: only an admin key of
-// an admin reads anything. An admin's own session, user API key and OAuth
-// token are refused like anyone's, and so are a revoked key and the key of
-// a demoted admin (ADR 0022).
+// an admin reads anything here (a Fraud Squad token is tested in
+// fraudsquad_e2e_test.go). An admin's own session, user API key and OAuth
+// tokens are refused like anyone's (an OAuth token without fraud_review
+// with 403), and so are a revoked key and the key of a demoted admin (ADR
+// 0022).
 func TestAdminAPIRefusesEveryOtherCredential(t *testing.T) {
 	s := newServer(t)
 	ctx := context.Background()

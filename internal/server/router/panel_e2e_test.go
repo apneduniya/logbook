@@ -152,3 +152,56 @@ func TestBanEndsOAuthAccess(t *testing.T) {
 		t.Fatalf("after the unban the old grant approved without asking: %s", loc)
 	}
 }
+
+// Every maker Admin panel route answers only maker admins: the admin role,
+// or a Slack ID in LOGBOOK_ADMIN_PANEL_SLACK_IDS. Anyone else signed in
+// gets 403, an app owner included, and a request without a session 401
+// (oauth-7).
+func TestAdminPanelIsForMakerAdminsOnly(t *testing.T) {
+	s := newServer(t)
+	owner := s.signIn("fiona")
+	s.setSlackID(owner, "U0FIONA0001")
+	a := s.registerApp(owner, "terra")
+	id := a.ID
+	routes := []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/review/oauth-apps", ""},
+		{http.MethodGet, "/api/v1/review/oauth-apps?status=verified", ""},
+		{http.MethodPost, "/api/v1/review/oauth-apps/" + id + "/decision", `{"status": "verified"}`},
+		{http.MethodPost, "/api/v1/review/oauth-apps/" + id + "/revoke-verification", `{"note": "x"}`},
+		{http.MethodPost, "/api/v1/review/oauth-apps/" + id + "/revoke-fraud-access", `{"note": "x"}`},
+		{http.MethodGet, "/api/v1/review/fraud-applications", ""},
+		{http.MethodPost, "/api/v1/review/fraud-applications/" + id + "/decision", `{"status": "approved"}`},
+		{http.MethodGet, "/api/v1/review/integrity-reports", ""},
+		{http.MethodPost, "/api/v1/review/integrity-reports/" + id + "/dismiss", `{"note": "x"}`},
+		{http.MethodGet, "/api/v1/review/bans", ""},
+		{http.MethodPost, "/api/v1/review/users/ban", `{"slack_id": "U0FIONA0001", "reason": "x"}`},
+		{http.MethodPost, "/api/v1/review/users/unban", `{"slack_id": "U0FIONA0001"}`},
+	}
+	for _, r := range routes {
+		if rec := s.do(request{method: r.method, target: r.path, browser: owner, body: r.body}); rec.Code != http.StatusForbidden {
+			t.Errorf("app owner %s %s = %d %s, want 403", r.method, r.path, rec.Code, rec.Body)
+		}
+		if rec := s.do(request{method: r.method, target: r.path, body: r.body}); rec.Code != http.StatusUnauthorized {
+			t.Errorf("signed out %s %s = %d, want 401", r.method, r.path, rec.Code)
+		}
+	}
+	for _, r := range routes {
+		if r.method == http.MethodGet {
+			s.expect(request{target: r.path, browser: s.maker()}, http.StatusOK)
+		}
+	}
+	access := func(b *browser) bool {
+		return decode[map[string]bool](t, s.expect(request{target: "/api/v1/review/access", browser: b}, http.StatusOK))["can_access_admin_panel"]
+	}
+	if access(owner) || !access(s.maker()) {
+		t.Fatal("review/access doesn't match panel access")
+	}
+	// Nothing the refused calls asked for happened.
+	if n := s.count(`SELECT count(*) FROM users WHERE banned_at IS NOT NULL`); n != 0 {
+		t.Fatalf("%d accounts banned by refused calls", n)
+	}
+	got := decode[map[string]any](t, s.expect(request{target: "/api/v1/me/apps/" + id, browser: owner}, http.StatusOK))
+	if got["verification_status"] != "verified" {
+		t.Fatalf("app after refused calls = %v", got)
+	}
+}
