@@ -1,13 +1,10 @@
 import { page } from '$app/state';
 import { app, ME } from '#lib/app.svelte.ts';
 import { addDays } from '#lib/format.ts';
-import type { Range, Summary } from '#lib/types.ts';
+import type { Summary } from '#lib/types.ts';
 import { loadFailed } from '#lib/load.ts';
+import { parseRange } from '#lib/home/range.ts';
 import type { PageLoad } from './$types';
-
-function parseRange(v: string | null): Range {
-	return v === '7d' || v === '30d' || v === 'year' ? v : 'all';
-}
 
 // The last home this tab showed, so a failed background reload (app.reload:
 // live updates, import progress) can keep it on screen instead of replacing

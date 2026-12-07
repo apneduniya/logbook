@@ -10,6 +10,7 @@
 	import { duration, rangeLabel } from '#lib/format.ts';
 	import type { Project, Range, Summary, Today } from '#lib/types.ts';
 	import { editorTotals, osName, todayIntro, type Week } from './dashboard.ts';
+	import { rangeSearch } from './range.ts';
 	import CodingRhythm from './CodingRhythm.svelte';
 	import DashPanel from './DashPanel.svelte';
 	import PiePanel from './PiePanel.svelte';
@@ -62,10 +63,7 @@
 	const dateMeta = $derived(rangeLabel(summary.start, summary.end));
 
 	function changeRange(selected: Range) {
-		void goto(selected === '7d' ? resolve('/') : resolve(`/?range=${selected}`), {
-			reset: false,
-			replaceState: true
-		});
+		void goto(resolve(`/${rangeSearch(selected)}`), { reset: false, replaceState: true });
 	}
 </script>
 
