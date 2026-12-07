@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { app } from '#lib/app.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
 	import Panel from '#lib/components/Panel.svelte';
+	import { DraftSource, invalidSlackIDs, parseSlackIDs } from '#lib/apps/fraudDraft.ts';
 	import type { FraudApplication } from '#lib/types.ts';
 
 	interface Props {
@@ -22,21 +24,24 @@
 	// members' IDs private, so the owner types the ones they were given.
 	const mine = $derived(app.user?.slack_id ?? '');
 	const waiting = $derived(application?.status === 'pending');
-	const requestedIDs = $derived([
-		...new Set(
-			slackIDsText
-				.split(/[\s,]+/)
-				.map((id) => id.trim().toUpperCase())
-				.filter(Boolean)
-		)
-	]);
-	const invalidIDs = $derived(requestedIDs.filter((id) => !/^U[A-Z0-9]{8,12}$/.test(id)));
+	const requestedIDs = $derived(parseSlackIDs(slackIDsText));
+	const invalidIDs = $derived(invalidSlackIDs(requestedIDs));
 
+	// The page reloads the application after every change on it (a reviewer
+	// added, the app saved), so fill the form only from a different
+	// application or a new decision, never over what is being typed.
+	const source = new DraftSource();
 	$effect(() => {
-		application = initial;
-		organization = initial?.organization ?? '';
-		purpose = initial?.purpose ?? '';
-		slackIDsText = initial?.slack_ids ? initial.slack_ids.join('\n') : '';
+		const next = initial;
+		const draft = source.next(next);
+		untrack(() => {
+			application = next;
+			if (draft) {
+				organization = draft.organization;
+				purpose = draft.purpose;
+				slackIDsText = draft.slackIDs;
+			}
+		});
 	});
 
 	function toggle(id: string, checked: boolean) {
