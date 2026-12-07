@@ -580,6 +580,9 @@ type Querier interface {
 	// The user's credited rows of one project with a minute in [from_time,
 	// to_time), every device and label, by (device, minute).
 	SubmissionPlanRows(ctx context.Context, arg SubmissionPlanRowsParams) ([]SubmissionPlanRowsRow, error)
+	// The user's earlier submissions of one project that were addressed to a
+	// program and not withdrawn, newest first: the history a review shows.
+	SubmissionPriorOfProject(ctx context.Context, arg SubmissionPriorOfProjectParams) ([]Submission, error)
 	// Locks a live program app against member changes and deletion, which
 	// take FOR NO KEY UPDATE on it (oauth.ownedApp), until the transaction
 	// ends. Taken after the submission's lock.

@@ -298,12 +298,16 @@ func reviewerPacket(p *submission.Packet) any {
 	}{Packet: reviewerPacket}
 }
 
+// reviewerReviewJSON is the review link's answer: the history's fields sit
+// beside submission, packet and decision when there is a history (a nil
+// embedded pointer writes none of them).
 func reviewerReviewJSON(out Review) any {
 	return struct {
 		Submission ReviewSubmission `json:"submission"`
 		Packet     any              `json:"packet"`
 		Decision   *Decision        `json:"decision"`
-	}{Submission: out.Submission, Packet: reviewerPacket(out.Packet), Decision: out.Decision}
+		*History
+	}{Submission: out.Submission, Packet: reviewerPacket(out.Packet), Decision: out.Decision, History: out.History}
 }
 
 func (h *Handler) decide(w http.ResponseWriter, r *http.Request) error {
@@ -414,7 +418,8 @@ func (h *Handler) ofProgramOne(w http.ResponseWriter, r *http.Request) error {
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		Summary
 		Packet any `json:"packet"`
-	}{Summary: out.Summary, Packet: reviewerPacket(out.Packet)})
+		*History
+	}{Summary: out.Summary, Packet: reviewerPacket(out.Packet), History: out.History})
 	return nil
 }
 

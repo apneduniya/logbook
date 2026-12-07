@@ -54,11 +54,13 @@ type Summary struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Detail is a submission with its packet, null unless it is ready.
+// Detail is a submission with its packet, null unless it is ready. History
+// is set only in a program's view of a ready submission; the program's
+// handler serializes it.
 type Detail struct {
 	Summary
-	Packet           *submission.Packet `json:"packet"`
-	PriorSubmissions []PriorSubmission  `json:"prior_submissions,omitempty"`
+	Packet  *submission.Packet `json:"packet"`
+	History *History           `json:"-"`
 }
 
 // view says who a summary is for.
@@ -163,10 +165,9 @@ func (s *Service) detail(ctx context.Context, sub db.Submission, v view) (Detail
 		return Detail{}, err
 	}
 	d := Detail{Summary: sums[0]}
-	if v == forProgram && sub.Status == StatusReady && sub.ProgramAppID.Valid {
-		d.PriorSubmissions, err = s.priorProjectSubmissions(ctx, sub)
-		if err != nil {
-			return Detail{}, fmt.Errorf("reading earlier project submissions: %w", err)
+	if v == forProgram {
+		if d.History, err = s.history(ctx, sub); err != nil {
+			return Detail{}, err
 		}
 	}
 	if d.ReviewURL != nil {

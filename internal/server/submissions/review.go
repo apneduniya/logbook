@@ -43,27 +43,40 @@ type ReviewSubmission struct {
 }
 
 // Review is GET /api/v1/review/{token}. Packet is nil unless the
-// submission is ready.
+// submission is ready; History is set only for a ready submission
+// addressed to a program. The handler serializes it.
 type Review struct {
-	Submission       ReviewSubmission   `json:"submission"`
-	Packet           *submission.Packet `json:"packet"`
-	Decision         *Decision          `json:"decision"`
-	PriorSubmissions []PriorSubmission  `json:"prior_submissions,omitempty"`
+	Submission ReviewSubmission
+	Packet     *submission.Packet
+	Decision   *Decision
+	History    *History
 }
 
-// PriorSubmission is an earlier non-withdrawn Logbook submission for the same
-// submitter and project. It deliberately contains no submitter identity.
+// History is what a program's reviewers see of the submitter's other
+// submissions of the same project (ADR 0023): the earlier ones addressed to
+// this same program, newest first, with their decisions, and only a count
+// of the earlier ones addressed to other programs.
+type History struct {
+	// Prior is never nil, so it is [] when there are none.
+	Prior []PriorSubmission `json:"prior_submissions"`
+	// Elsewhere counts the earlier submissions to other programs.
+	Elsewhere int `json:"prior_submissions_elsewhere"`
+}
+
+// PriorSubmission is an earlier non-withdrawn submission of the same
+// project to the same program. It carries no submitter or reviewer
+// identity, no decision reason and no review link.
 type PriorSubmission struct {
-	Program        Program        `json:"program"`
 	From           string         `json:"from"`
 	To             string         `json:"to"`
 	Status         string         `json:"status"`
 	CountedSeconds int64          `json:"counted_seconds"`
 	Decision       *PriorDecision `json:"decision"`
+	CreatedAt      time.Time      `json:"created_at"`
 }
 
-// PriorDecision exposes the result without revealing the reviewer or their
-// private decision note on an anonymous review link.
+// PriorDecision is an earlier decision's result, without its reviewer or
+// reason.
 type PriorDecision struct {
 	Value           string `json:"value"`
 	ApprovedSeconds *int64 `json:"approved_seconds"`
@@ -105,51 +118,49 @@ func (s *Service) Review(ctx context.Context, token string) (Review, error) {
 		},
 		Decision: sum.Decision,
 	}
-	if sub.Status == StatusReady && sub.ProgramAppID.Valid {
-		r.PriorSubmissions, err = s.priorProjectSubmissions(ctx, sub)
-		if err != nil {
-			return Review{}, fmt.Errorf("reading earlier project submissions: %w", err)
-		}
+	if r.History, err = s.history(ctx, sub); err != nil {
+		return Review{}, err
 	}
 	r.Packet, err = s.servePacket(ctx, sub, s.link(token), false)
 	return r, err
 }
 
-func (s *Service) priorProjectSubmissions(ctx context.Context, current db.Submission) ([]PriorSubmission, error) {
-	rows, err := s.st.SubmissionsOfUser(ctx, current.UserID)
-	if err != nil {
-		return nil, fmt.Errorf("listing submissions: %w", err)
+// history is sub's History, or nil unless sub is ready and addressed to a
+// program. Earlier means created before sub; withdrawn submissions don't
+// count.
+func (s *Service) history(ctx context.Context, sub db.Submission) (*History, error) {
+	if sub.Status != StatusReady || !sub.ProgramAppID.Valid {
+		return nil, nil
 	}
-	prior := make([]db.Submission, 0)
-	for _, old := range rows {
-		if old.ID == current.ID || old.Project != current.Project || !old.ProgramAppID.Valid ||
-			old.Status == StatusWithdrawn || !old.CreatedAt.Before(current.CreatedAt) {
+	rows, err := s.st.SubmissionPriorOfProject(ctx, db.SubmissionPriorOfProjectParams{
+		UserID: sub.UserID, Project: sub.Project, Before: sub.CreatedAt,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading earlier submissions of the project: %w", err)
+	}
+	h := &History{Prior: []PriorSubmission{}}
+	var ids []uuid.UUID
+	for _, r := range rows {
+		if r.ProgramAppID != sub.ProgramAppID {
+			h.Elsewhere++
 			continue
 		}
-		prior = append(prior, old)
+		ids = append(ids, r.ID)
+		h.Prior = append(h.Prior, PriorSubmission{
+			From: day(r.FromDay), To: day(r.ToDay), Status: r.Status,
+			CountedSeconds: r.CountedSeconds, CreatedAt: r.CreatedAt.UTC(),
+		})
 	}
-	if len(prior) == 0 {
-		return []PriorSubmission{}, nil
-	}
-	summaries, err := s.summaries(ctx, prior, forProgram)
+	decisions, err := s.decisions(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PriorSubmission, 0, len(summaries))
-	for _, old := range summaries {
-		if old.Program == nil {
-			continue
+	for i, id := range ids {
+		if d := decisions[id]; d != nil {
+			h.Prior[i].Decision = &PriorDecision{Value: d.Value, ApprovedSeconds: d.ApprovedSeconds}
 		}
-		var decision *PriorDecision
-		if old.Decision != nil {
-			decision = &PriorDecision{Value: old.Decision.Value, ApprovedSeconds: old.Decision.ApprovedSeconds}
-		}
-		out = append(out, PriorSubmission{
-			Program: *old.Program, From: old.From, To: old.To, Status: old.Status,
-			CountedSeconds: old.CountedSeconds, Decision: decision,
-		})
 	}
-	return out, nil
+	return h, nil
 }
 
 // DecisionInput is the body of POST /api/v1/review/{token}/decision.

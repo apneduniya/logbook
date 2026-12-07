@@ -1060,6 +1060,68 @@ func (q *Queries) SubmissionPlanRows(ctx context.Context, arg SubmissionPlanRows
 	return items, nil
 }
 
+const submissionPriorOfProject = `-- name: SubmissionPriorOfProject :many
+SELECT id, user_id, project, from_day, to_day, program_app_id, status, error, token_hash, token_enc, trust_at_submission, hackatime_user_id, packet, verified_minutes, mismatch_minutes, unbacked_minutes, counted_seconds, raw_seconds, parts_version, created_at, verified_at, decided_at, withdrawn_at FROM submissions
+WHERE user_id = $1
+  AND project = $2
+  AND program_app_id IS NOT NULL
+  AND status <> 'withdrawn'
+  AND created_at < $3::timestamptz
+ORDER BY created_at DESC, id
+`
+
+type SubmissionPriorOfProjectParams struct {
+	UserID  uuid.UUID
+	Project string
+	Before  time.Time
+}
+
+// The user's earlier submissions of one project that were addressed to a
+// program and not withdrawn, newest first: the history a review shows.
+func (q *Queries) SubmissionPriorOfProject(ctx context.Context, arg SubmissionPriorOfProjectParams) ([]Submission, error) {
+	rows, err := q.db.Query(ctx, submissionPriorOfProject, arg.UserID, arg.Project, arg.Before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Submission{}
+	for rows.Next() {
+		var i Submission
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Project,
+			&i.FromDay,
+			&i.ToDay,
+			&i.ProgramAppID,
+			&i.Status,
+			&i.Error,
+			&i.TokenHash,
+			&i.TokenEnc,
+			&i.TrustAtSubmission,
+			&i.HackatimeUserID,
+			&i.Packet,
+			&i.VerifiedMinutes,
+			&i.MismatchMinutes,
+			&i.UnbackedMinutes,
+			&i.CountedSeconds,
+			&i.RawSeconds,
+			&i.PartsVersion,
+			&i.CreatedAt,
+			&i.VerifiedAt,
+			&i.DecidedAt,
+			&i.WithdrawnAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const submissionProgramLock = `-- name: SubmissionProgramLock :one
 SELECT id FROM oauth_apps WHERE id = $1 AND deleted_at IS NULL FOR SHARE
 `
