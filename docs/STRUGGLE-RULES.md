@@ -159,7 +159,7 @@ The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) 
 
 ## Rules versions
 
-Every minute and every evidence day carries the rules version that computed it. The server, `logbook verify` and the agent's own audit re-check each minute with its own version (`replay.Engine`); a day's signed version is only metadata. The server accepts minutes of every version it can re-run, `v1` and `v2`, from any device: released agents don't update themselves and keep computing v1 until the person upgrades, and an upgraded agent still sends its older v1 rows.
+Every minute and every evidence day carries the rules version that computed it. The server's re-check of a submission and `logbook verify` replay each minute with its own version (`replay.Engine`); a day's signed version is only metadata. The server accepts minutes of every version it can re-run, `v1` and `v2`, from any device: released agents don't update themselves and keep computing v1 until the person upgrades, and an upgraded agent still sends its older v1 rows.
 
 ### Rules v2 (current)
 
