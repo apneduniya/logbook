@@ -70,7 +70,7 @@ An OAuth app can request only `profile` and optionally `read` when it is created
 
 ### OAuth app verification and Fraud Squad requests
 
-These routes require a signed-in Logbook session and CSRF protection on writes:
+These are the maker Admin panel's routes. They require a signed-in Logbook session and CSRF protection on writes; every one but `access` answers maker admins only, and anyone else signed in gets `403`. The panel's ban and integrity-report routes (`/api/v1/review/integrity-reports*`, `/api/v1/review/bans`, `/api/v1/review/users/ban` and `unban`) follow the same rule (ADR 0024).
 
 | Call | What |
 |---|---|
@@ -79,14 +79,16 @@ These routes require a signed-in Logbook session and CSRF protection on writes:
 | `POST /api/v1/review/oauth-apps/{id}/decision` | `{status: "verified"|"rejected", note}` on a `pending` app (else `404`). Verifying enables the selected ordinary scopes. Rejecting revokes every grant, unused code, consent request and token of the app and ends its Fraud Squad access. Audited `oauth_app.verify` |
 | `POST /api/v1/review/oauth-apps/{id}/revoke-verification` | `{note}` (1–1,000 characters, shown to the owner). Takes a `verified` app back to `rejected` (`409` if it isn't verified): every grant, unused code, consent request and token of the app stops working, client-credentials tokens included, and its Fraud Squad access ends. The owner can request verification again. Audited `oauth_app.verification_revoke` |
 | `POST /api/v1/review/oauth-apps/{id}/revoke-fraud-access` | `{note}`, as above. Ends the app's Fraud Squad access (`409` if it has none): the app loses `fraud_review` and its roster, `fraud_review` leaves every grant to it, and every unused code, consent request and token carrying it stops working. The app keeps its verification and its users' other access. Its approved application becomes `revoked` with the note; the owner can apply again, and investigators consent again. Audited `fraud_squad.revoke` |
-| `GET /api/v1/review/fraud-applications` | Pending organization applications and requested Slack IDs; maker admins only |
-| `POST /api/v1/review/fraud-applications/{id}/decision` | `{status: "approved"|"rejected", note}`. Approval requires a verified OAuth app and atomically grants `fraud_review` to the app plus the requested Slack-ID membership. Audited `fraud_squad.review` |
+| `GET /api/v1/review/fraud-applications` | Maker admins only. `{"applications": [{id, app_id, app_name, app_slug, organization, purpose, slack_ids, applicant_username, applicant_email, status, decision_note, created_at}]}`: the pending applications, oldest first |
+| `POST /api/v1/review/fraud-applications/{id}/decision` | `{status: "approved"|"rejected", note}` on a pending application (else `404`). Approval requires a verified OAuth app and that every requested Slack ID belongs to a current member (`400` otherwise); it atomically grants `fraud_review` to the app and replaces its roster with the requested Slack IDs. Audited `fraud_squad.review` |
 
 An application's `status` is `pending`, `approved`, `rejected` or `revoked`: approved, then ended by a maker admin (above) or by an edit of the app, which also ends Fraud Squad access.
 
-The app owner submits through `GET/POST /api/v1/me/apps/{id}/fraud-application`. They provide an organization and purpose, then enter Slack IDs or select current app members who may use Fraud Squad access. Every ID must belong to a current app member with Hack Club Auth `slack_id` linked. A pending request cannot be edited; after a decision, the owner can send an updated request. The existing approved roster stays active until an update is approved. When a selected person later authorizes the app with `fraud_review`, Logbook checks their Slack ID against the approved list. Removing a person during a later approved application takes effect on the next request.
+The app owner submits through `GET/POST /api/v1/me/apps/{id}/fraud-application`. They provide an organization and purpose, then the Slack IDs of the people who may use Fraud Squad access: members of the app, who tell the owner their Slack ID (the owner can include their own). Every ID must belong to a current app member with Hack Club Auth `slack_id` linked when a maker admin approves. A pending request cannot be edited; after a decision, the owner can send an updated request. The existing approved roster stays active until an update is approved, and approving replaces it.
 
-Fraud Squad OAuth tokens may call the existing read-only `/api/admin/v1/` endpoints. They do not grant server-admin commands, an admin key, browser review-panel access, or write access. Each successful or failed read is stored in `fraud_api_reads` with the acting user, app and token, target users, request parameters and status. See [Admin API](admin.md#auth).
+A person on the roster still has to consent to the app with `fraud_review` themselves. Their linked Slack ID must be on the roster and they must still be a member of the app whenever a `fraud_review` code or token is issued to them (consent, authorize, exchange, refresh) and on every admin API request. Removing a member from the app also takes their Slack ID off the roster and revokes their grant, unused codes and tokens for the app, so it takes effect at once.
+
+Fraud Squad OAuth tokens may call the existing read-only `/api/admin/v1/` endpoints. They do not grant server-admin commands, an admin key, browser review-panel access, or write access. Each successful or failed read is stored in `fraud_api_reads` with the acting user, app and token, target users, request parameters and status, and listed in the read users' `user/audit_log`. See [Admin API](admin.md#audit).
 
 ### `GET /oauth/authorize`
 
