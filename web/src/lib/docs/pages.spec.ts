@@ -1,0 +1,77 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { DOC_PAGES, DOCS_SITE, type DocSection } from './pages.ts';
+
+// Docs site pages checked against what ships. Pages left out still describe
+// what this release changed (the review page's TRUST panel and submitter,
+// the inbox's submitter column, admin-key-only Fraud Squad access, bans
+// staying in Hackatime, rules v1 as the current rules) until the site is
+// updated.
+const CHECKED_SITE_PAGES = [
+	'/users/install/',
+	'/users/coming-from-hackatime/',
+	'/users/check-it-works/',
+	'/users/privacy/',
+	'/users/troubleshooting/',
+	'/reviewers/open-a-review-link/',
+	'/reviewers/read-the-hours/',
+	'/reviewers/days-and-ai-sessions/',
+	'/reviewers/decide/',
+	'/reviewers/paste-into-airtable/',
+	'/programs/oauth/',
+	'/programs/register-an-app/',
+	'/programs/add-reviewers/',
+	'/programs/switch-from-hackatime/',
+	'/programs/api-reference/',
+	'/fraud-squad/verify-a-bundle/',
+	'/fraud-squad/audit-log/',
+	'/fraud-squad/get-an-admin-key/'
+];
+const REPO_DOCS = 'https://github.com/apneduniya/logbook/blob/main/';
+
+function sections(list: DocSection[]): DocSection[] {
+	return list.flatMap((s) => [s, ...sections(s.subsections ?? [])]);
+}
+const all = Object.values(DOC_PAGES).flatMap((page) => sections(page.sections));
+const links = all.flatMap((s) => s.links ?? []);
+const text = all.flatMap((s) => [...(s.paragraphs ?? []), ...(s.bullets ?? [])]).join('\n');
+
+// GitHub's heading anchors: lower case, punctuation dropped, spaces to dashes.
+const anchor = (heading: string) =>
+	heading
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}\s_-]/gu, '')
+		.replace(/\s/g, '-');
+
+describe('in-app docs pages', () => {
+	it.each(links.filter((l) => l.href.startsWith(DOCS_SITE)))(
+		'links only checked docs site pages: $href',
+		({ href }) => {
+			expect(CHECKED_SITE_PAGES).toContain(href.slice(DOCS_SITE.length));
+		}
+	);
+
+	it.each(links.filter((l) => l.href.startsWith(REPO_DOCS)))(
+		'links repository docs that exist: $href',
+		({ href }) => {
+			const [path, hash] = href.slice(REPO_DOCS.length).split('#');
+			const file = fileURLToPath(new URL(`../../../../${path}`, import.meta.url));
+			expect(existsSync(file), path).toBe(true);
+			if (hash) {
+				const headings = [...readFileSync(file, 'utf8').matchAll(/^#+\s+(.+)$/gm)];
+				expect(headings.map(([, h]) => anchor(h))).toContain(hash);
+			}
+		}
+	);
+
+	it('says Logbook runs its own bans', () => {
+		expect(text).not.toMatch(/bans (?:remain|stay) in Hackatime/i);
+		expect(text).toMatch(/Logbook runs its own bans/);
+	});
+
+	it('describes rules v2: agent minutes count only with input in that minute', () => {
+		expect(text).toMatch(/While an AI agent works, a minute counts when you are at the keyboard/);
+		expect(text).not.toMatch(/within (?:the last )?3 minutes/);
+	});
+});
