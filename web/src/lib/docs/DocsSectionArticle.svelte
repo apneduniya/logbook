@@ -67,7 +67,7 @@
 					title: 'Import Hackatime history',
 					paragraphs: [
 						'Link Hackatime from Settings to import its heartbeat history in the background. Project details show the combined at-the-keyboard total and split it into time imported from Hackatime and time tracked by Logbook; duplicate heartbeats count once.',
-						'Imported heartbeats do not identify which YSWS received a past submission. The review page can show earlier submissions recorded by Logbook; older submissions made elsewhere need to be supplied by that YSWS integration.'
+						'Imported heartbeats do not identify which YSWS received a past submission. The review page shows your earlier Logbook submissions of the project to the same program, and only how many went to other programs; older submissions made elsewhere need to be supplied by that YSWS integration.'
 					]
 				},
 				{
@@ -130,7 +130,7 @@
 						{
 							title: 'What the review page gives you',
 							paragraphs: [
-								'One page per submission brings together the counted hours, time at the keyboard, and one-third AI comparison; evidence showing whether the server recounted each minute from signed device logs; every cut and flag with its reason; a minute-by-minute view of each day with commits and AI sessions; earlier non-withdrawn Logbook submissions for the same project (program, dates, hours, status and decision, without submitter identity); an Airtable-ready justification; and the approve, adjust, or reject decision when you are a program reviewer. Hackatime account and trust details stay private; Logbook checks eligibility on the server when a reviewer decides.'
+								'One page per submission brings together the counted hours, time at the keyboard, and one-third AI comparison; evidence showing whether the server recounted each minute from signed device logs; every cut and flag with its reason; a minute-by-minute view of each day with commits and AI sessions; the submitter’s earlier Logbook submissions of the same project to your program (dates, hours, status and decision, without submitter identity) and how many went to other programs; an Airtable-ready justification; and the approve, adjust, or reject decision when you are a program reviewer. Hackatime account and trust details stay private; Logbook checks eligibility on the server when a reviewer decides.'
 							]
 						},
 						{
@@ -139,6 +139,7 @@
 								'Open the review link. Reading does not need an account; deciding requires sign-in and reviewer access for the program.',
 								'Read the hours, cuts, and flags.',
 								'Check the signed evidence, earlier submissions, days, and AI sessions when something needs a closer look. Logbook rechecks eligibility on the server when you decide; it does not show the submitter’s Hackatime account or trust details.',
+								'To confirm the submission is your applicant’s, enter their Logbook username or Slack ID under Submitter. You only learn yes or no, and each check is recorded.',
 								'Approve, adjust, or reject the submission.',
 								'Copy the justification into Airtable. For multiple submissions, work from the inbox.'
 							]
@@ -283,7 +284,7 @@
 						{
 							title: 'What imported Hackatime history can show',
 							paragraphs: [
-								'Linking Hackatime imports heartbeat activity and its project names. Those heartbeat records do not say which YSWS received a past submission. The review page lists earlier submissions recorded by Logbook; the Fraud Squad API can read the full Logbook submission history. YSWS integrations would need to provide their older external submission records to include them here.'
+								'Linking Hackatime imports heartbeat activity and its project names. Those heartbeat records do not say which YSWS received a past submission. The review page lists the submitter’s earlier Logbook submissions to the same program and counts those to other programs; the Fraud Squad API can read the full Logbook submission history. YSWS integrations would need to provide their older external submission records to include them here.'
 							]
 						},
 						{
@@ -327,7 +328,7 @@
 						{
 							title: 'Every call is recorded',
 							paragraphs: [
-								'Fraud Squad OAuth reads are recorded in a dedicated audit trail with the user, OAuth app, token, path, parameters, target users, and result status. Server-admin key reads have a separate audit record. Both investigation paths are read-only; bans remain in Hackatime.'
+								'Fraud Squad OAuth reads are recorded in a dedicated audit trail with the user, OAuth app, token, path, parameters, target users, and result status. Server-admin key reads have a separate audit record. Both investigation paths are read-only. Logbook’s own account bans are a separate maker-admin action, recorded in the main audit log.'
 							]
 						},
 						{
