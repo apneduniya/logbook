@@ -326,7 +326,7 @@ func (s *Service) AuditFraudRead(ctx context.Context, userID, appID, tokenID uui
 		return fmt.Errorf("encoding Fraud Squad audit parameters: %w", err)
 	}
 	if status < -1<<31 || status > 1<<31-1 {
-		return fmt.Errorf("Fraud Squad response status %d is outside int32 range", status)
+		return fmt.Errorf("fraud squad response status %d is outside int32 range", status)
 	}
 	if err := s.st.FraudAPIReadInsert(ctx, db.FraudAPIReadInsertParams{
 		ActorUserID: pgtype.UUID{Bytes: userID, Valid: true}, OauthAppID: appID, OauthTokenID: tokenID,

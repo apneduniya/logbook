@@ -29,11 +29,11 @@ const MaxReasonLen = 500
 
 // ReviewSubmission is the submission as the review link shows it.
 type ReviewSubmission struct {
-	ID        uuid.UUID `json:"id"`
-	Project   string    `json:"project"`
-	From      string    `json:"from"`
-	To        string    `json:"to"`
-	Status    string    `json:"status"`
+	ID      uuid.UUID `json:"id"`
+	Project string    `json:"project"`
+	From    string    `json:"from"`
+	To      string    `json:"to"`
+	Status  string    `json:"status"`
 	// User is intentionally omitted from public review responses.
 	User      Submitter `json:"-"`
 	Program   *Program  `json:"program"`
@@ -46,20 +46,20 @@ type ReviewSubmission struct {
 // Review is GET /api/v1/review/{token}. Packet is nil unless the
 // submission is ready.
 type Review struct {
-	Submission       ReviewSubmission       `json:"submission"`
-	Packet           *submission.Packet     `json:"packet"`
-	Decision         *Decision              `json:"decision"`
-	PriorSubmissions []PriorSubmission      `json:"prior_submissions,omitempty"`
+	Submission       ReviewSubmission   `json:"submission"`
+	Packet           *submission.Packet `json:"packet"`
+	Decision         *Decision          `json:"decision"`
+	PriorSubmissions []PriorSubmission  `json:"prior_submissions,omitempty"`
 }
 
 // PriorSubmission is an earlier non-withdrawn Logbook submission for the same
 // submitter and project. It deliberately contains no submitter identity.
 type PriorSubmission struct {
-	Program        Program   `json:"program"`
-	From           string    `json:"from"`
-	To             string    `json:"to"`
-	Status         string    `json:"status"`
-	CountedSeconds int64     `json:"counted_seconds"`
+	Program        Program        `json:"program"`
+	From           string         `json:"from"`
+	To             string         `json:"to"`
+	Status         string         `json:"status"`
+	CountedSeconds int64          `json:"counted_seconds"`
 	Decision       *PriorDecision `json:"decision"`
 }
 
