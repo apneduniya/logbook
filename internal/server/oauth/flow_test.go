@@ -87,8 +87,9 @@ func TestProfileOnlyTokenCantRead(t *testing.T) {
 func TestCodeFlowWithPKCEPublicClient(t *testing.T) {
 	e := newEnv(t)
 	owner, alice := e.user("owner"), e.user("alice")
-	app := e.createAppWith(owner, map[string]any{
+	app := e.createVerifiedAppWith(owner, map[string]any{
 		"name": "Desktop", "slug": "desktop", "redirect_uris": []string{callback}, "confidential": false,
+		"scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
 	})
 	if app.ClientSecret != "" || app.Confidential {
 		t.Fatalf("public client got a secret: %+v", app)

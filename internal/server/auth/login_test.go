@@ -27,7 +27,7 @@ func TestLoginRedirectsToHCAWithStateAndPKCE(t *testing.T) {
 		"client_id":             e.hca.clientID,
 		"redirect_uri":          testBaseURL + "/auth/callback",
 		"response_type":         "code",
-		"scope":                 "email name",
+		"scope":                 "email name slack_id",
 		"code_challenge_method": "S256",
 	}
 	for k, want := range checks {

@@ -79,7 +79,7 @@ func (p Packet) MarshalJSON() ([]byte, error) {
 // HackatimeLinkedNow and HackatimeAccountChanged are set when the packet
 // is served. HackatimeAccountChanged is true when the submitter is linked
 // now to another Hackatime account than at submission: Now is that
-// account's level.
+// account's level. Program-facing review responses omit this structure.
 type Trust struct {
 	AtSubmission            string     `json:"at_submission"`
 	Now                     string     `json:"now,omitempty"`

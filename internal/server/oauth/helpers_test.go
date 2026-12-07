@@ -137,24 +137,43 @@ func mustJSON(v any) string {
 }
 
 type appJSON struct {
-	ID           string   `json:"id"`
-	ClientID     string   `json:"client_id"`
-	ClientSecret string   `json:"client_secret"`
-	Name         string   `json:"name"`
-	Slug         string   `json:"slug"`
-	RedirectURIs []string `json:"redirect_uris"`
-	Public       bool     `json:"public"`
-	Confidential bool     `json:"confidential"`
-	Role         string   `json:"role"`
+	ID                 string   `json:"id"`
+	ClientID           string   `json:"client_id"`
+	ClientSecret       string   `json:"client_secret"`
+	Name               string   `json:"name"`
+	Slug               string   `json:"slug"`
+	RedirectURIs       []string `json:"redirect_uris"`
+	Public             bool     `json:"public"`
+	Confidential       bool     `json:"confidential"`
+	Role               string   `json:"role"`
+	VerificationStatus string   `json:"verification_status"`
 }
 
-// createApp registers a confidential app with the callback URIs.
+// createApp registers and verifies a confidential app for tests of the normal
+// OAuth flow. Tests of registration itself use createAppWith directly.
 func (e *env) createApp(owner uuid.UUID, slug string) appJSON {
 	e.t.Helper()
-	return e.createAppWith(owner, map[string]any{
+	return e.createVerifiedAppWith(owner, map[string]any{
 		"name": "App " + slug, "slug": slug, "redirect_uris": []string{callback, devCallback},
-		"homepage_url": "https://program.test",
+		"homepage_url": "https://program.test", "scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
 	})
+}
+
+func (e *env) createVerifiedAppWith(owner uuid.UUID, body map[string]any) appJSON {
+	e.t.Helper()
+	app := e.createAppWith(owner, body)
+	id, err := uuid.Parse(app.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.svc.RequestOAuthAppVerification(context.Background(), owner, id); err != nil {
+		e.t.Fatalf("request app verification: %v", err)
+	}
+	if err := e.svc.ReviewOAuthApp(context.Background(), owner, id, "verified", ""); err != nil {
+		e.t.Fatalf("verify app: %v", err)
+	}
+	app.VerificationStatus = "verified"
+	return app
 }
 
 func (e *env) createAppWith(owner uuid.UUID, body map[string]any) appJSON {

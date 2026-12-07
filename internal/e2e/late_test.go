@@ -37,11 +37,10 @@ func (r *rig) reading(from, to time.Time) {
 // at +47. The spooled calls belong to the third prompt's turn, so its
 // minutes from 0 on are the third repeat of a prompt (a loop cut).
 //
-// The catch-up run at +48 runs before the startup drain and computes +2 at
-// 60 s; it must not upload it, or the server would freeze that value before
-// the drained events could correct it. No minute becomes final before the
-// drain has finished and the agent has been up for the settle period, so
-// the drained calls count, and agent, server and replays agree.
+// The catch-up run at +48 happens before the startup drain. Its provisional
+// result may change when the spooled events arrive, so it must not upload +2
+// yet. No minute becomes final before the drain has finished and the agent
+// has been up for the settle period, so agent, server and replays agree.
 func TestSpoolDrainedAfterRestartCountsBeforeFinality(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, m(-30).Add(5*time.Second), withSettle(15*time.Minute))
@@ -70,9 +69,6 @@ func TestSpoolDrainedAfterRestartCountsBeforeFinality(t *testing.T) {
 	r.restart(func(o *crediting.Options) { o.Drained = drained })
 	r.set(m(47).Add(5 * time.Second))
 	r.run() // the catch-up run before the drain
-	if got := r.storedCredit(m(2)); got != 60 {
-		t.Fatalf("+2 computed %d s before the drain, want 60 (the turn seems to end at its prompt)", got)
-	}
 	if rows, _ := r.serverRows(m(2)); len(rows) != 0 {
 		t.Fatalf("+2 uploaded (%v) before the spool was drained", rows)
 	}

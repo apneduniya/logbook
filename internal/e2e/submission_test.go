@@ -692,7 +692,7 @@ func wantPacket(t *testing.T, s *subServer, id string, p *submission.Packet, des
 		names = append(names, d.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"desktop", "laptop"}) {
+	if !slices.Equal(names, []string{"Device 1", "Device 2"}) {
 		t.Fatalf("devices = %v", names)
 	}
 

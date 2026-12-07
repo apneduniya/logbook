@@ -13,9 +13,12 @@ import (
 func TestCreateApp(t *testing.T) {
 	e := newEnv(t)
 	owner := e.user("owner")
-	app := e.createApp(owner, "stardance")
+	app := e.createAppWith(owner, map[string]any{
+		"name": "App stardance", "slug": "stardance", "redirect_uris": []string{callback, devCallback},
+		"homepage_url": "https://program.test",
+	})
 	if app.ClientID != app.ID || !strings.HasPrefix(app.ClientSecret, "lbs_") || !app.Confidential ||
-		app.Role != "owner" || app.Public || len(app.RedirectURIs) != 2 {
+		app.Role != "owner" || app.Public || app.VerificationStatus != "unverified" || len(app.RedirectURIs) != 2 {
 		t.Fatalf("app = %+v", app)
 	}
 	if n := e.count("SELECT count(*) FROM oauth_apps WHERE secret_hash = $1", []byte(app.ClientSecret)); n != 0 {
@@ -255,7 +258,7 @@ func TestMembers(t *testing.T) {
 		t.Fatalf("removed reviewer reads members = %d", rec.Code)
 	}
 	got := actions(t, e.st, owner)
-	if strings.Join(got, ",") != "app.create,app.member_add,app.member_remove" {
+	if strings.Join(got, ",") != "app.create,oauth_app.verification_request,oauth_app.verify,app.member_add,app.member_remove" {
 		t.Fatalf("audit = %v", got)
 	}
 }
@@ -263,8 +266,11 @@ func TestMembers(t *testing.T) {
 func TestDeletedAppStops(t *testing.T) {
 	e := newEnv(t)
 	owner, alice := e.user("owner"), e.user("alice")
-	app := e.createApp(owner, "stardance")
-	e.do(http.MethodPatch, "/api/v1/me/apps/"+app.ID, owner, `{"public":true}`)
+	app := e.createVerifiedAppWith(owner, map[string]any{
+		"name": "App stardance", "slug": "stardance", "redirect_uris": []string{callback, devCallback},
+		"homepage_url": "https://program.test", "public": true,
+		"scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
+	})
 	tok := e.mustExchange(app, e.codeFor(alice, authParams(app, "profile read")), "")
 	pendingCode := e.codeFor(alice, authParams(app, "profile"))
 	bob := e.user("bob")
@@ -306,9 +312,9 @@ func TestDeletedAppStops(t *testing.T) {
 func TestPrograms(t *testing.T) {
 	e := newEnv(t)
 	owner := e.user("owner")
-	e.createAppWith(owner, map[string]any{"name": "Zeta", "slug": "zeta", "redirect_uris": []string{callback}, "public": true,
+	e.createVerifiedAppWith(owner, map[string]any{"name": "Zeta", "slug": "zeta", "redirect_uris": []string{callback}, "public": true,
 		"homepage_url": "https://zeta.test"})
-	e.createAppWith(owner, map[string]any{"name": "alpha", "slug": "alpha", "redirect_uris": []string{callback}, "public": true})
+	e.createVerifiedAppWith(owner, map[string]any{"name": "alpha", "slug": "alpha", "redirect_uris": []string{callback}, "public": true})
 	e.createApp(owner, "private")
 	rec := e.do(http.MethodGet, "/api/v1/programs", [16]byte{}, "")
 	if rec.Code != http.StatusOK {

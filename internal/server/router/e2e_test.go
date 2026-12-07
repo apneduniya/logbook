@@ -52,6 +52,7 @@ type server struct {
 	h         http.Handler
 	box       *secretbox.Box
 	adminKeys *admin.Keys
+	oauthSvc  *oauth.Service
 }
 
 func newServer(t *testing.T) *server {
@@ -100,7 +101,7 @@ func newServer(t *testing.T) *server {
 		Admin:       admin.NewService(st, checker, clock),
 		AdminKeys:   adminKeys,
 	}, router.Options{WebOrigin: webOrigin})
-	return &server{t: t, st: st, h: h, box: box, adminKeys: adminKeys}
+	return &server{t: t, st: st, h: h, box: box, adminKeys: adminKeys, oauthSvc: oauthSvc}
 }
 
 // request describes one call. Only the credentials that are set are sent.
@@ -221,8 +222,19 @@ func (a app) creds() *[2]string { return &[2]string{a.ClientID, a.ClientSecret} 
 // registerApp registers a confidential app as owner.
 func (s *server) registerApp(owner *browser, slug string) app {
 	s.t.Helper()
-	body := `{"name": "Program ` + slug + `", "slug": "` + slug + `", "redirect_uris": ["` + callback + `"], "homepage_url": "https://program.test"}`
-	return decode[app](s.t, s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps", browser: owner, body: body}, http.StatusCreated))
+	body := `{"name": "Program ` + slug + `", "slug": "` + slug + `", "redirect_uris": ["` + callback + `"], "homepage_url": "https://program.test", "scopes": ["profile", "read"]}`
+	a := decode[app](s.t, s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps", browser: owner, body: body}, http.StatusCreated))
+	id, err := uuid.Parse(a.ID)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if _, err := s.oauthSvc.RequestOAuthAppVerification(context.Background(), owner.id, id); err != nil {
+		s.t.Fatalf("request app verification: %v", err)
+	}
+	if err := s.oauthSvc.ReviewOAuthApp(context.Background(), owner.id, id, "verified", ""); err != nil {
+		s.t.Fatalf("verify app: %v", err)
+	}
+	return a
 }
 
 // authorize runs GET /oauth/authorize and the consent page's calls for

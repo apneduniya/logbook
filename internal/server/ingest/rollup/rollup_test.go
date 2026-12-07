@@ -13,8 +13,8 @@ var t0 = time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
 func at(d time.Duration) time.Time { return t0.Add(d) }
 
 var (
-	keyA = Key{Project: "alpha", Language: "Go", Editor: "vscode", Category: "coding"}
-	keyB = Key{Project: "beta", Language: "Rust", Editor: "neovim", Category: "debugging"}
+	keyA = Key{Project: "alpha", Language: "Go", Editor: "vscode", OperatingSystem: UnknownOperatingSystem, Category: "coding"}
+	keyB = Key{Project: "beta", Language: "Rust", Editor: "neovim", OperatingSystem: UnknownOperatingSystem, Category: "debugging"}
 )
 
 func hb(d time.Duration, k Key) Heartbeat { return Heartbeat{Time: at(d), Key: k} }
@@ -68,7 +68,7 @@ func TestCompute(t *testing.T) {
 		{
 			name: "empty project rolls up as Unknown",
 			hbs:  []Heartbeat{hb(0, keyA), hb(10*s, Key{Language: "Go"})},
-			want: []Row{{Minute: at(0), Key: Key{Project: UnknownProject, Language: "Go"}, Seconds: 10}},
+			want: []Row{{Minute: at(0), Key: Key{Project: UnknownProject, Language: "Go", OperatingSystem: UnknownOperatingSystem}, Seconds: 10}},
 		},
 		{
 			name: "groups in one minute share it and sum to the wall clock",
