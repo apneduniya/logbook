@@ -286,23 +286,23 @@ func reviewerPacket(p *submission.Packet) any {
 	if p == nil {
 		return nil
 	}
-	copy := *p
-	copy.Devices = append([]submission.PacketDevice(nil), p.Devices...)
-	for i := range copy.Devices {
-		copy.Devices[i].Name = "Device " + strconv.Itoa(i+1)
-		copy.Devices[i].OS = ""
+	reviewerPacket := *p
+	reviewerPacket.Devices = append([]submission.PacketDevice(nil), p.Devices...)
+	for i := range reviewerPacket.Devices {
+		reviewerPacket.Devices[i].Name = "Device " + strconv.Itoa(i+1)
+		reviewerPacket.Devices[i].OS = ""
 	}
 	return struct {
 		submission.Packet
 		Trust *submission.Trust `json:"trust,omitempty"`
-	}{Packet: copy}
+	}{Packet: reviewerPacket}
 }
 
 func reviewerReviewJSON(out Review) any {
 	return struct {
 		Submission ReviewSubmission `json:"submission"`
-		Packet     any               `json:"packet"`
-		Decision   *Decision         `json:"decision"`
+		Packet     any              `json:"packet"`
+		Decision   *Decision        `json:"decision"`
 	}{Submission: out.Submission, Packet: reviewerPacket(out.Packet), Decision: out.Decision}
 }
 

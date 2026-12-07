@@ -38,10 +38,11 @@ func golden(t *testing.T, name string, got []byte) {
 // packetInput is the fixture as submitted for app on 2026-11-20: device A
 // (laptop) backs its minutes, but the server's replay credits 00:15 with
 // 60 s where the device said 45 s; device B (desktop) also credited app
-// from 00:40 to 00:44 and lib at 00:46, and has added no part.
+// from 00:40 to 00:44 and lib at 00:46, and has added no part. It includes
+// one minute where the person watches the active AI agent at the keyboard.
 func packetInput(t *testing.T) (PacketInput, *fixture) {
 	t.Helper()
-	f := newFixture(t)
+	f := newFixtureWithAgentPresence(t, true)
 	rows := slices.Clone(f.frozen)
 	i := slices.IndexFunc(rows, func(r Minute) bool { return r.Minute.Equal(at(0, 15)) })
 	if i < 0 || rows[i].Credited != 60 {

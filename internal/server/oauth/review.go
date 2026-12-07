@@ -18,9 +18,9 @@ import (
 	"github.com/apneduniya/logbook/internal/server/store/db"
 )
 
-// OAuthAppReview is the information shown to the small Logbook app-review
+// AppReview is the information shown to the small Logbook app-review
 // panel. It contains registration details, never credentials.
-type OAuthAppReview struct {
+type AppReview struct {
 	ID                 uuid.UUID `json:"id"`
 	Name               string    `json:"name"`
 	Slug               string    `json:"slug"`
@@ -52,14 +52,14 @@ type FraudRequest struct {
 }
 
 // OAuthAppReviewQueue returns registrations awaiting a decision.
-func (s *Service) OAuthAppReviewQueue(ctx context.Context) ([]OAuthAppReview, error) {
+func (s *Service) OAuthAppReviewQueue(ctx context.Context) ([]AppReview, error) {
 	rows, err := s.st.OAuthAppReviewQueue(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing OAuth apps for review: %w", err)
 	}
-	out := make([]OAuthAppReview, len(rows))
+	out := make([]AppReview, len(rows))
 	for i, r := range rows {
-		out[i] = OAuthAppReview{
+		out[i] = AppReview{
 			ID: r.ID, Name: r.Name, Slug: r.Slug, HomepageURL: r.HomepageUrl,
 			RedirectURIs: r.RedirectUris, Scopes: r.Scopes, VerificationStatus: r.VerificationStatus,
 			VerificationNote: r.VerificationNote, OwnerUsername: r.OwnerUsername,
@@ -324,6 +324,9 @@ func (s *Service) AuditFraudRead(ctx context.Context, userID, appID, tokenID uui
 	b, err := json.Marshal(params)
 	if err != nil {
 		return fmt.Errorf("encoding Fraud Squad audit parameters: %w", err)
+	}
+	if status < -1<<31 || status > 1<<31-1 {
+		return fmt.Errorf("Fraud Squad response status %d is outside int32 range", status)
 	}
 	if err := s.st.FraudAPIReadInsert(ctx, db.FraudAPIReadInsertParams{
 		ActorUserID: pgtype.UUID{Bytes: userID, Valid: true}, OauthAppID: appID, OauthTokenID: tokenID,

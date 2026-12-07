@@ -83,7 +83,7 @@ func (h *Handler) reviewOAuthApps(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	noStore(w)
-	httpapi.WriteJSON(w, http.StatusOK, map[string][]OAuthAppReview{"apps": apps})
+	httpapi.WriteJSON(w, http.StatusOK, map[string][]AppReview{"apps": apps})
 	return nil
 }
 

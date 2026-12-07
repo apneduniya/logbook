@@ -73,14 +73,14 @@ type Project struct {
 	LogbookSeconds   *int64 `json:"logbook_seconds,omitempty"`
 	// CreditedSeconds is human time credited by the agent, capped at 60 s per
 	// minute across devices (ADR 0014); null when the user has never registered a device.
-	CreditedSeconds *int64     `json:"credited_seconds"`
+	CreditedSeconds *int64 `json:"credited_seconds"`
 	// AISeconds is agent-only time, one minute per agent-labelled minute.
-	AISeconds       int64      `json:"ai_seconds"`
-	LastActivity    *time.Time `json:"last_activity"`
-	Languages       []Language `json:"languages"`
-	RepoURL         string     `json:"repo_url"`
-	Hidden          bool       `json:"hidden"`
-	Archived        bool       `json:"archived"`
+	AISeconds    int64      `json:"ai_seconds"`
+	LastActivity *time.Time `json:"last_activity"`
+	Languages    []Language `json:"languages"`
+	RepoURL      string     `json:"repo_url"`
+	Hidden       bool       `json:"hidden"`
+	Archived     bool       `json:"archived"`
 }
 
 // Patch holds the settings to change; nil fields are left as they are.
@@ -121,9 +121,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) ([]Project, error)
 	}
 	perProject := make([]db.ProjectsSourceTotalsRow, len(sources))
 	for i, source := range sources {
-		perProject[i] = db.ProjectsSourceTotalsRow{
-			Project: source.Project, ImportedFraction: source.ImportedFraction,
-		}
+		perProject[i] = db.ProjectsSourceTotalsRow(source)
 	}
 	return merge(totals, settings, credited, perProject), nil
 }

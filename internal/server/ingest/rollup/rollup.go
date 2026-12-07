@@ -15,6 +15,7 @@ const Timeout = 2 * time.Minute
 // UnknownProject is the rollup project name for heartbeats without a project.
 const UnknownProject = "Unknown"
 
+// UnknownOperatingSystem is the rollup value for heartbeats without an OS.
 const UnknownOperatingSystem = "Unknown"
 
 // maxSecondsPerMinute is the most a single minute can hold across all groups.
@@ -22,11 +23,11 @@ const maxSecondsPerMinute = 60
 
 // Key is the set of attributes a rollup row is grouped by.
 type Key struct {
-	Project  string
-	Language string
-	Editor   string
+	Project         string
+	Language        string
+	Editor          string
 	OperatingSystem string
-	Category string
+	Category        string
 }
 
 func (k Key) compare(o Key) int {

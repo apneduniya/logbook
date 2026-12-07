@@ -56,8 +56,8 @@ type Options struct {
 	// Submit runs the local evidence preview or a user-confirmed submission.
 	// Requests are accepted only from config.WebOrigin(Settings().ServerURL).
 	Submit SubmissionRunner
-	Logger        *slog.Logger
-	Now           func() time.Time
+	Logger *slog.Logger
+	Now    func() time.Time
 	// StatusBarTimeout and StatusBarTTL tune the proxy (defaults 3 s and 30 s).
 	StatusBarTimeout, StatusBarTTL time.Duration
 	// OTLP, if set, serves POST /v1/metrics and POST /v1/logs (Claude Code's

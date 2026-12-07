@@ -197,16 +197,16 @@ func recompute(ctx context.Context, q *db.Queries, userID uuid.UUID, windows []r
 	rows := rollup.Compute(hbs, windows)
 
 	p := db.ReplaceUserMinutesParams{
-		WindowStarts: winStarts,
-		WindowEnds:   winEnds,
-		UserID:       userID,
-		Minutes:      make([]time.Time, len(rows)),
-		Projects:     make([]string, len(rows)),
-		Languages:    make([]string, len(rows)),
-		Editors:      make([]string, len(rows)),
+		WindowStarts:     winStarts,
+		WindowEnds:       winEnds,
+		UserID:           userID,
+		Minutes:          make([]time.Time, len(rows)),
+		Projects:         make([]string, len(rows)),
+		Languages:        make([]string, len(rows)),
+		Editors:          make([]string, len(rows)),
 		OperatingSystems: make([]string, len(rows)),
-		Categories:   make([]string, len(rows)),
-		Seconds:      make([]int16, len(rows)),
+		Categories:       make([]string, len(rows)),
+		Seconds:          make([]int16, len(rows)),
 	}
 	for i, r := range rows {
 		p.Minutes[i], p.Seconds[i] = r.Minute, r.Seconds

@@ -77,6 +77,10 @@ type fixture struct {
 }
 
 func newFixture(t testing.TB) *fixture {
+	return newFixtureWithAgentPresence(t, false)
+}
+
+func newFixtureWithAgentPresence(t testing.TB, inputDuringAgent bool) *fixture {
 	t.Helper()
 	var evs []logged
 	add := func(when time.Time, row func(seq int64) evidence.Row) { evs = append(evs, logged{at: when, row: row}) }
@@ -92,6 +96,12 @@ func newFixture(t testing.TB) *fixture {
 	away := func(t time.Time) bool { return !t.Before(at(0, 25)) && t.Before(at(0, 38)) }
 	for s := at(-1, 20); s.Before(at(0, 50)); s = s.Add(15 * time.Second) {
 		if away(s) {
+			if inputDuringAgent && s.Equal(at(0, 26)) {
+				// Keep one counted with-AI minute in the packet fixture.
+				add(s, func(seq int64) evidence.Row {
+					return evidence.ActivityRow(seq, wire.ActivitySample{Time: s, IdleSeconds: 1, FocusApp: "Code", FocusKind: "editor"})
+				})
+			}
 			continue
 		}
 		add(s, func(seq int64) evidence.Row {
