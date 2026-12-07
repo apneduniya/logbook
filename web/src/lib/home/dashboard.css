@@ -119,6 +119,18 @@
 	color: var(--dash-faint);
 	font-size: 11px;
 }
+.rd-install-lede {
+	max-width: 68ch;
+	margin: 0;
+	color: var(--dash-muted);
+	font-size: 14px;
+	line-height: 1.5;
+}
+.rd-install-wait {
+	margin: 12px 0 0;
+	color: var(--dash-faint);
+	font-size: 13px;
+}
 .rd-grid-2 {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

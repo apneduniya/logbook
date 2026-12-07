@@ -1,7 +1,8 @@
 <!--
-  The signed-in home: total time, a filter menu, project durations, the
-  language and editor pies, the project timeline, the OS and category pies,
-  the streak and the coding rhythm. Styled by dashboard.css.
+  The signed-in home: total time, a filter menu, the agent's install until
+  the first device registers, project durations, the language and editor
+  pies, the project timeline, the OS and category pies, the streak and the
+  coding rhythm. Styled by dashboard.css.
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
@@ -11,6 +12,7 @@
 	import type { Project, Range, Summary, Today } from '#lib/types.ts';
 	import {
 		editorTotals,
+		needsAgent,
 		osName,
 		todayIntro,
 		totalSeconds,
@@ -20,6 +22,7 @@
 	import { rangeSearch } from './range.ts';
 	import CodingRhythm from './CodingRhythm.svelte';
 	import DashPanel from './DashPanel.svelte';
+	import InstallPrompt from './InstallPrompt.svelte';
 	import PiePanel from './PiePanel.svelte';
 	import ProjectsPanel from './ProjectsPanel.svelte';
 	import ProjectTimeline from './ProjectTimeline.svelte';
@@ -150,6 +153,9 @@
 				Select a chart label to filter that breakdown; select it again to clear the filter.
 			</p>
 		</div>
+	{/if}
+	{#if needsAgent(today)}
+		<InstallPrompt />
 	{/if}
 	<div class="rd-grid-2 rd-project-language-row">
 		<div class="rd-project-duration-measure" bind:this={projectDuration}>

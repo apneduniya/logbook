@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Range, Summary } from '#lib/types.ts';
-import { importedSeconds, todayIntro, totalSeconds, trackedSeconds } from './dashboard.ts';
+import {
+	importedSeconds,
+	needsAgent,
+	todayIntro,
+	totalSeconds,
+	trackedSeconds
+} from './dashboard.ts';
 
 function summary(over: Partial<Summary> = {}): Summary {
 	return {
@@ -141,5 +147,17 @@ describe('todayIntro', () => {
 		]
 	])('%s', (_, tracked, languages, editors, want) => {
 		expect(todayIntro(tracked, named(...languages), named(...editors))).toBe(want);
+	});
+});
+
+describe('needsAgent', () => {
+	// A new account lands on the dashboard; without a device it must still
+	// be told how to install the agent.
+	it.each<[string, Partial<Summary>, boolean]>([
+		['no device ever', { credited_seconds: null, credited_labels: null }, true],
+		['a device, nothing counted yet', { credited_seconds: 0 }, false],
+		['a device and counted time', { credited_seconds: 600 }, false]
+	])('%s', (_, over, want) => {
+		expect(needsAgent(summary(over))).toBe(want);
 	});
 });

@@ -70,6 +70,14 @@ export function importedSeconds(range: Range, s: Summary, projects: Project[]): 
 	return projects.reduce((sum, p) => sum + (p.hackatime_seconds ?? 0), 0);
 }
 
+/**
+ * Whether the account has never had a device, so nothing is counted yet and
+ * the home asks for the agent's install (credited fields are null).
+ */
+export function needsAgent(today: Summary): boolean {
+	return today.credited_seconds === null;
+}
+
 /** "Total time": tracked time plus, on All Time, imported Hackatime history. */
 export function totalSeconds(range: Range, s: Summary, projects: Project[]): number {
 	return trackedSeconds(s) + importedSeconds(range, s, projects);
