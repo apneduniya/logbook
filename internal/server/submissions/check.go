@@ -193,7 +193,7 @@ func (c *Checker) check(ctx context.Context, sub db.Submission) (outcome, error)
 	}
 	if err := submission.CheckCap(sub.Project, all, capped, inputs); err != nil {
 		if errors.Is(err, submission.ErrMalformed) {
-			return c.suspect(ctx, sub.ID, failCounts, reason(err), "recount_mismatch"), nil
+			return c.recountFailed(ctx, sub.ID, reason(err)), nil
 		}
 		return outcome{}, err
 	}
@@ -209,7 +209,7 @@ func (c *Checker) check(ctx context.Context, sub db.Submission) (outcome, error)
 	}
 	p, err := submission.BuildPacket(in)
 	if errors.Is(err, submission.ErrMalformed) {
-		return c.suspect(ctx, sub.ID, failCounts, reason(err), "recount_mismatch"), nil
+		return c.recountFailed(ctx, sub.ID, reason(err)), nil
 	}
 	if err != nil {
 		return outcome{}, fmt.Errorf("building packet: %w", err)
@@ -238,10 +238,24 @@ func (c *Checker) fail(ctx context.Context, id uuid.UUID, plain, detail string, 
 	return outcome{failed: plain}
 }
 
+// suspect is fail for a part whose evidence doesn't match its device's
+// signed records: the outcome also opens an integrity report for maker
+// admins to review (ADR 0024).
 func (c *Checker) suspect(ctx context.Context, id uuid.UUID, plain, detail, finding string, attrs ...any) outcome {
 	out := c.fail(ctx, id, plain, detail, attrs...)
 	out.integrityFinding = finding
 	return out
+}
+
+// recountFailed is the outcome when the cap or the packet doesn't
+// recompute. Every input of that recount is what the server froze itself
+// from its own tables, in one snapshot, so a failure means the server's SQL
+// and Go disagree, never that the submitter's client did anything: it is
+// logged at error level for operators and opens no integrity report.
+func (c *Checker) recountFailed(ctx context.Context, id uuid.UUID, detail string) outcome {
+	c.log.ErrorContext(ctx, "submission recount failed on the server's own frozen data",
+		"submission", id, "reason", failCounts, "detail", detail)
+	return outcome{failed: failCounts}
 }
 
 // reason is a malformed-submission error without its generic prefix.

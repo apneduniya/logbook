@@ -99,3 +99,26 @@ func TestSignedEvidenceMismatchOpensAReport(t *testing.T) {
 		t.Fatalf("status %s, report = %+v, %v", w.status(tampered.ID), r, ok)
 	}
 }
+
+// A cap or packet that doesn't recompute fails the submission, but its
+// inputs are what the server froze itself, so it is the server's fault:
+// it is logged at error level for operators and opens no report about
+// the submitter.
+func TestRecountFailureIsTheServers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	created, _ := w.submit("terra")
+	w.exec(`UPDATE submission_capped SET seconds = seconds + 1 WHERE submission_id = $1 AND minute = $2`, created.ID, at(9, 30))
+	w.verify(created.ID)
+	d := decode[detail](t, w.expect(call{target: "/api/v1/me/submissions/" + created.ID.String(), user: w.alice}, http.StatusOK))
+	if d.Status != "failed" || d.Error != "The counted time sent with it doesn't add up when Logbook recounts it." {
+		t.Fatalf("detail = %+v", d)
+	}
+	if _, ok := w.report(created.ID); ok {
+		t.Fatal("a recount failure opened a report about the submitter")
+	}
+	logs := w.logs.String()
+	if !strings.Contains(logs, "level=ERROR") || !strings.Contains(logs, "recount failed") || !strings.Contains(logs, created.ID.String()) {
+		t.Fatalf("the recount failure wasn't logged for operators:\n%s", logs)
+	}
+}
