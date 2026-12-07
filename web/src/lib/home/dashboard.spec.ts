@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Range, Summary } from '#lib/types.ts';
-import { importedSeconds, totalSeconds, trackedSeconds } from './dashboard.ts';
+import { importedSeconds, todayIntro, totalSeconds, trackedSeconds } from './dashboard.ts';
 
 function summary(over: Partial<Summary> = {}): Summary {
 	return {
@@ -102,5 +102,44 @@ describe('importedSeconds and totalSeconds', () => {
 
 	it('adds nothing when the server has no Hackatime split', () => {
 		expect(importedSeconds('all', counted, [project('tinyfs')])).toBe(0);
+	});
+});
+
+describe('todayIntro', () => {
+	const named = (...names: string[]) => names.map((name) => ({ name, seconds: 60 }));
+
+	it.each<[string, number, string[], string[], string]>([
+		[
+			'names three languages and the editor',
+			3960,
+			['TypeScript', 'Rust', 'Go', 'HTML'],
+			['vscode'],
+			'Today, you’ve logged 1h 06m across TypeScript, Rust, Go using VS Code.'
+		],
+		[
+			// The PR's own screenshot read "across , HTML, YAML".
+			'leaves out a language without a name',
+			840,
+			['', 'HTML', 'YAML'],
+			['vscode'],
+			'Today, you’ve logged 14m across HTML, YAML using VS Code.'
+		],
+		[
+			'leaves out Unknown and blank names, editors too',
+			840,
+			['Unknown', '  ', 'Go'],
+			['', 'neovim'],
+			'Today, you’ve logged 14m across Go using Neovim.'
+		],
+		['names nothing when nothing has a name', 60, ['Unknown'], [''], 'Today, you’ve logged 1m.'],
+		[
+			'asks for time when there is none',
+			0,
+			['Go'],
+			['vscode'],
+			'No time logged today... but you can change that!'
+		]
+	])('%s', (_, tracked, languages, editors, want) => {
+		expect(todayIntro(tracked, named(...languages), named(...editors))).toBe(want);
 	});
 });

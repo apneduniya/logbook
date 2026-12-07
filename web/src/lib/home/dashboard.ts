@@ -336,10 +336,21 @@ export function rhythmOpacity(seconds: number, max: number): number {
 	return seconds === 0 ? 0.12 : 0.22 + 0.78 * Math.sqrt(seconds / max);
 }
 
-/** "Today, you've logged 1h 06m across TypeScript, Rust using VS Code." */
+/** The names of a breakdown that say something: not blank and not "Unknown". */
+function knownNames(items: Named[]): string[] {
+	return items
+		.map((item) => item.name.trim())
+		.filter((name) => name !== '' && name.toLowerCase() !== 'unknown');
+}
+
+/**
+ * "Today, you've logged 1h 06m across TypeScript, Rust using VS Code." It
+ * names today's three largest languages and largest editor, leaving out
+ * unnamed ones, which the server sends as "" or "Unknown".
+ */
 export function todayIntro(tracked: number, languages: Named[], editors: Named[]): string {
 	if (tracked <= 0) return 'No time logged today... but you can change that!';
-	const names = languages.slice(0, 3).map((item) => item.name);
-	const editor = editors[0] ? editorName(editors[0].name) : '';
-	return `Today, you’ve logged ${duration(tracked)}${names.length ? ` across ${names.join(', ')}` : ''}${editor ? ` using ${editor}` : ''}.`;
+	const names = knownNames(languages).slice(0, 3);
+	const [editor] = knownNames(editors);
+	return `Today, you’ve logged ${duration(tracked)}${names.length ? ` across ${names.join(', ')}` : ''}${editor ? ` using ${editorName(editor)}` : ''}.`;
 }
