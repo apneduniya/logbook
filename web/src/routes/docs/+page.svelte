@@ -209,6 +209,7 @@ The editor guides are adapted from Hack Club's Hackatime docs (${HACKATIME_GUIDE
 	}
 	.doc-section > p {
 		max-width: 75ch;
+		margin: 0 0 12px;
 		color: var(--color-ink-2);
 		line-height: 1.7;
 	}
@@ -219,9 +220,11 @@ The editor guides are adapted from Hack Club's Hackatime docs (${HACKATIME_GUIDE
 		display: grid;
 		gap: 7px;
 		max-width: 75ch;
+		margin: 0 0 12px;
 		padding-left: 20px;
 		color: var(--color-ink-2);
 		line-height: 1.7;
+		list-style: disc;
 	}
 	.steps {
 		display: grid;

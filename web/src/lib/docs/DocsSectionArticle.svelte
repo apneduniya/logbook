@@ -142,8 +142,14 @@
 	}
 	.doc-section p,
 	.doc-section li {
+		max-width: 75ch;
 		color: var(--color-ink-2);
 		line-height: 1.7;
+	}
+	/* Tailwind's reset drops paragraph margins and list markers. */
+	.doc-section p,
+	.doc-section ul {
+		margin: 0 0 12px;
 	}
 	.doc-section a {
 		color: var(--color-accent-strong);
@@ -152,5 +158,11 @@
 		display: grid;
 		gap: 7px;
 		padding-left: 20px;
+		list-style: disc;
+	}
+	/* Links start on the text's edge, without markers. */
+	.doc-section ul.related-links {
+		padding-left: 0;
+		list-style: none;
 	}
 </style>
