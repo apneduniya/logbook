@@ -301,14 +301,6 @@ LEFT JOIN users u ON u.id = d.decided_by
 WHERE d.submission_id = ANY(sqlc.arg(ids)::uuid[])
 ORDER BY d.submission_id, d.decided_at DESC, d.id DESC;
 
--- name: SubmissionSubmitters :many
--- What reviewers see of submitters: username, display name and Hackatime
--- user id (null when not linked).
-SELECT u.id, u.username::text AS username, u.display_name, h.hackatime_user_id
-FROM users u
-LEFT JOIN hackatime_links h ON h.user_id = u.id
-WHERE u.id = ANY(sqlc.arg(ids)::uuid[]);
-
 -- name: SubmissionDecisionInsert :one
 INSERT INTO submission_decisions (submission_id, value, approved_seconds, reason, decided_by, decided_at)
 VALUES (sqlc.arg(submission_id), sqlc.arg(value), sqlc.narg(approved_seconds), sqlc.arg(reason),

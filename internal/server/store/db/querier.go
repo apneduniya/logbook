@@ -600,9 +600,6 @@ type Querier interface {
 	// objects with device_id, minute (RFC 3339), result, reason and, on a
 	// mismatch, server_label, server_credited and server_cuts.
 	SubmissionSetResults(ctx context.Context, arg SubmissionSetResultsParams) error
-	// What reviewers see of submitters: username, display name and Hackatime
-	// user id (null when not linked).
-	SubmissionSubmitters(ctx context.Context, ids []uuid.UUID) ([]SubmissionSubmittersRow, error)
 	// One of the user's devices, revoked or not.
 	SubmissionUserDevice(ctx context.Context, arg SubmissionUserDeviceParams) (SubmissionUserDeviceRow, error)
 	SubmissionWithdraw(ctx context.Context, arg SubmissionWithdrawParams) error

@@ -27,15 +27,14 @@ const (
 // MaxReasonLen bounds a decision's reason, in characters.
 const MaxReasonLen = 500
 
-// ReviewSubmission is the submission as the review link shows it.
+// ReviewSubmission is the submission as the review link shows it: no
+// submitter identity (ADR 0023).
 type ReviewSubmission struct {
-	ID      uuid.UUID `json:"id"`
-	Project string    `json:"project"`
-	From    string    `json:"from"`
-	To      string    `json:"to"`
-	Status  string    `json:"status"`
-	// User is intentionally omitted from public review responses.
-	User      Submitter `json:"-"`
+	ID        uuid.UUID `json:"id"`
+	Project   string    `json:"project"`
+	From      string    `json:"from"`
+	To        string    `json:"to"`
+	Status    string    `json:"status"`
 	Program   *Program  `json:"program"`
 	CreatedAt time.Time `json:"created_at"`
 	// Version identifies the packet: it changes whenever a part is added

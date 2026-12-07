@@ -34,25 +34,15 @@ type Decision struct {
 	At time.Time `json:"at"`
 }
 
-// Submitter is retained for internal compatibility. Public reviewer
-// responses intentionally never include it.
-type Submitter struct {
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	// HackatimeID is the linked Hackatime user id, null when not linked.
-	HackatimeID *int64 `json:"hackatime_id"`
-}
-
-// Summary is a submission in a list (docs/api/submissions.md).
+// Summary is a submission in a list (docs/api/submissions.md). It never
+// names the submitter: program reviews are anonymous (ADR 0023).
 type Summary struct {
 	ID      uuid.UUID `json:"id"`
 	Project string    `json:"project"`
 	From    string    `json:"from"`
 	To      string    `json:"to"`
-	// User is never serialized: program reviews are anonymous.
-	User    *Submitter `json:"-"`
-	Program *Program   `json:"program"`
-	Status  string     `json:"status"`
+	Program *Program  `json:"program"`
+	Status  string    `json:"status"`
 	// Error says why a failed submission failed; only the submitter sees it.
 	Error          string            `json:"error,omitempty"`
 	CountedSeconds int64             `json:"counted_seconds"`
@@ -80,7 +70,7 @@ const (
 )
 
 // summaries builds summaries of rows, reading their programs and latest
-// decisions. Program-facing summaries never include submitter identity.
+// decisions.
 func (s *Service) summaries(ctx context.Context, rows []db.Submission, v view) ([]Summary, error) {
 	ids := make([]uuid.UUID, len(rows))
 	var apps []uuid.UUID

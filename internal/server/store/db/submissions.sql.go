@@ -1319,47 +1319,6 @@ func (q *Queries) SubmissionSetResults(ctx context.Context, arg SubmissionSetRes
 	return err
 }
 
-const submissionSubmitters = `-- name: SubmissionSubmitters :many
-SELECT u.id, u.username::text AS username, u.display_name, h.hackatime_user_id
-FROM users u
-LEFT JOIN hackatime_links h ON h.user_id = u.id
-WHERE u.id = ANY($1::uuid[])
-`
-
-type SubmissionSubmittersRow struct {
-	ID              uuid.UUID
-	Username        string
-	DisplayName     string
-	HackatimeUserID pgtype.Int8
-}
-
-// What reviewers see of submitters: username, display name and Hackatime
-// user id (null when not linked).
-func (q *Queries) SubmissionSubmitters(ctx context.Context, ids []uuid.UUID) ([]SubmissionSubmittersRow, error) {
-	rows, err := q.db.Query(ctx, submissionSubmitters, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SubmissionSubmittersRow{}
-	for rows.Next() {
-		var i SubmissionSubmittersRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Username,
-			&i.DisplayName,
-			&i.HackatimeUserID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const submissionUserDevice = `-- name: SubmissionUserDevice :one
 SELECT id, name, os, public_key FROM devices
 WHERE id = $1 AND user_id = $2
