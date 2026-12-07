@@ -127,68 +127,12 @@
 		</div>
 
 		<figure class="dashboard-preview" aria-labelledby="preview-caption">
-			<div class="window-bar" aria-hidden="true">
-				<span></span><span></span><span></span>
-				<div class="window-address">logbook · your coding time</div>
-			</div>
-			<div class="preview-app">
-				<aside class="preview-sidebar" aria-hidden="true">
-					<div class="preview-brand"><b>LB</b><span>LOGBOOK</span></div>
-					<div class="preview-nav active">⌂ <span>Home</span></div>
-					<div class="preview-nav">▦ <span>Projects</span></div>
-					<div class="preview-nav">◷ <span>History</span></div>
-					<div class="preview-nav">⚙ <span>Settings</span></div>
-				</aside>
-				<div class="preview-main" aria-hidden="true">
-					<div class="preview-heading">
-						<div>
-							<span class="preview-kicker">YOUR CODING ACTIVITY</span>
-							<h2>Keep track of your coding time</h2>
-							<p>Project by project. Minute by minute.</p>
-						</div>
-						<div class="preview-total"><span>TOTAL TIME</span><b>18h 42m</b></div>
-					</div>
-					<div class="preview-stats">
-						<div><span>TOP PROJECT</span><b>website</b></div>
-						<div><span>TOP LANGUAGE</span><b>TypeScript</b></div>
-						<div>
-							<span>TOP EDITOR</span><b class="preview-editor">
-								<img src="/hackatime-docs/public/images/editor-icons/vs-code-128.png" alt="" />VS
-								Code
-							</b>
-						</div>
-						<div><span>AI TIME</span><b>3h 16m</b></div>
-					</div>
-					<div class="preview-panels">
-						<div class="mini-panel project-panel">
-							<strong>Project durations</strong>
-							<div class="project-bar">
-								<span>website</span><i><b style="width: 92%"></b></i><em>7h 20m</em>
-							</div>
-							<div class="project-bar">
-								<span>logbook</span><i><b style="width: 64%"></b></i><em>5h 08m</em>
-							</div>
-							<div class="project-bar">
-								<span>playground</span><i><b style="width: 39%"></b></i><em>3h 12m</em>
-							</div>
-							<div class="project-bar">
-								<span>other</span><i><b style="width: 23%"></b></i><em>2h 02m</em>
-							</div>
-						</div>
-						<div class="mini-panel languages-panel">
-							<strong>Languages</strong>
-							<div class="language-graph"><i></i><i></i><i></i><i></i><i></i></div>
-							<div class="language-key">
-								<span>● TypeScript <b>8h 12m</b></span><span>● CSS <b>5h 04m</b></span><span>
-									● HTML <b>3h 10m</b>
-								</span><span>● Other <b>2h 16m</b></span>
-							</div>
-						</div>
-					</div>
-				</div>
-			</div>
+			<img
+				src="/logbook-dashboard-preview.png"
+				alt="Logbook dashboard with total coding time, project durations, language breakdown, editor breakdown, and sort controls."
+			/>
 			<figcaption id="preview-caption">
-				A sample Logbook dashboard with project, language, and editor breakdowns.
+				A Logbook dashboard with project, language, and editor breakdowns.
 			</figcaption>
 		</figure>
 	</section>
@@ -503,248 +447,15 @@
 		margin: 0;
 		overflow: hidden;
 		border: 1px solid var(--landing-rule);
-		border-radius: 14px 14px 0 0;
+		border-radius: 14px;
 		background: var(--landing-surface);
 		box-shadow: 0 24px 80px #00000022;
 		text-align: left;
 	}
-	.window-bar {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		height: 42px;
-		padding: 0 18px;
-		border-bottom: 1px solid var(--landing-rule);
-		background: var(--landing-raised);
-	}
-	.window-bar > span {
-		width: 10px;
-		height: 10px;
-		border-radius: 50%;
-		background: var(--landing-accent);
-		opacity: 0.9;
-	}
-	.window-bar > span:nth-child(2) {
-		opacity: 0.65;
-	}
-	.window-bar > span:nth-child(3) {
-		opacity: 0.42;
-	}
-	.window-address {
-		width: min(44%, 360px);
-		margin: 0 auto;
-		border: 1px solid var(--landing-rule);
-		border-radius: 6px;
-		padding: 4px 12px;
-		color: var(--landing-faint);
-		font: 10px var(--font-mono);
-		text-align: center;
-	}
-	.preview-app {
-		display: grid;
-		grid-template-columns: 156px minmax(0, 1fr);
-		min-height: 410px;
-	}
-	.preview-sidebar {
-		display: grid;
-		align-content: start;
-		gap: 5px;
-		padding: 20px 12px;
-		border-right: 1px solid var(--landing-rule);
-		background: color-mix(in srgb, var(--landing-ground) 64%, var(--landing-surface));
-	}
-	.preview-brand {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		margin: 0 0 18px;
-		padding: 0 8px;
-		color: var(--landing-text);
-		font-size: 10px;
-		letter-spacing: 0.1em;
-	}
-	.preview-brand b {
-		display: grid;
-		place-items: center;
-		width: 25px;
-		height: 25px;
-		border-radius: 7px;
-		background: var(--landing-accent);
-		color: var(--color-accent-contrast);
-		font-size: 11px;
-	}
-	.preview-nav {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		padding: 9px;
-		border-radius: 7px;
-		color: var(--landing-muted);
-		font-size: 11px;
-	}
-	.preview-nav.active {
-		background: var(--landing-accent);
-		color: var(--color-accent-contrast);
-		font-weight: 700;
-	}
-	.preview-main {
-		min-width: 0;
-		padding: 24px;
-	}
-	.preview-heading {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 20px;
-		margin-bottom: 18px;
-	}
-	.preview-kicker,
-	.preview-total span,
-	.preview-stats span {
-		color: var(--landing-faint);
-		font: 9px var(--font-mono);
-		letter-spacing: 0.06em;
-	}
-	.preview-heading h2 {
-		margin: 6px 0 4px;
-		font-size: clamp(18px, 2vw, 27px);
-		letter-spacing: -0.035em;
-	}
-	.preview-heading p {
-		margin: 0;
-		color: var(--landing-muted);
-		font-size: 11px;
-	}
-	.preview-total {
-		display: grid;
-		gap: 5px;
-		flex: none;
-		padding: 9px 12px;
-		border: 1px solid var(--landing-rule);
-		border-radius: 8px;
-		background: var(--landing-raised);
-	}
-	.preview-total b {
-		font-size: 20px;
-	}
-	.preview-stats {
-		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		gap: 8px;
-		margin-bottom: 12px;
-	}
-	.preview-stats > div {
-		display: grid;
-		gap: 8px;
-		min-width: 0;
-		padding: 12px;
-		border: 1px solid var(--landing-rule);
-		border-radius: 8px;
-		background: var(--landing-raised);
-	}
-	.preview-stats b {
-		overflow: hidden;
-		font-size: 14px;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.preview-stats .preview-editor {
-		display: flex;
-		align-items: center;
-		gap: 7px;
-	}
-	.preview-editor img {
-		width: 18px;
-		height: 18px;
-		object-fit: contain;
-	}
-	.preview-panels {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 12px;
-	}
-	.mini-panel {
-		min-width: 0;
-		min-height: 210px;
-		padding: 15px;
-		border: 1px solid var(--landing-rule);
-		border-radius: 8px;
-		background: var(--landing-raised);
-	}
-	.mini-panel > strong {
+	.dashboard-preview > img {
 		display: block;
-		margin-bottom: 18px;
-		font-size: 12px;
-	}
-	.project-bar {
-		display: grid;
-		grid-template-columns: minmax(52px, 0.7fr) minmax(55px, 2fr) auto;
-		align-items: center;
-		gap: 8px;
-		margin: 13px 0;
-		color: var(--landing-muted);
-		font-size: 9px;
-	}
-	.project-bar i {
-		height: 6px;
-		overflow: hidden;
-		border-radius: 99px;
-		background: color-mix(in srgb, var(--landing-text) 9%, transparent);
-	}
-	.project-bar i b {
-		display: block;
-		height: 100%;
-		border-radius: inherit;
-		background: var(--landing-accent);
-	}
-	.project-bar em {
-		color: var(--landing-text);
-		font: 9px var(--font-mono);
-		font-style: normal;
-	}
-	.language-graph {
-		display: flex;
-		gap: 4px;
-		height: 12px;
-		overflow: hidden;
-		margin-bottom: 17px;
-		border-radius: 99px;
-	}
-	.language-graph i {
-		background: var(--landing-accent);
-	}
-	.language-graph i:nth-child(1) {
-		width: 43%;
-	}
-	.language-graph i:nth-child(2) {
-		width: 29%;
-		opacity: 0.74;
-	}
-	.language-graph i:nth-child(3) {
-		width: 16%;
-		opacity: 0.52;
-	}
-	.language-graph i:nth-child(4) {
-		flex: 1;
-		opacity: 0.3;
-	}
-	.language-key {
-		display: grid;
-		gap: 10px;
-		color: var(--landing-muted);
-		font-size: 10px;
-	}
-	.language-key span {
-		display: flex;
-		justify-content: space-between;
-		gap: 8px;
-	}
-	.language-key span:first-child {
-		color: var(--landing-accent);
-	}
-	.language-key b {
-		color: var(--landing-faint);
-		font: 9px var(--font-mono);
+		width: 100%;
+		height: auto;
 	}
 	.dashboard-preview figcaption {
 		padding: 10px 15px;
@@ -1119,18 +830,6 @@
 		font-size: 12px;
 	}
 	@media (max-width: 860px) {
-		.preview-app {
-			grid-template-columns: 112px minmax(0, 1fr);
-		}
-		.preview-sidebar {
-			padding-inline: 8px;
-		}
-		.preview-nav {
-			padding-inline: 7px;
-		}
-		.preview-main {
-			padding: 18px;
-		}
 		.ownership-inner {
 			grid-template-columns: 1fr;
 			gap: 34px;
@@ -1166,37 +865,8 @@
 			font-size: 12px;
 		}
 		.dashboard-preview {
-			width: calc(100% + 36px);
-			border-right: 0;
-			border-left: 0;
-			border-radius: 12px 12px 0 0;
-		}
-		.preview-app {
-			grid-template-columns: 1fr;
-		}
-		.preview-sidebar {
-			display: none;
-		}
-		.preview-main {
-			padding: 14px;
-		}
-		.preview-heading {
-			align-items: flex-start;
-		}
-		.preview-total {
-			padding: 7px 8px;
-		}
-		.preview-total b {
-			font-size: 15px;
-		}
-		.preview-stats {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-		.preview-panels {
-			grid-template-columns: 1fr;
-		}
-		.languages-panel {
-			display: none;
+			width: 100%;
+			border-radius: 12px;
 		}
 		.section-intro h2,
 		.editor-copy h2 {
