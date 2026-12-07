@@ -4,6 +4,7 @@ import {
 	editorTotals,
 	importedSeconds,
 	needsAgent,
+	osName,
 	rhythmLookup,
 	timelineRows,
 	todayIntro,
@@ -231,5 +232,24 @@ describe('editorTotals', () => {
 			{ name: 'Cursor', seconds: 720 },
 			{ name: 'Claude Code', seconds: 300 }
 		]);
+	});
+});
+
+describe('osName', () => {
+	// The server sends lowercase names (linux, macos, windows, ...) and Unknown.
+	it.each([
+		['macos', 'macOS'],
+		['darwin', 'macOS'],
+		['linux', 'Linux'],
+		['windows', 'Windows'],
+		['Windows', 'Windows'],
+		['wsl', 'WSL'],
+		['ios', 'iOS'],
+		['android', 'Android'],
+		['chromeos', 'ChromeOS'],
+		['Unknown', 'Unknown'],
+		['freebsd', 'freebsd']
+	])('%s is %s', (name, want) => {
+		expect(osName(name)).toBe(want);
 	});
 });

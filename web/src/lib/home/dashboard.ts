@@ -38,13 +38,19 @@ export const PROJECT_COLORS = [
 	'#bb78e9'
 ];
 
-/** Operating system names as people write them. */
+/** Operating system names as people write them; others (Unknown, freebsd) as sent. */
 export function osName(name: string): string {
-	return (
-		({ darwin: 'macOS', windows: 'Windows', linux: 'Linux' } as Record<string, string>)[
-			name.toLowerCase()
-		] ?? name
-	);
+	const known: Record<string, string> = {
+		android: 'Android',
+		chromeos: 'ChromeOS',
+		darwin: 'macOS',
+		ios: 'iOS',
+		linux: 'Linux',
+		macos: 'macOS',
+		windows: 'Windows',
+		wsl: 'WSL'
+	};
+	return known[name.toLowerCase()] ?? name;
 }
 
 /**
