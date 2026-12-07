@@ -70,6 +70,7 @@
 						Your WakaTime and Hackatime plugins send to Logbook once the agent runs, and still reach
 						Hackatime. Nothing to change.
 					</p>
+					<a class="link mt-2 inline-flex" href="/docs#editors">Browse all editor setup guides →</a>
 				</div>
 				<span class="st mute">automatic</span>
 			</li>

@@ -26,7 +26,9 @@
 	<h1 class="px">Register an app</h1>
 	<p class="hint">
 		An app lets a program sign people in with Logbook and read the hours they allow. If it takes
-		submissions, you and the reviewers you add decide on them here.
+		submissions, you and the reviewers you add decide on anonymous project and time evidence here. After
+		registration, open the app page to apply separately for Fraud Squad access and enter the Slack IDs that
+		need the additional investigation scope.
 	</p>
 </div>
 

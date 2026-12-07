@@ -6,7 +6,7 @@
   input, only while saving. A failed save keeps what was typed.
 
   Props:
-  - mode: 'create' (slug and client type too) or 'edit'.
+  - mode: 'create' (generated program ID and client type too) or 'edit'.
   - initial: the starting values (#lib/apps.ts emptyForm() or formOf(app)).
   - submit: the button's word ("Register app", "Save changes").
   - run: called with the checked form; throw to show a message (appError).
@@ -39,9 +39,8 @@
 	// A copy the form edits; the caller's value is only the starting point.
 	// svelte-ignore state_referenced_locally
 	let f = $state<AppForm>(structuredClone($state.snapshot(initial)));
-	// The slug follows the name until it is typed in by hand (create only).
+	// Program IDs are generated from the name and cannot be edited here.
 	// svelte-ignore state_referenced_locally
-	let slugTyped = $state(mode === 'edit');
 	let tried = $state(false);
 	let left = $state<Record<string, boolean>>({});
 	let busy = $state(false);
@@ -51,13 +50,16 @@
 
 	const errors = $derived(checkAppForm(f, mode));
 	const show = (key: string) => tried || !!left[key];
-	const nameErr = $derived(show('name') ? errors.name : undefined);
+	const nameErr = $derived(show('name') ? (errors.name ?? errors.slug) : undefined);
 	const slugErr = $derived(slugServer ?? (show('slug') ? errors.slug : undefined));
 	const homeErr = $derived(show('home') ? errors.homepage : undefined);
 	const listErr = $derived(tried ? errors.redirectList : undefined);
 
 	function onName() {
-		if (!slugTyped) f.slug = slugify(f.name);
+		if (mode === 'create') {
+			f.slug = slugify(f.name);
+			slugServer = null;
+		}
 	}
 
 	async function addRedirect() {
@@ -98,8 +100,9 @@
 		} catch (err) {
 			const text = appError(err);
 			if (err instanceof ApiError && err.message === 'slug is taken' && mode === 'create') {
-				slugServer = text;
-				message = 'Pick another slug.';
+				slugServer =
+					'This name creates a program ID that is already in use. Choose a different name.';
+				message = 'Choose a different app name.';
 			} else {
 				message = text;
 			}
@@ -133,35 +136,41 @@
 
 	{#if mode === 'create'}
 		<div class="row">
-			<label for="{id}-slug">Slug</label>
-			<div class="grid gap-1.5">
-				<input
-					id="{id}-slug"
-					class="field mono"
-					maxlength="40"
-					autocomplete="off"
-					spellcheck="false"
-					autocapitalize="none"
-					bind:value={f.slug}
-					oninput={() => {
-						slugTyped = true;
-						slugServer = null;
-					}}
-					onblur={() => (left.slug = true)}
-					aria-invalid={!!slugErr}
-					aria-describedby="{id}-slug-h"
-					placeholder="stardance"
-				/>
-				<span id="{id}-slug-h" class="hint" class:err={slugErr}>
-					{#if slugErr}{slugErr}{:else}
-						What people type to send you hours:
-						<code class="mono">logbook submit … --program {f.slug.trim() || 'slug'}</code>. It can’t
-						change later.
-					{/if}
-				</span>
-			</div>
+			<span>Program ID</span>
+			<span class="hint" class:err={slugErr}>
+				{slugErr ??
+					'Generated from the app name. This ID is used when participants submit hours and can’t be changed later.'}
+			</span>
 		</div>
 	{/if}
+
+	<div class="row">
+		<span>OAuth access</span>
+		<div class="grid gap-2.5" role="group" aria-label="OAuth scopes">
+			<div class="hint">
+				<code>profile</code> is always requested so the app can identify the signed-in account.
+			</div>
+			<label class="check top">
+				<input
+					type="checkbox"
+					disabled={mode === 'edit'}
+					checked={f.scopes.includes('read')}
+					onchange={(e) => {
+						f.scopes = e.currentTarget.checked ? ['profile', 'read'] : ['profile'];
+					}}
+				/>
+				<span>
+					<code>read</code>
+					<span class="hint block">Read the coding activity the person grants this app.</span>
+				</span>
+			</label>
+			<span class="hint">
+				{mode === 'edit'
+					? 'Scopes are fixed at registration. Fraud Squad access has a separate application and staff approval.'
+					: 'Fraud Squad access has a separate application and staff approval.'}
+			</span>
+		</div>
+	</div>
 
 	<div class="row">
 		<label for="{id}-home">Homepage <span class="lbl">optional</span></label>

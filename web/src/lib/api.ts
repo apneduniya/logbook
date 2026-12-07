@@ -13,10 +13,14 @@ import type {
 	Decision,
 	DecisionInput,
 	Device,
+	FraudApplication,
 	Grant,
 	HackatimeLink,
 	InboxQuery,
+	IntegrityReport,
+	BannedAccount,
 	NewApiKey,
+	OAuthAppReview,
 	Profile,
 	ProfilePatch,
 	Project,
@@ -342,6 +346,121 @@ export class Api {
 		return this.#call('GET', `/api/v1/me/apps/${encodeURIComponent(id)}`, undefined, signal);
 	}
 
+	/** The app owner's latest Fraud Squad application, if any. */
+	async fraudApplication(id: string, signal?: AbortSignal): Promise<FraudApplication | null> {
+		const r = await this.#call<{ application: FraudApplication | null }>(
+			'GET',
+			`/api/v1/me/apps/${encodeURIComponent(id)}/fraud-application`,
+			undefined,
+			signal
+		);
+		return r.application;
+	}
+
+	/** Owner only. Creates a separate staff-reviewed Fraud Squad request. */
+	submitFraudApplication(
+		id: string,
+		input: { organization: string; purpose: string; slack_ids: string[] }
+	): Promise<{ application: FraudApplication }> {
+		return this.#call('POST', `/api/v1/me/apps/${encodeURIComponent(id)}/fraud-application`, input);
+	}
+
+	/** True when this account has maker Admin panel access. */
+	async adminPanelAccess(signal?: AbortSignal): Promise<boolean> {
+		const r = await this.#call<{ can_access_admin_panel: boolean }>(
+			'GET',
+			'/api/v1/review/access',
+			undefined,
+			signal
+		);
+		return r.can_access_admin_panel;
+	}
+
+	async reviewOAuthApps(signal?: AbortSignal): Promise<OAuthAppReview[]> {
+		const r = await this.#call<{ apps: OAuthAppReview[] }>(
+			'GET',
+			'/api/v1/review/oauth-apps',
+			undefined,
+			signal
+		);
+		return r.apps;
+	}
+
+	async reviewFraudApplications(signal?: AbortSignal): Promise<FraudApplication[]> {
+		const r = await this.#call<{ applications: FraudApplication[] }>(
+			'GET',
+			'/api/v1/review/fraud-applications',
+			undefined,
+			signal
+		);
+		return r.applications;
+	}
+
+	async integrityReports(signal?: AbortSignal): Promise<IntegrityReport[]> {
+		const r = await this.#call<{ reports: IntegrityReport[] }>(
+			'GET',
+			'/api/v1/review/integrity-reports',
+			undefined,
+			signal
+		);
+		return r.reports;
+	}
+
+	async bannedAccounts(signal?: AbortSignal): Promise<BannedAccount[]> {
+		const r = await this.#call<{ accounts: BannedAccount[] }>(
+			'GET',
+			'/api/v1/review/bans',
+			undefined,
+			signal
+		);
+		return r.accounts;
+	}
+
+	banUser(slackId: string, reason: string, reportId?: string): Promise<{ account: BannedAccount }> {
+		return this.#call('POST', '/api/v1/review/users/ban', {
+			slack_id: slackId,
+			reason,
+			report_id: reportId
+		});
+	}
+
+	unbanUser(slackId: string): Promise<void> {
+		return this.#call('POST', '/api/v1/review/users/unban', { slack_id: slackId });
+	}
+
+	dismissIntegrityReport(id: string, note: string): Promise<void> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/integrity-reports/${encodeURIComponent(id)}/dismiss`,
+			{
+				note
+			}
+		);
+	}
+
+	decideOAuthApp(
+		id: string,
+		status: 'verified' | 'rejected',
+		note: string
+	): Promise<{ status: string }> {
+		return this.#call('POST', `/api/v1/review/oauth-apps/${encodeURIComponent(id)}/decision`, {
+			status,
+			note
+		});
+	}
+
+	decideFraudApplication(
+		id: string,
+		status: 'approved' | 'rejected',
+		note: string
+	): Promise<{ status: string }> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/fraud-applications/${encodeURIComponent(id)}/decision`,
+			{ status, note }
+		);
+	}
+
 	/** Registers an app. The answer carries `client_secret` once, for a confidential app. */
 	createApp(input: AppCreate): Promise<AppWithSecret> {
 		return this.#call('POST', '/api/v1/me/apps', input);
@@ -350,6 +469,11 @@ export class Api {
 	/** Owner only. */
 	updateApp(id: string, patch: AppPatch): Promise<App> {
 		return this.#call('PATCH', `/api/v1/me/apps/${encodeURIComponent(id)}`, patch);
+	}
+
+	/** Owner only. Explicitly puts an app into the maker-admin verification queue. */
+	requestAppVerification(id: string): Promise<App> {
+		return this.#call('POST', `/api/v1/me/apps/${encodeURIComponent(id)}/verification-request`);
 	}
 
 	/** Owner only. Revokes every token, code, pending request and grant of the app. */

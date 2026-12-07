@@ -237,10 +237,8 @@ describe('evidenceOf', () => {
 });
 
 describe('submissionMeta', () => {
-	it('lists who, what and when, with rules, devices and retention once ready', () => {
+	it('lists project context, dates, rules, devices and retention without identity', () => {
 		expect(submissionMeta(review()).map((r) => [r.k, r.v])).toEqual([
-			['Submitter', 'Fiona Park (fiona)'],
-			['Hackatime', 'user 4321'],
 			['Dates', '1–20 Nov 2026, UTC days'],
 			['Program', 'Terra'],
 			['Submitted', '21 Nov 2026, 08:05 UTC'],
@@ -249,13 +247,12 @@ describe('submissionMeta', () => {
 			['Raw logs kept until', '25 Nov 2027']
 		]);
 	});
-	it('states each fact once: no version row, no unlinked Hackatime, no repeated name', () => {
+	it('never prints the username or Hackatime ID', () => {
 		const user = { username: 'alice', display_name: 'Alice', hackatime_id: null };
 		const rows = submissionMeta(review({ user }));
 		expect(rows.map((r) => r.k)).not.toContain('Version');
-		expect(rows.map((r) => r.k)).not.toContain('Hackatime');
-		expect(rows[0]).toEqual({ k: 'Submitter', v: 'Alice' });
-		expect(submissionMeta(review({ user: { ...user, display_name: '' } }))[0].v).toBe('alice');
+		expect(JSON.stringify(rows)).not.toContain('alice');
+		expect(JSON.stringify(rows)).not.toContain('Hackatime');
 	});
 	it('has no packet rows while verifying', () => {
 		const rows = submissionMeta(review({ status: 'verifying' }, null));
@@ -270,11 +267,11 @@ describe('trustOf', () => {
 	const stamp = (s: string) => s;
 
 	it('has no warnings for a linked account in good standing', () => {
-		expect(trustOf(packet().trust, stamp).warnings).toEqual([]);
+		expect(trustOf(packet().trust!, stamp).warnings).toEqual([]);
 	});
 	it('warns when the account changed, and not also about unlinking', () => {
 		const t = trustOf(
-			{ ...packet().trust, hackatime_linked_now: true, hackatime_account_changed: true },
+			{ ...packet().trust!, hackatime_linked_now: true, hackatime_account_changed: true },
 			stamp
 		);
 		expect(t.warnings).toHaveLength(1);
@@ -283,7 +280,7 @@ describe('trustOf', () => {
 	it('warns when unlinked since and when banned now', () => {
 		const t = trustOf(
 			{
-				...packet().trust,
+				...packet().trust!,
 				now: 'red',
 				hackatime_linked_now: false,
 				hackatime_account_changed: false
@@ -294,7 +291,7 @@ describe('trustOf', () => {
 		expect(t.warnings.join(' ')).toMatch(/banned now/);
 	});
 	it('names the level only where it has a meaning, never blue as trusted', () => {
-		const t = trustOf({ ...packet().trust, at_submission: 'blue', now: 'red' }, stamp);
+		const t = trustOf({ ...packet().trust!, at_submission: 'blue', now: 'red' }, stamp);
 		expect(t.rows.map((r) => [r.k, r.v])).toEqual([
 			['At submission', 'blue'],
 			['Now', 'red · banned'],

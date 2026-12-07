@@ -59,21 +59,24 @@
 <style>
 	.panel {
 		border: 1px solid var(--color-rule);
+		border-radius: 14px;
+		background: var(--color-surface, transparent);
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
+		overflow: hidden;
 	}
 	.ph {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		height: 36px;
-		padding: 0 14px;
+		min-height: 48px;
+		padding: 0 17px;
 		border-bottom: 1px solid var(--color-rule);
-		font-family: var(--font-pixel);
-		font-size: var(--text-xs);
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+		font-family: var(--font-sans);
+		font-size: 14px;
+		font-weight: 650;
+		letter-spacing: -0.01em;
 	}
 	.t {
 		flex: 1;
@@ -85,10 +88,12 @@
 	}
 	.m {
 		color: var(--color-ink-3);
+		font-family: var(--font-mono);
+		font-size: 11px;
 		white-space: nowrap;
 	}
 	.b {
-		padding: 18px 16px;
+		padding: 20px 18px;
 		flex: 1;
 		display: flex;
 		flex-direction: column;

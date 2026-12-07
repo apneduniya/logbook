@@ -23,7 +23,15 @@ export const load: PageLoad = async ({ params, parent, depends }) => {
 	}
 
 	const username = app.user?.username ?? null;
-	const first = viewerOf(review.submission, username, null);
+	let isSubmitter = false;
+	if (username !== null) {
+		try {
+			isSubmitter = (await app.api.mySubmissions()).some((s) => s.id === review.submission.id);
+		} catch {
+			// Keep the review link readable if this browser's session has ended.
+		}
+	}
+	const first = viewerOf(review.submission, username, null, isSubmitter);
 	let apps: App[] | null = null;
 	let appsError: string | null = null;
 	let failure: string | null = null;
@@ -54,7 +62,7 @@ export const load: PageLoad = async ({ params, parent, depends }) => {
 	return {
 		state: 'ok' as const,
 		review,
-		viewer: viewerOf(review.submission, username, apps),
+		viewer: viewerOf(review.submission, username, apps, isSubmitter),
 		appsError,
 		failure
 	};

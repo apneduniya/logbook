@@ -1,78 +1,68 @@
-<!--
-  The signed-in header: wordmark, section tabs (active one an inverted block),
-  the agent's state, and the account menu. The tabs are the work (Today,
-  Projects, then Submissions, which are made from projects, then Apps, where
-  people register and review programs' apps), then the person's own Profile
-  and Settings. The account menu links Apps too. On phones the tabs wrap to their own
-  row, the Profile tab steps aside unless it is the open page (the account
-  menu has it; on that page Apps steps aside instead), and the account
-  button shows only the identicon.
--->
+<!-- Hackatime-style app navigation, with Logbook's real routes and account. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import type { Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import type { Snippet } from 'svelte';
 	import { app } from '#lib/app.svelte.ts';
 	import Identicon from './Identicon.svelte';
 
-	let { status }: { status?: Snippet } = $props();
-
 	const user = $derived(app.user!);
-	const name = $derived(user.display_name.split(' ')[0] || user.username);
-
+	const avatarUrl = $derived(
+		user.avatar_url ||
+		(user.slack_id ? `https://cachet.dunkirk.sh/users/${encodeURIComponent(user.slack_id)}/r` : '')
+	);
+	let failedAvatarUrl = $state('');
+	const profileHref = $derived(
+		resolve('/u/[username]', { username: encodeURIComponent(user.username) })
+	);
 	const tabs = $derived([
-		{ href: resolve('/'), label: 'Today', match: (p: string) => p === '/' },
+		{ href: resolve('/'), label: 'Home', icon: '⌂', match: (p: string) => p === '/' },
 		{
 			href: resolve('/projects'),
 			label: 'Projects',
+			icon: '▦',
 			match: (p: string) => p.startsWith('/projects')
 		},
 		{
-			href: resolve('/submissions'),
-			label: 'Submissions',
-			match: (p: string) => p.startsWith('/submissions')
-		},
-		{
-			href: resolve('/apps'),
-			label: 'Apps',
-			match: (p: string) => p.startsWith('/apps'),
-			// On phones the open Profile tab takes its place (the menu has Apps).
-			aside: (p: string) => p === `/u/${user.username}`
-		},
-		{
-			href: resolve('/u/[username]', { username: encodeURIComponent(user.username) }),
-			label: 'Profile',
-			match: (p: string) => p === `/u/${user.username}`,
-			// Six tabs don't fit a phone's row; the account menu links the profile.
-			wide: true
+			href: resolve('/docs'),
+			label: 'Docs',
+			icon: '▤',
+			match: (p: string) => p.startsWith('/docs')
 		},
 		{
 			href: resolve('/settings'),
 			label: 'Settings',
+			icon: '⚙',
 			match: (p: string) => p.startsWith('/settings')
+		},
+		...(app.session?.admin_panel_access
+			? [
+					{
+						href: resolve('/apps/review'),
+						label: 'Admin',
+						icon: '✓',
+						match: (p: string) => p.startsWith('/apps/review')
+					}
+				]
+			: []),
+		{
+			href: resolve('/apps'),
+			label: 'My OAuth Apps',
+			icon: '⌘',
+			match: (p: string) => p.startsWith('/apps')
 		}
 	]);
 
-	let menu = $state<HTMLElement | null>(null);
-	let button = $state<HTMLButtonElement | null>(null);
+	let { status }: { status?: Snippet } = $props();
 	let signingOut = $state(false);
 	let error = $state<string | null>(null);
-
-	// Place the popover under the button, right-aligned.
-	function place(e: ToggleEvent) {
-		if (e.newState !== 'open' || !button || !menu) return;
-		const r = button.getBoundingClientRect();
-		menu.style.top = `${r.bottom + 6}px`;
-		menu.style.right = `${document.documentElement.clientWidth - r.right}px`;
-	}
 
 	async function signOut() {
 		signingOut = true;
 		error = null;
 		try {
 			await app.signOut();
-			menu?.hidePopover();
 			await goto(resolve('/'), { refreshAll: true });
 		} catch {
 			error = 'Couldn’t sign out. Try again.';
@@ -83,185 +73,119 @@
 </script>
 
 <header class="hdr">
-	<a class="mark px" href={resolve('/')} aria-label="Logbook, today">LOGBOOK</a>
-	<nav class="tabs px" aria-label="Sections">
-		{#each tabs as t (t.href)}
-			{@const current = t.match(page.url.pathname)}
+	<a class="user-card" href={profileHref} title="Open your public profile">
+		{#if avatarUrl && failedAvatarUrl !== avatarUrl}
+			<img class="avatar" src={avatarUrl} alt="" onerror={() => (failedAvatarUrl = avatarUrl)} />
+		{:else}
+			<Identicon seed={user.username} size={42} />
+		{/if}
+		<span class="username">{user.username}</span>
+	</a>
+
+	<nav class="tabs" aria-label="Sections">
+		{#each tabs as tab (tab.href)}
+			{@const current = tab.match(page.url.pathname)}
 			<a
 				class="tab"
-				class:wide={('wide' in t && !current) || !!('aside' in t && t.aside?.(page.url.pathname))}
-				href={t.href}
+				class:external={'external' in tab && tab.external}
+				href={tab.href}
+				title={tab.label}
 				aria-current={current ? 'page' : undefined}
+				target={'external' in tab && tab.external ? '_blank' : undefined}
+				rel={'external' in tab && tab.external ? 'noreferrer' : undefined}
 			>
-				{t.label}
+				<span class="nav-icon" aria-hidden="true">{tab.icon}</span>
+				<span class="nav-text">{tab.label}</span>
 			</a>
 		{/each}
 	</nav>
-	<div class="right">
-		{@render status?.()}
-		<button
-			bind:this={button}
-			class="acct"
-			type="button"
-			popovertarget="account-menu"
-			aria-label="Account menu for {user.username}"
-		>
-			<Identicon seed={user.username} />
-			<span class="who">{name}</span>
-			<svg width="9" height="6" viewBox="0 0 9 6" aria-hidden="true">
-				<path d="M1 1l3.5 3.5L8 1" fill="none" stroke="var(--color-ink-3)" stroke-width="1.3" />
-			</svg>
+
+	<div class="account">
+		<div class="agent-status">{@render status?.()}</div>
+		<button class="logout" type="button" onclick={signOut} disabled={signingOut}>
+			<span class="nav-icon" aria-hidden="true">↪</span>
+			<span>{signingOut ? 'Logging out…' : 'Logout'}</span>
 		</button>
-		<div bind:this={menu} id="account-menu" class="menu" popover ontoggle={place}>
-			<div class="lbl head">Signed in as {user.username}</div>
-			<a
-				href={resolve('/u/[username]', { username: encodeURIComponent(user.username) })}
-				onclick={() => menu?.hidePopover()}
-			>
-				Public profile
-			</a>
-			<a href={resolve('/settings')} onclick={() => menu?.hidePopover()}>Settings</a>
-			<a href={resolve('/apps')} onclick={() => menu?.hidePopover()}>Apps</a>
-			<button type="button" onclick={signOut} disabled={signingOut}>
-				{signingOut ? 'Signing out…' : 'Sign out'}
-			</button>
-			{#if error}<p class="lbl err" role="alert">{error}</p>{/if}
-		</div>
+		{#if error}<p class="lbl err" role="alert">{error}</p>{/if}
 	</div>
 </header>
 
 <style>
 	.hdr {
-		display: grid;
-		grid-template-columns: auto 1fr auto;
-		align-items: center;
-		gap: 0 28px;
-		padding: 6px 0 14px;
-		border-bottom: 1px solid var(--color-rule);
-	}
-	.mark {
-		font-size: var(--text-sm);
-		letter-spacing: 0.12em;
-		color: var(--color-ink);
-		text-decoration: none;
-	}
-	.tabs {
+		position: sticky;
+		top: 0;
+		z-index: 20;
 		display: flex;
-		gap: 4px;
-		font-size: var(--text-xs);
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+		flex-direction: column;
+		min-width: 0;
+		height: 100dvh;
+		padding: 16px 15px 14px;
+		background: var(--color-surface);
+		border-right: 1px solid var(--color-rule);
 	}
-	.tab {
-		color: var(--color-ink-2);
-		text-decoration: none;
-		padding: 5px 9px;
-		transition:
-			background 150ms ease-out,
-			color 150ms ease-out;
-	}
-	.tab:not([aria-current]):hover {
-		color: var(--color-ink);
-		background: var(--color-fill);
-	}
-	.tab[aria-current] {
-		color: var(--color-ground);
-		background: var(--color-ink);
-	}
-	.right {
-		display: flex;
-		gap: 20px;
-		align-items: center;
-		justify-self: end;
-	}
-	.acct {
+	.user-card {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		height: 30px;
-		padding: 0 8px 0 4px;
-		border: 1px solid var(--color-rule);
-		background: none;
-		color: var(--color-ink);
-		font: inherit;
-		font-size: var(--text-sm);
-		cursor: pointer;
-		transition:
-			background 150ms ease-out,
-			border-color 150ms ease-out;
-	}
-	.acct:hover {
-		border-color: var(--color-ink-3);
-		background: var(--color-fill);
-	}
-	.menu {
-		position: fixed;
-		inset: auto;
-		margin: 0;
-		min-width: 200px;
-		padding: 6px 0;
-		border: 1px solid var(--color-rule);
-		background: var(--color-ground);
-		color: var(--color-ink);
-	}
-	.menu .head {
-		padding: 6px 14px 8px;
-		border-bottom: 1px solid var(--color-rule);
-		margin-bottom: 4px;
-	}
-	.menu a,
-	.menu button {
-		display: block;
-		width: 100%;
-		padding: 7px 14px;
-		text-align: left;
-		background: none;
+		gap: 12px;
+		min-height: 70px;
+		margin-bottom: 18px;
+		padding: 0 15px;
 		border: 0;
-		font: inherit;
+		border-radius: 14px;
 		color: var(--color-ink);
 		text-decoration: none;
-		cursor: pointer;
 	}
-	.menu a:hover,
-	.menu button:hover:not(:disabled) {
-		background: var(--color-fill);
+	.user-card:hover { background: var(--color-surface-raised); }
+	.avatar { width: 40px; height: 40px; flex: none; border-radius: 50%; object-fit: cover; }
+	.username { overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+	.tabs { display: grid; gap: 5px; }
+	.tab, .logout {
+		display: flex;
+		align-items: center;
+		gap: 11px;
+		min-height: 46px;
+		padding: 0 13px;
+		border: 1px solid transparent;
+		border-radius: 10px;
+		color: var(--color-ink-2);
+		font-size: 14px;
+		font-weight: 570;
+		text-decoration: none;
+		transition: background 140ms ease-out, color 140ms ease-out;
 	}
-	.menu a:focus-visible,
-	.menu button:focus-visible {
-		outline: 1px solid var(--color-ink);
-		outline-offset: -1px;
+	.tab:not([aria-current]):hover, .logout:hover:not(:disabled) { background: var(--color-surface-raised); color: var(--color-ink); }
+	.tab[aria-current] { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-contrast); }
+	.nav-icon { display: inline-grid; width: 20px; flex: none; place-items: center; font-size: 17px; }
+	.account { display: grid; gap: 10px; margin-top: auto; padding: 13px 2px 0; border-top: 1px solid var(--color-rule); }
+	.agent-status { min-height: 17px; padding: 0 8px; }
+	.logout { width: 100%; background: none; text-align: left; cursor: pointer; }
+	.logout:disabled { cursor: progress; opacity: .6; }
+	.err { padding: 0 8px; color: var(--color-accent-strong); }
+	@media (max-width: 900px) {
+		.hdr { align-items: center; padding-inline: 9px; }
+		.user-card { justify-content: center; width: 100%; min-height: 58px; margin-bottom: 16px; padding: 0; }
+		.username, .nav-text, .agent-status, .logout span:not(.nav-icon) { display: none; }
+		.tabs { width: 100%; }
+		.tab, .logout { justify-content: center; padding-inline: 0; }
+		.account { width: 100%; justify-items: center; }
 	}
-	.err {
-		padding: 4px 14px;
-	}
-
-	@media (max-width: 720px) {
+	@media (max-width: 680px) {
 		.hdr {
-			grid-template-columns: 1fr auto;
-			gap: 14px 16px;
+			position: sticky;
+			height: auto;
+			padding: 8px 12px;
+			border-right: 0;
+			border-bottom: 1px solid var(--color-rule);
 		}
-		.tabs {
-			grid-row: 2;
-			grid-column: 1 / -1;
-			overflow-x: auto;
-		}
-		/* Five tabs fit a 375 px row: tight padding, no gap, a little less tracking. */
-		.tabs {
-			gap: 0;
-			letter-spacing: 0.06em;
-		}
-		.tab {
-			padding: 10px 6px;
-		}
-		.tab.wide {
-			display: none;
-		}
-		.who,
-		.acct svg:last-child {
-			display: none;
-		}
-		.acct {
-			padding: 0 4px;
-		}
+		.user-card { justify-content: flex-start; width: auto; min-height: 40px; margin: 0; padding: 0; border: 0; }
+		.username { display: inline; }
+		.tabs { display: flex; order: 3; gap: 4px; width: 100%; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
+		.tabs::-webkit-scrollbar { display: none; }
+		.tab { flex: 0 0 auto; justify-content: flex-start; gap: 7px; min-height: 36px; padding: 0 10px; }
+		.nav-text { display: inline; font-size: 12px; }
+		.nav-icon { width: auto; font-size: 14px; }
+		.account { position: absolute; top: 8px; right: 12px; width: auto; margin: 0; padding: 0; border: 0; }
+		.logout { min-height: 36px; padding: 4px 8px; }
+		.logout span:not(.nav-icon) { display: inline; }
 	}
 </style>

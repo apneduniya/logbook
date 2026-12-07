@@ -1,7 +1,7 @@
 <!--
   The review page (ADR 0020, docs/web.md "Review page"): an audited timesheet
   read top to bottom like an invoice. On desktop the document takes 8 columns
-  and a rail of 4 holds trust, the justification and the decision; the
+  and a rail holds the justification and the decision; the
   decision stays in view while the document scrolls. On phones everything stacks in source order, and the one thing a
   viewer came for comes up under the hours: the decision for program
   members, the justification for the submitter. Those are rendered there as
@@ -221,6 +221,38 @@
 					{/if}
 				</Panel>
 
+				{#if review.submission.program}
+					<Panel title="Earlier submissions for this project" meta="Logbook records">
+						{#if review.prior_submissions?.length}
+							<ul class="grid gap-3">
+								{#each review.prior_submissions as prior, i (i)}
+									<li class="grid gap-1">
+										<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+											<span>{prior.program.name}</span>
+											<span class="mono">{duration(prior.counted_seconds, { long: true })} submitted</span>
+										</div>
+										<p class="lbl">{prior.from} to {prior.to} · {prior.program.slug} · {prior.status}</p>
+										{#if prior.decision}
+											<p class="lbl">
+												{prior.decision.value}
+												{#if prior.decision.approved_seconds !== null}
+													· {duration(prior.decision.approved_seconds, { long: true })} approved
+												{/if}
+											</p>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						{:else}
+							<p class="hint">No earlier Logbook submissions for this project.</p>
+						{/if}
+						<p class="hint mt-3">
+							This lists earlier non-withdrawn submissions recorded by Logbook. Imported Hackatime time does not
+							include records of where it was submitted outside Logbook.
+						</p>
+					</Panel>
+				{/if}
+
 				<CutsPanel cuts={view.cuts} flags={view.flags} />
 
 				<DaysPanel days={view.days} />
@@ -318,18 +350,6 @@
 		</div>
 
 		<div class="rail">
-			<Panel title="Trust" meta="Hackatime">
-				<dl class="meta">
-					{#each view.trust.rows as r (r.k)}
-						<dt class="lbl">{r.k}</dt>
-						<dd class:mono={r.mono}>{r.v}</dd>
-					{/each}
-				</dl>
-				{#each view.trust.warnings as w (w)}
-					<p class="warn mt-3">{w}</p>
-				{/each}
-			</Panel>
-
 			{#if view.justification}
 				<div class="slot" class:desk-only={submitter}>
 					{@render justification(view.justification)}

@@ -94,27 +94,17 @@ export interface PacketView {
 }
 
 /**
- * The SUBMISSION block: who, what, when, under which rules. Each fact once:
- * the version is in the panel's head, and Hackatime only when there is an
- * account to name (TRUST says the rest).
+ * The SUBMISSION block: project context and dates, without submitter identity
+ * or Hackatime account details.
  */
 export function submissionMeta(review: Review): MetaRow[] {
 	const s = review.submission;
 	const p = review.packet ?? null;
-	const { display_name: name, username } = s.user;
-	const who =
-		name && name.toLowerCase() !== username.toLowerCase()
-			? `${name} (${username})`
-			: name || username;
-	const rows: MetaRow[] = [{ k: 'Submitter', v: who }];
-	if (s.user.hackatime_id !== null) {
-		rows.push({ k: 'Hackatime', v: `user ${s.user.hackatime_id}`, mono: true });
-	}
-	rows.push(
+	const rows: MetaRow[] = [
 		{ k: 'Dates', v: `${dateRange(s.from, s.to)}, UTC days`, mono: true },
 		{ k: 'Program', v: s.program ? s.program.name : 'none' },
 		{ k: 'Submitted', v: utcStamp(s.created_at), mono: true }
-	);
+	];
 	if (p) {
 		rows.push({ k: 'Rules', v: p.rules_version, mono: true });
 		const devices = (p.devices ?? []).map((d) => (d.os ? `${d.name} (${d.os})` : d.name));
@@ -277,7 +267,7 @@ export function packetView(p: Packet): PacketView {
 			device: creditText(m.device),
 			server: creditText(m.server)
 		})),
-		trust: trustOf(p.trust),
+		trust: p.trust ? trustOf(p.trust) : { rows: [], warnings: [] },
 		justification: p.justification
 			? { copy: p.justification, display: maskReviewLinks(p.justification) }
 			: null
@@ -300,10 +290,13 @@ export type Viewer =
 export function viewerOf(
 	sub: Review['submission'],
 	username: string | null,
-	apps: App[] | null
+	apps: App[] | null,
+	isSubmitter = false
 ): Viewer {
 	if (username === null) return { kind: 'signed-out' };
-	if (username.toLowerCase() === sub.user.username.toLowerCase()) return { kind: 'submitter' };
+	if (isSubmitter || (sub.user && username.toLowerCase() === sub.user.username.toLowerCase())) {
+		return { kind: 'submitter' };
+	}
 	const app = sub.program ? apps?.find((a) => a.slug === sub.program?.slug) : undefined;
 	return app ? { kind: 'member', role: app.role } : { kind: 'other' };
 }

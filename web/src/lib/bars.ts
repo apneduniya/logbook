@@ -8,7 +8,7 @@ export interface Bar {
 	label: string;
 	title: string;
 	keyboard: number;
-	counted: number;
+	tracked: number;
 	today: boolean;
 }
 
@@ -19,7 +19,7 @@ export function dailyBars(days: Day[]): Bar[] {
 		label: shortDay(d.date),
 		title: dayLabel(d.date),
 		keyboard: d.seconds,
-		counted: d.credited_seconds,
+		tracked: (d.credited_seconds ?? 0) + d.ai_seconds,
 		today: i === days.length - 1
 	}));
 }
@@ -34,7 +34,7 @@ export function weeklyBars(days: Day[]): Bar[] {
 			label: dayMonth(chunk[0].date),
 			title: `Week of ${dayMonth(chunk[0].date)}`,
 			keyboard: chunk.reduce((s, d) => s + d.seconds, 0),
-			counted: chunk.reduce((s, d) => s + d.credited_seconds, 0),
+			tracked: chunk.reduce((s, d) => s + (d.credited_seconds ?? 0) + d.ai_seconds, 0),
 			today: end === days.length
 		});
 	}

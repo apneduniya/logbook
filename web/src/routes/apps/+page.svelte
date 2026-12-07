@@ -8,7 +8,6 @@
 	import { app } from '#lib/app.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
 	import { inboxQuery, pendingLabel } from '#lib/apps.ts';
-	import Identicon from '#lib/components/Identicon.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import type { PageProps } from './$types';
 
@@ -59,7 +58,6 @@
 					{@const n = pending[a.id]}
 					<li>
 						<a class="row" href={resolve('/apps/[id]', { id: a.id })}>
-							<Identicon seed={a.slug} size={28} />
 							<span class="main">
 								<span class="name">{a.name}</span>
 								<span class="lbl dl">
@@ -117,7 +115,7 @@
 	}
 	.row {
 		display: grid;
-		grid-template-columns: 28px minmax(0, 1fr) auto 16px;
+		grid-template-columns: minmax(0, 1fr) auto 16px;
 		align-items: center;
 		gap: 14px;
 		min-height: 60px;
@@ -173,7 +171,7 @@
 	}
 	@media (max-width: 480px) {
 		.row {
-			grid-template-columns: 28px minmax(0, 1fr) 16px;
+			grid-template-columns: minmax(0, 1fr) 16px;
 			row-gap: 4px;
 		}
 		.count {

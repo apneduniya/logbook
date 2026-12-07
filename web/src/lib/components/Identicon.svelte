@@ -1,6 +1,6 @@
 <!--
-  A 5×5 mirrored pixel identicon drawn from the username, used instead of
-  remote avatar images (docs/web.md, CSP).
+  A 5×5 mirrored pixel identicon drawn from a stable seed, used as the fallback
+  for missing profile photos and for app icons.
 -->
 <script lang="ts">
 	let { seed, size = 20 }: { seed: string; size?: number } = $props();

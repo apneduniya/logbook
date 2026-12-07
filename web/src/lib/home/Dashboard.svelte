@@ -1,89 +1,51 @@
-<!-- The signed-in dashboard (B3 "Dashboard"): an 8/4 grid of hairline panels. -->
+<!-- React/TSX dashboard mounted inside Logbook's SvelteKit auth and layout. -->
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
 	import { app } from '#lib/app.svelte.ts';
-	import { instantLabel, zoneAbbr } from '#lib/format.ts';
+	import React from 'react';
+	import { createRoot, type Root } from 'react-dom/client';
+	import DashboardView from './DashboardView';
 	import type { Project, Range, Summary, Today } from '#lib/types.ts';
-	import AgentPanel from './AgentPanel.svelte';
-	import LanguagesPanel from './LanguagesPanel.svelte';
-	import ProjectsPanel from './ProjectsPanel.svelte';
-	import RangePanel from './RangePanel.svelte';
-	import StreakPanel from './StreakPanel.svelte';
-	import TodayPanel from './TodayPanel.svelte';
-	import YearPanel from './YearPanel.svelte';
+	import './dashboard.css';
 
 	interface Props {
 		range: Range;
 		today: Today;
-		year: Summary;
 		summary: Summary;
 		projects: Project[];
+		projectTimeline: { start: string; end: string; projects: Summary['projects'] }[];
 	}
-	let { range, today, year, summary, projects }: Props = $props();
+	let { range, today, summary, projects, projectTimeline }: Props = $props();
+	let host: HTMLDivElement;
+	let root = $state.raw<Root | null>(null);
 
-	const rangeMeta = $derived(
-		range === '7d' ? 'last 7 days' : range === '30d' ? 'last 30 days' : 'last year'
-	);
-	const lastActivity = $derived(
-		projects.reduce<string | null>(
-			(b, p) => (p.last_activity && (!b || p.last_activity > b) ? p.last_activity : b),
-			null
-		)
-	);
+	onMount(() => {
+		root = createRoot(host);
+		return () => root?.unmount();
+	});
+
+	$effect(() => {
+		root?.render(
+			React.createElement(DashboardView, {
+				range,
+				today,
+				summary,
+				projects,
+				projectTimeline,
+				stale: app.stale,
+				timezone: app.timezone,
+				onRangeChange: (selected: Range) => {
+					void goto(selected === '7d' ? resolve('/') : resolve(`/?range=${selected}`), {
+						reset: false,
+						replaceState: true
+					});
+				}
+			})
+		);
+	});
 </script>
 
-<svelte:head><title>Today · Logbook</title></svelte:head>
-
-<h1 class="sr-only">Your Logbook</h1>
-<div class="dash">
-	<div class="g2">
-		<TodayPanel {today} />
-		<StreakPanel current={today.streak.current} longest={today.streak.longest} days={year.days} />
-	</div>
-	<div class="g2">
-		<RangePanel {range} {summary} {year} />
-		<LanguagesPanel languages={summary.languages} editors={summary.editors} meta={rangeMeta} />
-	</div>
-	<div class="g2">
-		<ProjectsPanel {summary} {projects} meta={rangeMeta} />
-		<AgentPanel />
-	</div>
-	<YearPanel days={year.days} />
-</div>
-
-<footer class="lbl foot">
-	<span role="status">
-		{#if app.stale}
-			Couldn’t refresh, showing earlier data. Retrying.
-		{:else}
-			{lastActivity
-				? `Last activity ${instantLabel(lastActivity, app.timezone)}`
-				: 'No activity yet'}
-		{/if}
-	</span>
-	<span>Times in {zoneAbbr(app.timezone)}</span>
-</footer>
-
-<style>
-	.dash {
-		display: grid;
-		gap: 12px;
-	}
-	.g2 {
-		display: grid;
-		grid-template-columns: calc((100% - 12px) * 8 / 12) 1fr;
-		gap: 12px;
-	}
-	.foot {
-		display: flex;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 12px 0 16px;
-		margin-top: 12px;
-		border-top: 1px solid var(--color-rule);
-	}
-	@media (max-width: 900px) {
-		.g2 {
-			grid-template-columns: 1fr;
-		}
-	}
-</style>
+<svelte:head><title>Home · Logbook</title></svelte:head>
+<div class="react-dashboard-host" bind:this={host}></div>

@@ -1,8 +1,8 @@
 <!--
-  Bars of counted time (ink) inside a hatched box for time at the keyboard.
+  Bars of tracked time (ink) inside a hatched box for time at the keyboard.
   Seven or fewer bars get a label and value each; more get start, middle and
   end labels. Without counting (no device yet), the bars show time at the
-  keyboard alone and never mention counted time.
+  keyboard alone.
 -->
 <script lang="ts">
 	import type { Bar } from '#lib/bars.ts';
@@ -14,23 +14,23 @@
 		counting = true
 	}: { bars: Bar[]; label: string; counting?: boolean } = $props();
 
-	const value = (b: Bar) => (counting ? b.counted : b.keyboard);
+	const value = (b: Bar) => (counting ? b.tracked : b.keyboard);
 	const tip = (b: Bar) =>
 		counting
-			? `${b.title} · ${duration(b.counted)} counted, ${duration(b.keyboard)} at the keyboard`
+			? `${b.title} · ${duration(b.tracked)} tracked, ${duration(b.keyboard)} at the keyboard`
 			: `${b.title} · ${duration(b.keyboard)} at the keyboard`;
 
-	const peak = $derived(Math.max(1, ...bars.map((b) => Math.max(b.keyboard, b.counted))));
+	const peak = $derived(Math.max(1, ...bars.map((b) => Math.max(b.keyboard, b.tracked))));
 	const dense = $derived(bars.length > 7);
 </script>
 
 <div class="chart" class:dense style:--n={bars.length} role="img" aria-label={label}>
 	{#each bars as b (b.key)}
-		{@const top = Math.max(b.keyboard, b.counted)}
+		{@const top = Math.max(b.keyboard, b.tracked)}
 		<div class="col" title={tip(b)}>
 			{#if top > 0}
 				<div class="box" style:height="{(top / peak) * 100}%">
-					<div class="ink" style:height="{(b.counted / top) * 100}%"></div>
+					<div class="ink" style:height="{(b.tracked / top) * 100}%"></div>
 				</div>
 			{:else}
 				<div class="zero"></div>
@@ -45,14 +45,14 @@
 		<thead>
 			<tr>
 				<th>Period</th>
-				{#if counting}<th>Counted</th>{/if}<th>At the keyboard</th>
+				{#if counting}<th>Tracked</th>{/if}<th>At the keyboard</th>
 			</tr>
 		</thead>
 		<tbody>
 			{#each bars as b (b.key)}
 				<tr>
 					<td>{b.title}</td>
-					{#if counting}<td>{duration(b.counted)}</td>{/if}<td>{duration(b.keyboard)}</td>
+					{#if counting}<td>{duration(b.tracked)}</td>{/if}<td>{duration(b.keyboard)}</td>
 				</tr>
 			{/each}
 		</tbody>
@@ -78,8 +78,8 @@
 {/if}
 <div class="lbl legend">
 	{#if counting}
-		<span><i class="sw bg-ink"></i>counted</span>
-		<span><i class="sw hatch"></i>at the keyboard, not counted</span>
+		<span><i class="sw bg-ink"></i>tracked (human + AI)</span>
+		<span><i class="sw hatch"></i>at the keyboard</span>
 	{:else}
 		<span><i class="sw hatch"></i>at the keyboard</span>
 	{/if}

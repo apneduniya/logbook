@@ -12,7 +12,8 @@
 	let { current, longest, days }: { current: number; longest: number; days: Day[] } = $props();
 
 	const last14 = $derived(days.slice(-14));
-	const hit = $derived(last14.filter((d) => d.credited_seconds >= QUALIFY).length);
+	const counted = (seconds: number | null) => seconds ?? 0;
+	const hit = $derived(last14.filter((d) => counted(d.credited_seconds) >= QUALIFY).length);
 </script>
 
 <Panel title="Streak" meta="15 min a day">
@@ -30,10 +31,10 @@
 				>
 					{#each last14 as d, i (d.date)}
 						<i
-							class:on={d.credited_seconds >= QUALIFY}
-							class:some={d.credited_seconds > 0 && d.credited_seconds < QUALIFY}
+							class:on={counted(d.credited_seconds) >= QUALIFY}
+							class:some={counted(d.credited_seconds) > 0 && counted(d.credited_seconds) < QUALIFY}
 							class:today={i === last14.length - 1}
-							title="{dayMonth(d.date)} · {duration(d.credited_seconds)} counted"
+							title="{dayMonth(d.date)} · {duration(counted(d.credited_seconds))} counted"
 						></i>
 					{/each}
 				</div>

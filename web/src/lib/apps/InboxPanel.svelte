@@ -1,7 +1,7 @@
 <!--
   A program's inbox (docs/api/submissions.md, "The program's inbox"): the
-  submissions addressed to the app, newest first, as SubmissionRows with the
-  submitter column. A Segmented filter picks what to list ("To review" is
+  submissions addressed to the app, newest first, as anonymous SubmissionRows.
+  A Segmented filter picks what to list ("To review" is
   ready with no decision yet); each row opens its review page, and "Copy
   link" copies the review link for the program's own tracker. It loads by
   itself, so changing the filter doesn't reload the page; while it loads the
@@ -103,6 +103,10 @@
 </script>
 
 <Panel title="Inbox" meta={count} padded={false} class="inbox">
+	<p class="hint purpose">
+		This inbox contains project-hour submissions addressed to this program. Owners and reviewers can
+		inspect the evidence and approve, adjust, or reject each submission.
+	</p>
 	<div class="tools">
 		<div class="seg">
 			<Segmented
@@ -129,7 +133,8 @@
 			<p class="px">{inboxEmpty(filter)}</p>
 			<p class="hint">
 				{#if filter === 'all'}
-					Submissions arrive when people run
+					People can submit from a project’s page by choosing this program, previewing the evidence,
+					and confirming. The command-line option is also available:
 					<code class="mono">logbook submit &lt;project&gt; … --program {slug}</code>.
 				{:else if filter === 'review'}
 					Every ready submission has a decision. New ones show up here once Logbook has checked
@@ -141,17 +146,15 @@
 		</div>
 	{:else}
 		<div class="list" aria-busy={loading}>
-			<SubmissionListHead submitter actions />
+			<SubmissionListHead actions />
 			{#each rows as s (s.id)}
-				<SubmissionRow submission={s} href={href(s)} submitter>
+				<SubmissionRow submission={s} href={href(s)}>
 					{#snippet actions()}
 						{#if s.review_url}
 							<CopyField
 								bare
 								value={s.review_url}
-								label={s.user
-									? `Review link for ${s.project} by ${s.user.username}`
-									: `Review link for ${s.project}`}
+								label={`Review link for ${s.project}`}
 								button="Copy link"
 							/>
 						{/if}
@@ -177,6 +180,10 @@
 		align-items: center;
 		gap: 12px 20px;
 		min-width: 0;
+		padding: 12px 14px;
+		border-bottom: 1px solid var(--color-rule);
+	}
+	.purpose {
 		padding: 12px 14px;
 		border-bottom: 1px solid var(--color-rule);
 	}

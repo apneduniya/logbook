@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -6,6 +7,15 @@
 	import { ApiError } from '#lib/api.ts';
 	import { ago, dayLabel, todayIn } from '#lib/format.ts';
 	import { grantsSentence, scopeWords } from '#lib/grants.ts';
+	import {
+		applyAppearance,
+		DEFAULT_APPEARANCE,
+		readAppearance,
+		saveAppearance,
+		THEMES,
+		type AppearanceMode,
+		type ThemeOption
+	} from '#lib/appearance.ts';
 	import Panel from '#lib/components/Panel.svelte';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import HackatimeStatus from '#lib/components/HackatimeStatus.svelte';
@@ -27,6 +37,48 @@
 	let isPublic = $derived(data.profile.profile_public);
 	let saving = $state(false);
 	let profileMsg = $state<{ ok: boolean; text: string } | null>(null);
+	let selectedTheme = $state(DEFAULT_APPEARANCE.theme);
+	let selectedMode = $state<AppearanceMode>(DEFAULT_APPEARANCE.mode);
+	let appearanceMsg = $state('Changes save automatically on this browser.');
+	onMount(() => {
+		const saved = readAppearance();
+		selectedTheme = saved.theme;
+		selectedMode = saved.mode;
+		applyAppearance(saved);
+	});
+
+	function updateAppearance(preference: { theme: string; mode: AppearanceMode }) {
+		selectedTheme = preference.theme;
+		selectedMode = preference.mode;
+		saveAppearance(preference);
+		applyAppearance(preference);
+		appearanceMsg = 'Saved for this browser.';
+	}
+
+	function previewTheme(id: string) {
+		updateAppearance({ theme: id, mode: selectedMode });
+	}
+
+	function previewMode(mode: AppearanceMode) {
+		updateAppearance({ theme: selectedTheme, mode });
+	}
+
+	function previewStyle(option: ThemeOption): string {
+		const dark = selectedMode === 'dark' ||
+			(selectedMode === 'system' && typeof window !== 'undefined' &&
+				window.matchMedia('(prefers-color-scheme: dark)').matches);
+		const colors = option.colors;
+		return [
+			`--preview-ground:${dark ? colors.ground : '#f4f2ed'}`,
+			`--preview-surface:${dark ? colors.surface : '#fffefa'}`,
+			`--preview-raised:${dark ? colors.raised : '#ebe8e2'}`,
+			`--preview-text:${dark ? colors.text : '#26232c'}`,
+			`--preview-muted:${dark ? colors.muted : '#625e69'}`,
+			`--preview-rule:${dark ? colors.rule : '#d9d5dc'}`,
+			`--preview-accent:${colors.accent}`,
+			`--preview-secondary:${dark ? colors.secondary : '#4b9aa6'}`
+		].join(';');
+	}
 
 	async function saveProfile(e: SubmitEvent) {
 		e.preventDefault();
@@ -92,7 +144,59 @@
 
 <h1 class="sr-only">Settings</h1>
 <div class="stack">
+	<Panel title="Appearance" meta="Saved on this browser">
+		<p class="mute max-w-[64ch]">
+			Choose a palette and how it appears. System follows this device; Light and Dark stay fixed even if you use Logbook on another operating system.
+		</p>
+		<div class="mode-picker" role="group" aria-label="Appearance mode">
+			{#each [{ id: 'system', label: 'System' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }] as mode (mode.id)}
+				<button
+					type="button"
+					class:chosen={selectedMode === mode.id}
+					aria-pressed={selectedMode === mode.id}
+					onclick={() => previewMode(mode.id as AppearanceMode)}
+				>{mode.label}</button>
+			{/each}
+		</div>
+		{#each ['T3', 'Hackatime'] as group (group)}
+			{#if group === 'Hackatime'}<h2 class="theme-group-title">Hackatime palettes</h2>{/if}
+			<div class="theme-grid">
+				{#each THEMES.filter((option) => option.group === group) as option (option.id)}
+					<button
+						type="button"
+						class="theme-option"
+						class:chosen={selectedTheme === option.id}
+						aria-pressed={selectedTheme === option.id}
+						style={previewStyle(option)}
+						onclick={() => previewTheme(option.id)}
+					>
+						<span class="theme-option-head">
+							<strong>{option.name}</strong>
+							{#if selectedTheme === option.id}<span class="theme-selected">Selected</span>{/if}
+						</span>
+						<span class="theme-description">{option.description}</span>
+						<span class="theme-preview" aria-hidden="true">
+							<span class="theme-preview-head">
+								<strong>Dashboard</strong><small>2h 14m</small>
+							</span>
+							<span class="theme-preview-bar"><i></i><b></b></span>
+							<span class="theme-preview-chips"><i></i><i></i><i></i></span>
+						</span>
+					</button>
+				{/each}
+			</div>
+		{/each}
+		<p class="hint mt-4" role="status">{appearanceMsg}</p>
+	</Panel>
+
 	<Panel title="Profile">
+		<div class="row mb-5">
+			<span>Slack ID</span>
+			<div class="grid gap-1.5">
+				<code class="mono">{app.user?.slack_id || 'Not shared by Hack Club Auth'}</code>
+				<span class="hint">Private to your account. Enable the slack_id scope in your Hack Club Auth app, then sign in again if it is missing.</span>
+			</div>
+		</div>
 		<form class="form" onsubmit={saveProfile}>
 			<div class="row">
 				<label for="dn">Display name</label>
@@ -312,6 +416,127 @@
 	.row .field {
 		max-width: 420px;
 	}
+	.mode-picker {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 18px;
+	}
+	.mode-picker button {
+		padding: 8px 14px;
+		border: 1px solid var(--color-rule);
+		border-radius: 7px;
+		background: var(--color-surface);
+		color: var(--color-ink-2);
+		font: inherit;
+		cursor: pointer;
+	}
+	.mode-picker button.chosen {
+		border-color: var(--color-accent);
+		background: color-mix(in srgb, var(--color-accent) 13%, var(--color-surface));
+		color: var(--color-ink);
+	}
+	.theme-group-title {
+		margin: 22px 0 10px;
+		font-size: var(--text-base);
+		font-weight: 600;
+	}
+	.theme-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 12px;
+	}
+	.theme-option {
+		display: grid;
+		gap: 5px;
+		min-width: 0;
+		padding: 14px;
+		border: 1px solid var(--color-rule);
+		border-radius: 10px;
+		background: var(--color-surface);
+		color: var(--color-ink);
+		text-align: left;
+		font: inherit;
+		cursor: pointer;
+		transition: border-color 120ms ease, background-color 120ms ease;
+	}
+	.theme-option.chosen {
+		border-color: var(--color-accent);
+		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 35%, transparent);
+	}
+	.theme-option-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.theme-selected {
+		padding: 3px 8px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+		color: var(--color-accent);
+		font-size: 11px;
+	}
+	.theme-description {
+		min-height: 20px;
+		color: var(--color-ink-2);
+		font-size: 12px;
+	}
+	.theme-preview {
+		display: grid;
+		gap: 8px;
+		margin-top: 8px;
+		padding: 10px;
+		border: 1px solid var(--preview-rule);
+		border-radius: 8px;
+		background: var(--preview-ground);
+		color: var(--preview-text);
+	}
+	.theme-preview-head {
+		display: flex;
+		justify-content: space-between;
+		padding: 6px 8px;
+		border-radius: 6px;
+		background: var(--preview-surface);
+		font-size: 11px;
+	}
+	.theme-preview-head small {
+		color: var(--preview-muted);
+	}
+	.theme-preview-bar {
+		display: flex;
+		gap: 8px;
+		height: 8px;
+	}
+	.theme-preview-bar i,
+	.theme-preview-bar b,
+	.theme-preview-chips i {
+		display: block;
+		border-radius: 999px;
+	}
+	.theme-preview-bar i {
+		flex: 1;
+		background: var(--preview-accent);
+	}
+	.theme-preview-bar b {
+		width: 12%;
+		background: var(--preview-raised);
+	}
+	.theme-preview-chips {
+		display: flex;
+		gap: 6px;
+	}
+	.theme-preview-chips i {
+		width: 22px;
+		height: 6px;
+		background: var(--preview-secondary);
+	}
+	.theme-preview-chips i:nth-child(2) {
+		background: var(--preview-accent);
+	}
+	.theme-preview-chips i:nth-child(3) {
+		background: var(--preview-muted);
+	}
 	.check {
 		display: flex;
 		gap: 10px;
@@ -366,6 +591,9 @@
 		}
 	}
 	@media (max-width: 560px) {
+		.theme-grid {
+			grid-template-columns: 1fr;
+		}
 		.row {
 			grid-template-columns: 1fr;
 			gap: 8px;

@@ -16,28 +16,40 @@
  * for live state and today's cell.
  */
 :root {
-	--color-ground: #f1efe8;
-	--color-ink: #17160f;
-	--color-ink-2: #5f5b51;
-	--color-ink-3: #6e6a61;
-	--color-rule: #d8d4c8;
-	--color-fill: #e6e3d9;
-	--color-accent: #2740d6;
+	--color-ground: #171b23;
+	--color-ink: #e5e9f0;
+	--color-ink-2: #bdc7d7;
+	--color-ink-3: #929fb3;
+	--color-rule: #374354;
+	--color-fill: #2b3443;
+	--color-surface: #1e2430;
+	--color-surface-raised: #2b3443;
+	--color-accent: #78b7f5;
+	--color-accent-strong: #78b7f5;
+	--color-accent-contrast: #17131c;
+	--dash-ground: #171b23;
+	--dash-text: #e5e9f0;
+	--dash-title: #e5e9f0;
+	--dash-muted: #bdc7d7;
+	--dash-muted-2: #bdc7d7;
+	--dash-faint: #929fb3;
+	--dash-border: #374354;
+	--dash-surface: #1e2430;
+	--dash-raised: #2b3443;
+	--dash-feature: #202c3a;
+	--dash-accent: #78b7f5;
+	--dash-accent-soft: #9bd4bb;
+	--dash-eyebrow: #9bd4bb;
+	--dash-hover: #2b3443;
+	--dash-tooltip: #2b3443;
+	--dash-veil: #ffffff20;
+	--dash-chart-ring: #ffffff12;
 	--hatch: repeating-linear-gradient(135deg, var(--color-ink-3) 0 1px, transparent 1px 4px);
-	color-scheme: light;
+	color-scheme: dark;
 }
 
-@media (prefers-color-scheme: dark) {
-	:root {
-		--color-ground: #0e0e0d;
-		--color-ink: #eceae2;
-		--color-ink-2: #9b988f;
-		--color-ink-3: #85827a;
-		--color-rule: #262523;
-		--color-fill: #1a1a18;
-		--color-accent: #7387ff;
-		color-scheme: dark;
-	}
+.surface {
+	background: var(--color-surface);
 }
 
 @theme inline {
@@ -72,6 +84,12 @@
 		-webkit-font-smoothing: antialiased;
 		text-rendering: optimizeLegibility;
 	}
+	html {
+		overflow-x: clip;
+		scrollbar-width: none;
+		-ms-overflow-style: none;
+	}
+	html::-webkit-scrollbar { display: none; }
 	body {
 		min-height: 100dvh;
 	}
@@ -244,4 +262,48 @@
 		animation-duration: 0ms !important;
 		animation-iteration-count: 1 !important;
 	}
+}
+
+/* Hackatime-inspired app skin, scoped to signed-in pages so the Logbook
+   landing page keeps its own paper-and-ink design. */
+.wrap.authenticated .mk-y {
+	background: var(--color-accent);
+}
+.wrap.authenticated .mk-a {
+	background: var(--hatch);
+}
+.wrap.authenticated .cta {
+	border-radius: 9px;
+	background: var(--color-accent);
+	color: var(--color-accent-contrast);
+}
+.wrap.authenticated .btn {
+	min-height: 36px;
+	border-radius: 8px;
+	border-color: var(--color-rule);
+	background: var(--color-surface);
+	color: var(--color-ink);
+}
+.wrap.authenticated .btn:hover:not(:disabled) {
+	border-color: var(--color-accent);
+		background: var(--color-surface-raised);
+		color: var(--color-ink);
+}
+.wrap.authenticated .field {
+	min-height: 38px;
+	border-color: var(--color-rule);
+	border-radius: 8px;
+	background: var(--color-surface);
+	color: var(--color-ink);
+}
+.wrap.authenticated .field:focus-visible {
+	border-color: var(--color-accent);
+	outline-color: var(--color-accent);
+}
+.wrap.authenticated input[type='checkbox'] {
+	accent-color: var(--color-accent);
+}
+.wrap.authenticated .sw.mk-c,
+.wrap.authenticated .sw.mk-i {
+	box-shadow: inset 0 0 0 1px var(--color-rule);
 }

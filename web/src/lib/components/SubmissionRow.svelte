@@ -6,12 +6,11 @@
   passes a spacer first, so Withdraw stays in its column. With `href` the whole row opens it (a stretched link; actions
   stay clickable above it). A failed row says why under it when the API
   gives the reason (the submitter's own list only). Pair with
-  SubmissionListHead, passing the same `submitter` and `actions`.
+  SubmissionListHead, passing the same `actions`.
 
   Props:
   - submission: #lib/types.ts SubmissionSummary.
   - href: where the row goes (e.g. resolve('/r/[token]', …)), optional.
-  - submitter: show the submitter column (a program's inbox).
   - actions: a snippet for the end of the row (Copy link, Withdraw).
 -->
 <script lang="ts">
@@ -24,19 +23,17 @@
 	interface Props {
 		submission: SubmissionSummary;
 		href?: string;
-		submitter?: boolean;
 		actions?: Snippet;
 	}
-	let { submission: s, href, submitter = false, actions }: Props = $props();
+	let { submission: s, href, actions }: Props = $props();
 
 	const ready = $derived(s.status === 'ready');
-	const who = $derived(s.user ? s.user.display_name || s.user.username : '');
 	const status = $derived(
 		{ verifying: 'Verifying', ready: 'Ready', failed: 'Failed', withdrawn: 'Withdrawn' }[s.status]
 	);
 </script>
 
-<div class="sr" class:who-col={submitter} class:acts-col={!!actions}>
+<div class="sr" class:acts-col={!!actions}>
 	<span
 		class="g"
 		class:dim={s.status === 'verifying' || s.status === 'withdrawn'}
@@ -52,21 +49,9 @@
 			<span class="name">{s.project}</span>
 		{/if}
 		<span class="lbl dl">
-			{dateRange(s.from, s.to)} · {s.program?.name ?? 'no program'}{#if s.user}<span
-					class="who-inline"
-				>
-					{` · ${s.user.username}`}
-				</span>{/if}<span class="sr-only">. {status}.</span>
+			{dateRange(s.from, s.to)} · {s.program?.name ?? 'no program'}<span class="sr-only">. {status}.</span>
 		</span>
 	</div>
-	{#if submitter}
-		<div class="who">
-			{#if s.user}
-				<span class="truncate">{who}</span>
-				<span class="lbl truncate">{s.user.username}</span>
-			{/if}
-		</div>
-	{/if}
 	<div class="ct">
 		{#if ready}
 			<span class="mono hrs">{hours(s.counted_seconds)}<span class="sr-only"> counted</span></span>
@@ -103,14 +88,8 @@
 		border-bottom: 1px solid var(--color-rule);
 		transition: background 150ms ease-out;
 	}
-	.sr.who-col {
-		--cols: 14px minmax(0, 1fr) 160px 176px 150px;
-	}
 	.sr.acts-col {
 		--cols: 14px minmax(0, 1fr) 176px 150px 200px;
-	}
-	.sr.who-col.acts-col {
-		--cols: 14px minmax(0, 1fr) 160px 176px 150px 200px;
 	}
 	.sr:has(.name:hover) {
 		background: var(--color-fill);
@@ -124,7 +103,6 @@
 		color: var(--color-ink-3);
 	}
 	.main,
-	.who,
 	.ct {
 		display: grid;
 		gap: 3px;
@@ -156,9 +134,6 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-	.who-inline {
-		display: none;
 	}
 	.ct {
 		text-align: right;
@@ -196,17 +171,9 @@
 	}
 	@media (max-width: 640px) {
 		.sr,
-		.sr.who-col,
-		.sr.acts-col,
-		.sr.who-col.acts-col {
+		.sr.acts-col {
 			grid-template-columns: 14px minmax(0, 1fr) auto;
 			gap: 8px 12px;
-		}
-		.who {
-			display: none;
-		}
-		.who-inline {
-			display: inline;
 		}
 		.dec,
 		.acts {

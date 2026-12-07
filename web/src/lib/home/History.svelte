@@ -13,6 +13,7 @@
 	import InstallCommand from '#lib/components/InstallCommand.svelte';
 	import HackatimeStatus from '#lib/components/HackatimeStatus.svelte';
 	import LanguagesPanel from './LanguagesPanel.svelte';
+	import EditorsPanel from './EditorsPanel.svelte';
 	import ProjectsPanel from './ProjectsPanel.svelte';
 	import RangePanel from './RangePanel.svelte';
 	import YearPanel from './YearPanel.svelte';
@@ -32,7 +33,13 @@
 	const waiting = $derived(installKey !== null);
 
 	const rangeMeta = $derived(
-		range === '7d' ? 'last 7 days' : range === '30d' ? 'last 30 days' : 'last year'
+		range === 'all'
+			? 'all time'
+			: range === '7d'
+				? 'last 7 days'
+				: range === '30d'
+					? 'last 30 days'
+					: 'last year'
 	);
 	const source = $derived(
 		hackatime.linked ? 'imported from Hackatime' : 'from your editor plugins'
@@ -69,9 +76,12 @@
 	</div>
 	<div class="g2">
 		<RangePanel {range} {summary} {year} />
-		<LanguagesPanel languages={summary.languages} editors={summary.editors} meta={rangeMeta} />
+		<LanguagesPanel languages={summary.languages} meta={rangeMeta} />
 	</div>
-	<ProjectsPanel {summary} {projects} meta={rangeMeta} />
+	<div class="g2">
+		<ProjectsPanel {summary} {projects} meta={rangeMeta} />
+		<EditorsPanel editors={summary.editors} />
+	</div>
 	<YearPanel days={year.days} />
 </div>
 

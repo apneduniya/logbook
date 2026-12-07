@@ -1,16 +1,13 @@
 <!--
-  The chosen range by day (7d, 30d) or by week (year): counted time in ink
+  The chosen range by day (7d, 30d) or by week (year): tracked time in ink
   inside a hatched box for time at the keyboard. Then best day, daily average
   and the previous period. With no device yet, all of it is time at the
   keyboard.
 -->
 <script lang="ts">
-	import { resolve } from '$app/paths';
-	import { goto } from '$app/navigation';
 	import { dayLabel, duration, percent, rangeLabel } from '#lib/format.ts';
 	import type { Day, Summary } from '#lib/types.ts';
 	import Panel from '#lib/components/Panel.svelte';
-	import Segmented from '#lib/components/Segmented.svelte';
 	import DayBars from '#lib/components/DayBars.svelte';
 	import { dailyBars, weeklyBars } from '#lib/bars.ts';
 	import type { Range } from '#lib/types.ts';
@@ -18,18 +15,24 @@
 	let { range, summary, year }: { range: Range; summary: Summary; year: Summary } = $props();
 
 	const titles: Record<Range, string> = {
+		all: 'All time',
 		'7d': 'Last 7 days',
 		'30d': 'Last 30 days',
 		year: 'Last year'
 	};
 
-	const bars = $derived(range === 'year' ? weeklyBars(summary.days) : dailyBars(summary.days));
+	const bars = $derived(
+		range === 'year' || range === 'all' ? weeklyBars(summary.days) : dailyBars(summary.days)
+	);
 	// Before a device registers there is no counted time, only time at the
 	// keyboard (often imported from Hackatime): every figure uses that instead.
 	const counting = $derived(summary.credited_seconds !== null);
-	const of = (d: Day) => (counting ? d.credited_seconds : d.seconds);
-	const counted = $derived(summary.credited_seconds ?? summary.total_seconds);
-	const kind = $derived(counting ? 'counted' : 'at the keyboard');
+	const of = (d: Day) => (counting ? (d.credited_seconds ?? 0) + d.ai_seconds : d.seconds);
+	const aiTotal = $derived(summary.days.reduce((s, d) => s + d.ai_seconds, 0));
+	const counted = $derived(
+		counting ? (summary.credited_seconds ?? 0) + aiTotal : summary.total_seconds
+	);
+	const kind = $derived(counting ? 'tracked time' : 'at the keyboard');
 
 	const best = $derived(
 		summary.days.reduce<Day | null>((b, d) => (!b || of(d) > of(b) ? d : b), null)
@@ -38,22 +41,21 @@
 
 	// The period before this one, from the year's days (none for the year itself).
 	const previous = $derived.by(() => {
-		if (range === 'year') return null;
+		if (range === 'year' || range === 'all') return null;
 		const n = summary.days.length;
 		const prior = year.days.slice(-2 * n, -n);
 		if (prior.length < n) return null;
+		const first = prior[0]?.date;
+		const last = prior.at(-1)?.date;
+		if (!first || !last) return null;
 		return {
-			counted: prior.reduce((s, d) => s + of(d), 0),
-			label: rangeLabel(prior[0].date, prior[prior.length - 1].date)
+			tracked: prior.reduce((s, d) => s + of(d), 0),
+			label: rangeLabel(first, last)
 		};
 	});
 	const change = $derived(
-		previous && previous.counted > 0 ? percent(counted - previous.counted, previous.counted) : null
+		previous && previous.tracked > 0 ? percent(counted - previous.tracked, previous.tracked) : null
 	);
-
-	function pick(r: Range) {
-		void goto(r === '7d' ? resolve('/') : resolve(`/?range=${r}`), { reset: false, replace: true });
-	}
 </script>
 
 <Panel title={titles[range]} meta={rangeLabel(summary.start, summary.end)}>
@@ -61,7 +63,12 @@
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<div class="text-base">
 				{#if counting}
-					<span class="mono">{duration(counted)}</span> <span class="mute">counted of</span>
+					<span class="mono">{duration(counted)}</span>
+					<span class="mute">tracked · </span>
+					<span class="mono">{duration(summary.credited_seconds)}</span>
+					<span class="mute">human · </span>
+					<span class="mono">{duration(aiTotal)}</span>
+					<span class="mute">AI · </span>
 					<span class="mono">{duration(summary.total_seconds)}</span>
 					<span class="mute">at the keyboard</span>
 				{:else}
@@ -69,23 +76,17 @@
 					<span class="mute">at the keyboard</span>
 				{/if}
 			</div>
-			<Segmented
-				label="Range"
-				value={range}
-				onchange={pick}
-				options={[
-					{ value: '7d', label: '7d' },
-					{ value: '30d', label: '30d' },
-					{ value: 'year', label: 'Year' }
-				]}
-			/>
+			<span class="range-label">
+				{range === 'year' || range === 'all' ? 'Weekly view' : 'Daily view'}
+			</span>
 		</div>
 
 		<div>
 			<DayBars
 				{bars}
 				{counting}
-				label="{counting ? 'Counted time' : 'Time at the keyboard'} {range === 'year'
+				label="{counting ? 'Tracked time' : 'Time at the keyboard'} {range === 'year' ||
+				range === 'all'
 					? 'per week'
 					: 'per day'}, {rangeLabel(summary.start, summary.end)}"
 			/>
@@ -107,7 +108,7 @@
 			{#if previous}
 				<div>
 					<div class="lbl">Previous {summary.days.length} days</div>
-					<div class="mono mt-1 text-lg">{duration(previous.counted)}</div>
+					<div class="mono mt-1 text-lg">{duration(previous.tracked)}</div>
 					<div class="mute">
 						{previous.label}{#if change !== null}{` · now ${Math.abs(change)}% ${change >= 0 ? 'more' : 'less'}`}{/if}
 					</div>
@@ -124,6 +125,11 @@
 		gap: 16px;
 		padding-top: 16px;
 		border-top: 1px solid var(--color-rule);
+	}
+	.range-label {
+		color: var(--color-ink-3);
+		font-family: var(--font-mono);
+		font-size: 11px;
 	}
 	@media (max-width: 560px) {
 		.stats {

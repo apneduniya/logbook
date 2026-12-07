@@ -14,7 +14,9 @@ const summary = (total: number, credited: number | null): Summary => ({
 	projects: [],
 	languages: [],
 	editors: [],
+	operating_systems: [],
 	categories: [],
+	coding_rhythm: [],
 	days: []
 });
 const today = (credited: number | null): Today => ({

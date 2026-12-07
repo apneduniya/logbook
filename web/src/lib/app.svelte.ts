@@ -17,7 +17,7 @@ const RELOAD_RETRY_MS = 30_000;
 /** How long to wait before reopening a live stream the server refused. */
 const LIVE_RETRY_MS = 30_000;
 
-/** Activity this recent shows as "tracking now". */
+/** How long recent project data remains visible in the status area. */
 const LIVE_WINDOW_MS = 3 * 60 * 1000;
 
 export class AppState {
@@ -68,7 +68,7 @@ export class AppState {
 		return u ? u.display_name.split(' ')[0] || u.username : '';
 	}
 
-	/** True while there has been activity in the last few minutes. */
+	/** True while project data has been recorded in the last few minutes. */
 	get live(): boolean {
 		return this.lastActivity !== null && this.now - this.lastActivity < LIVE_WINDOW_MS;
 	}
