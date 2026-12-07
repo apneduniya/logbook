@@ -8,7 +8,8 @@
 // is injected), dashboards or program stats (internal/server/stats), live
 // fan-out (it only calls a Publisher), or the duration rule itself, which
 // lives in the pure package ingest/rollup (see its doc for the rule, the
-// 60-second cap and how empty projects are named).
+// 60-second cap, how empty projects and operating systems are named, and
+// which minutes count as imported).
 //
 // # One batch, one transaction
 //
