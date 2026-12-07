@@ -4,7 +4,9 @@
 // tells the user exactly what the part reveals, and uploads it only after
 // they confirm (or passed --yes), either as a new submission or as a part
 // added to an existing one (--add). --preview writes the body to a file
-// and uploads nothing.
+// and uploads nothing. Build makes the same body and summary in memory,
+// without output, for the submissions the web app starts through the
+// agent (internal/agent/websubmit).
 //
 // It owns which of this device's minutes a part lists and why the others
 // can't be backed, the summary shown before uploading, the confirmation,
