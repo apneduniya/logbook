@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { app } from '#lib/app.svelte.ts';
 	import { REPO_URL, RULES_URL } from '#lib/links.ts';
@@ -118,7 +119,7 @@
 				<button class="cta primary" type="button" onclick={() => app.signIn()}>
 					Start tracking <span aria-hidden="true">→</span>
 				</button>
-				<a class="cta secondary" href="/docs">See what Logbook does</a>
+				<a class="cta secondary" href={resolve('/docs')}>See what Logbook does</a>
 			</div>
 			<div class="hero-facts" aria-label="About Logbook">
 				<div><strong>Every minute</strong><span>comes with a reason</span></div>
@@ -269,16 +270,13 @@
 	<footer class="foot full-band" aria-label="Footer">
 		<div class="foot-inner">
 			<div class="foot-about">
-				<a class="mark" href="/">LOGBOOK</a>
+				<a class="mark" href={resolve('/')}>LOGBOOK</a>
 				<p>A clear record of coding time, with or without AI.</p>
 			</div>
 			<div class="foot-group">
-				<strong>PRODUCT</strong><a href="/docs">Documentation</a><a href="#features">Features</a><a
-					href={RULES_URL}
-					rel="external"
-				>
-					Counting rules
-				</a>
+				<strong>PRODUCT</strong><a href={resolve('/docs')}>Documentation</a><a href="#features">
+					Features
+				</a><a href={RULES_URL} rel="external"> Counting rules </a>
 			</div>
 			<div class="foot-group">
 				<strong>COMMUNITY</strong><a href={REPO_URL} rel="external">GitHub</a><a
