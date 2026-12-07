@@ -168,7 +168,10 @@ func (s *Service) FraudApplication(ctx context.Context, owner, appID uuid.UUID) 
 }
 
 // SubmitFraudApplication creates an application for an app owner. The
-// requested Slack IDs must belong to current app members with linked HCA IDs.
+// Slack IDs are only checked for their form here: checking them against the
+// app's members would tell the owner whose Slack ID is whose (they choose
+// the members). The maker admin's approval checks that each one belongs to
+// a current member.
 func (s *Service) SubmitFraudApplication(ctx context.Context, owner, appID uuid.UUID, organization, purpose string, slackIDs []string) (FraudRequest, error) {
 	organization, err := cleanApplicationText(organization, 120, "organization")
 	if err != nil {
@@ -187,21 +190,6 @@ func (s *Service) SubmitFraudApplication(ctx context.Context, owner, appID uuid.
 	err = s.st.InTx(ctx, func(q *db.Queries) error {
 		if _, err := ownedApp(ctx, q, owner, appID); err != nil {
 			return err
-		}
-		members, err := q.AppMembers(ctx, appID)
-		if err != nil {
-			return fmt.Errorf("checking app members: %w", err)
-		}
-		eligible := make(map[string]bool, len(members))
-		for _, m := range members {
-			if m.SlackID != "" {
-				eligible[m.SlackID] = true
-			}
-		}
-		for _, id := range slackIDs {
-			if !eligible[id] {
-				return fmt.Errorf("%w: choose Slack IDs from this app's members who linked Hack Club Auth", ErrInvalid)
-			}
 		}
 		latest, err := q.FraudApplicationForOwner(ctx, db.FraudApplicationForOwnerParams{UserID: owner, AppID: appID})
 		if err == nil && latest.Status == "pending" {
@@ -284,12 +272,12 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 			eligible := make(map[string]bool, len(members))
 			for _, m := range members {
 				if m.SlackID != "" {
-					eligible[m.SlackID] = true
+					eligible[strings.ToUpper(m.SlackID)] = true
 				}
 			}
 			for _, id := range r.RequestedSlackIds {
 				if !eligible[id] {
-					return fmt.Errorf("%w: an applicant Slack ID is no longer a linked app member", ErrInvalid)
+					return fmt.Errorf("%w: Slack ID %s isn't linked to a current member of the app", ErrInvalid, id)
 				}
 			}
 			if err := q.FraudMembersDeleteApp(ctx, app.ID); err != nil {

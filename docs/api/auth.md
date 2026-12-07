@@ -122,7 +122,7 @@ The signed-in user and the CSRF token. The UI calls this on load to decide wheth
 }
 ```
 
-`slack_id` is returned only in the signed-in user's own session response and is stored on the private account record. If the HCA app has not enabled the `slack_id` scope, this field is an empty string; enable the scope and sign in again to populate it. A Slack ID alone grants no access: maker Admin panel access uses a server-configured list, while Fraud Squad access requires separate app-specific approval and user consent.
+`slack_id` is the Slack ID Hack Club Auth reported at the last sign-in, upper case, or `""` when there is none. It is shown to the account holder (here, and on their own row of an app's member list) and to maker admins in the Admin panel (integrity reports, bans and Fraud Squad applications), never to other users. A Slack ID alone grants no access: maker Admin panel access uses a server-configured list, while Fraud Squad access requires separate app-specific approval and user consent.
 
 `admin_panel_access` is true when the account has the `admin` role or its linked Slack ID is present in `LOGBOOK_ADMIN_PANEL_SLACK_IDS`. It grants access to the maker Admin panel for OAuth app verification and separate Fraud Squad application decisions. Panel access does not add the account to a Fraud Squad member roster or grant it an investigator OAuth scope; each selected investigator must still authorize the approved app.
 

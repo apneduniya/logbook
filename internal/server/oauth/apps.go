@@ -70,7 +70,9 @@ type AppPatch struct {
 
 // Member is one member of an app.
 type Member struct {
-	Username        string    `json:"username"`
+	Username string `json:"username"`
+	// SlackID is filled only on the caller's own row: nobody, the owner
+	// included, reads another member's Slack ID here.
 	SlackID         string    `json:"slack_id"`
 	Role            string    `json:"role"`
 	AddedAt         time.Time `json:"added_at"`
@@ -384,10 +386,12 @@ func (s *Service) DeleteApp(ctx context.Context, user, appID uuid.UUID) error {
 	})
 }
 
-// Members lists an app's members, owner first. Any member may read it.
+// Members lists an app's members, owner first. Any member may read it. A
+// member's linked Slack ID is shown to that member only: an owner can add
+// anyone as a reviewer without asking, so showing it to the owner would
+// let anyone map usernames to Slack accounts.
 func (s *Service) Members(ctx context.Context, user, appID uuid.UUID) ([]Member, error) {
-	app, err := memberApp(ctx, s.st, user, appID)
-	if err != nil {
+	if _, err := memberApp(ctx, s.st, user, appID); err != nil {
 		return nil, err
 	}
 	rows, err := s.st.AppMembers(ctx, appID)
@@ -397,7 +401,7 @@ func (s *Service) Members(ctx context.Context, user, appID uuid.UUID) ([]Member,
 	out := make([]Member, len(rows))
 	for i, r := range rows {
 		m := Member{Username: r.Username, Role: r.Role, AddedAt: r.CreatedAt}
-		if app.Role == RoleOwner {
+		if r.UserID == user {
 			m.SlackID = r.SlackID
 		}
 		if r.AddedByUsername.Valid {

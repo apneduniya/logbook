@@ -151,3 +151,47 @@ func TestFraudSquadAccessNeedsCurrentMembership(t *testing.T) {
 	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {f.token.RefreshToken}}
 	s.expect(request{method: http.MethodPost, target: "/oauth/token", form: refresh, basic: f.app.creds()}, http.StatusBadRequest)
 }
+
+// An owner can add anyone as a reviewer without asking, so the member list
+// never shows another member's Slack ID, and sending an application gives
+// no hint whether a Slack ID belongs to a member. Only the maker admin's
+// approval checks that (oauth-4).
+func TestOwnersCantReadOtherMembersSlackIDs(t *testing.T) {
+	s := newServer(t)
+	owner, victim := s.signIn("fiona"), s.signIn("victim")
+	s.setSlackID(owner, "U0FIONA0001")
+	s.setSlackID(victim, "U0VICTIM001")
+	a := s.registerApp(owner, "terra")
+	s.addMember(owner, a, "victim")
+
+	type member struct {
+		Username string `json:"username"`
+		SlackID  string `json:"slack_id"`
+	}
+	members := func(b *browser) map[string]string {
+		out := map[string]string{}
+		for _, m := range decode[map[string][]member](t, s.expect(request{target: "/api/v1/me/apps/" + a.ID + "/members", browser: b}, http.StatusOK))["members"] {
+			out[m.Username] = m.SlackID
+		}
+		return out
+	}
+	if got := members(owner); got["victim"] != "" || got["fiona"] != "U0FIONA0001" {
+		t.Fatalf("owner's view of the members = %v, want only their own Slack ID", got)
+	}
+	if got := members(victim); got["fiona"] != "" || got["victim"] != "U0VICTIM001" {
+		t.Fatalf("reviewer's view of the members = %v, want only their own Slack ID", got)
+	}
+
+	// A member's Slack ID and a stranger's are accepted alike.
+	s.applyForFraudSquad(owner, a, "U0NOBODY001")
+	id := decode[map[string]map[string]any](t, s.expect(request{target: "/api/v1/me/apps/" + a.ID + "/fraud-application", browser: owner}, http.StatusOK))["application"]["id"].(string)
+	// The maker admin can't approve a roster naming a non-member.
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/fraud-applications/" + id + "/decision",
+		browser: s.maker(), body: `{"status": "approved"}`}, http.StatusBadRequest)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/fraud-applications/" + id + "/decision",
+		browser: s.maker(), body: `{"status": "rejected", "note": "U0NOBODY001 isn't a member"}`}, http.StatusOK)
+	s.approveFraudSquad(owner, a, "u0victim001")
+	if n := s.count(`SELECT count(*) FROM fraud_squad_members WHERE app_id = $1 AND slack_id = 'U0VICTIM001'`, a.ID); n != 1 {
+		t.Fatalf("roster rows for the victim = %d, want 1", n)
+	}
+}

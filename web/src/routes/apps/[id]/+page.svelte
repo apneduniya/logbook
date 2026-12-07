@@ -206,7 +206,7 @@
 
 	{#if owner}
 		<div class="fraud">
-			<FraudApplicationPanel appId={a.id} members={data.members} initial={data.fraudApplication} />
+			<FraudApplicationPanel appId={a.id} initial={data.fraudApplication} />
 		</div>
 	{/if}
 

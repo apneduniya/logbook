@@ -442,7 +442,7 @@ export interface AppPatch {
 
 export interface AppMember {
 	username: string;
-	/** Present only for the app owner; other members receive an empty string. */
+	/** Your own linked Slack ID on your own row; empty on everyone else's. */
 	slack_id: string;
 	role: AppRole;
 	added_at: string;
