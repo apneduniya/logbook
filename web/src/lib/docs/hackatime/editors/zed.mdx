@@ -15,19 +15,19 @@ import languageServersDark from "./images/zed-language-servers-dark.png";
 
 ![Zed](../../public/images/editor-icons/zed-128.png)
 
-Follow these steps to start tracking your coding time in Zed with Hackatime. The screenshots are from macOS, but the steps are the same on Linux and Windows.
+Follow these steps to start tracking your coding time in Zed with Logbook. The screenshots are from macOS, but the steps are the same on Linux and Windows.
 
-## Step 1: Log into Hackatime
+## Step 1: Sign in to Logbook
 
-Make sure you have a [Hackatime account](https://hackatime.hackclub.com) and are logged in.
+Sign in to [Logbook](/) with your Hack Club account.
 
-## Step 2: Run the setup script
+## Step 2: Install the Logbook agent
 
-Visit the [setup page](https://hackatime.hackclub.com/setup) to automatically configure your API key and endpoint. This ensures everything works perfectly with Hackatime.
+Open [Settings → Install keys](/settings#install) in Logbook, press **Get my install command** and run the command on this computer: in a terminal on macOS and Linux, or in PowerShell on Windows. The installer starts the Logbook agent and points `~/.wakatime.cfg` at it, so WakaTime plugins send your time to the agent.
 
-If Zed is already installed, the setup script also tells Zed to install the Hackatime extension the next time it starts. Restart Zed and skip to [Step 4](#step-4-trust-your-project) if the extension shows up as installed.
+If the **hackatime** extension is already installed, skip to [Step 4](#step-4-trust-your-project).
 
-## Step 3: Install the Hackatime extension
+## Step 3: Install the hackatime extension
 
 Open the Extensions page by pressing **Cmd+Shift+X** on Mac or **Ctrl+Shift+X** on Linux and Windows. You can also open the command palette (**Cmd+Shift+P** or **Ctrl+Shift+P**) and run **zed: extensions**.
 
@@ -54,11 +54,13 @@ You can also install it from your Zed settings file. Run **zed: open settings fi
 }
 ```
 
+The extension was made for Hackatime. It runs wakatime-cli, which reads `~/.wakatime.cfg`, so it sends your time to the Logbook agent. Don't set an `api-url` for it in your Zed settings: that would send your time somewhere else.
+
 You only need this extension. If you also have the WakaTime extension installed, uninstall it so your time isn't sent twice.
 
 ## Step 4: Trust your project
 
-Zed opens projects you haven't used before in Restricted Mode, which stops language servers from running. The Hackatime extension is a language server, so nothing is tracked until you trust the project. Press **Trust and Continue** when Zed asks.
+Zed opens projects you haven't used before in Restricted Mode, which stops language servers from running. The hackatime extension is a language server, so nothing is tracked until you trust the project. Press **Trust and Continue** when Zed asks.
 
 <img src={restrictedModeLight.src} width={620} alt="Zed's Unrecognized Project dialog with the Trust and Continue button" data-docs-theme="light" />
 <img src={restrictedModeDark.src} width={620} alt="Zed's Unrecognized Project dialog with the Trust and Continue button" data-docs-theme="dark" />
@@ -72,7 +74,7 @@ Open a file and click the lightning bolt in the bottom-left corner. **hackatime*
 <img src={languageServersLight.src} width={330} alt="Zed's language server menu showing hackatime running" data-docs-theme="light" />
 <img src={languageServersDark.src} width={330} alt="Zed's language server menu showing hackatime running" data-docs-theme="dark" />
 
-Start typing and your time will appear on your [Hackatime dashboard](https://hackatime.hackclub.com) within a few minutes.
+Start typing and your time appears on your [Logbook dashboard](/) within a few minutes.
 
 ## What gets tracked
 
@@ -80,12 +82,12 @@ Zed sends a heartbeat when you edit a file, at most once every two minutes for t
 
 ## Troubleshooting
 
-- **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first, then edit a file. Heartbeats can take a few minutes to show up.
+- **Not seeing your time?** Check that the Logbook agent is running: its status page at http://127.0.0.1:47231 should open. Then edit a file. Time can take a few minutes to show up.
 - **No hackatime in the language server menu?** Check the title bar for **Restricted Mode** and trust the project.
 - **"Failed to run hackatime" in the status bar?** Click it to see the error. The extension downloads its helper programs from GitHub the first time it runs, so check your connection and restart Zed.
 - **Plugin not working?** Try restarting Zed after installation.
-- **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel).
+- **Still stuck?** Read Logbook's [troubleshooting guide](https://docs.logbook.boogles.dev/users/troubleshooting/), or open an issue on [Logbook's GitHub](https://github.com/apneduniya/logbook/issues). Don't paste your Logbook key or install command there.
 
 ## Next steps
 
-Once configured, your coding time will automatically appear on your [Hackatime dashboard](https://hackatime.hackclub.com). Happy coding!
+Once the agent is running, your time appears on your [Logbook dashboard](/) within a few minutes. Happy coding!

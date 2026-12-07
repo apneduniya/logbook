@@ -4,21 +4,15 @@ sidebar: { icon: "/images/editor-icons/helix-32.webp" }
 ---
 ![Helix](../../public/images/editor-icons/helix-128.png)
 
-Follow these steps to start tracking your coding in Helix with Hackatime:
+Follow these steps to start tracking your coding in Helix with Logbook:
 
-## 1: Log in to Hackatime
+## 1: Sign in to Logbook
 
-**[hackatime.hackclub.com](https://hackatime.hackclub.com)**
+Sign in to [Logbook](/) with your Hack Club account.
 
-Sign in with your Hackatime account (or create one if you don't have one yet)!
+## 2: Install the Logbook agent
 
-## 2: Set up Hackatime
-
-Follow the instructions on the site, then copy the command into whatever terminal program you use. (The command will be different on Windows - make sure to pick the right one!)
-
-This will set some environment variables and tell Hackatime where to "phone home" when you're working.
-
-**💡 Visit our [setup page](https://hackatime.hackclub.com/setup) to automatically configure everything!**
+Open [Settings → Install keys](/settings#install) in Logbook, press **Get my install command** and run the command on this computer: in a terminal on macOS and Linux, or in PowerShell on Windows. The installer starts the Logbook agent and points `~/.wakatime.cfg` at it, so WakaTime plugins send your time to the agent.
 
 ## 3: Install Helix
 
@@ -30,7 +24,7 @@ Download the Helix binary, or if you know what you're doing, use your distro's p
 
 **[github.com/wakatime/wakatime-cli](https://github.com/wakatime/wakatime-cli/releases/latest)**
 
-This binary is required for Helix to be able to send your time to Hackatime.
+This binary is required for Helix to be able to send your time to the Logbook agent.
 
 You can check that it's installed correctly through your `PATH` environment variable by running `which wakatime-cli` or `which wakatime` (Linux/macOS) or `where wakatime-cli` or `where wakatime` (Windows) in your terminal.
 
@@ -132,13 +126,13 @@ language-servers = [ "typescript-language-server", "wakatime" ]
 
 ## All done!
 
-After you're finished setting everything up, restart Helix, then make sure to check **[hackatime.hackclub.com](https://hackatime.hackclub.com)** after a little while and ensure you're logging progress!
+After you're finished setting everything up, restart Helix, then check your [Logbook dashboard](/) after a little while to make sure your time shows up!
 
 You can also try some **[wakatime.com/plugins](https://wakatime.com/plugins)** if you'd like to log time spent editing your project in other programs.
 
 ## Troubleshooting
 
-- **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first.
+- **Not seeing your time?** Check that the Logbook agent is running: its status page at http://127.0.0.1:47231 should open.
 - **LSP hasn't started?** Type `:lsp-restart ` in Helix for it to autocomplete the active LSPs. If `wakatime` isn't listed, then it's not setup in your `languages.toml` correctly.
 - **Language server exited?** This error will show up if you haven't installed everything correctly. Double check that `wakatime` and `wakatime-ls` are installed using `which` (Linux/MacOS) or `where` (Windows).
-- **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel)
+- **Still stuck?** Read Logbook's [troubleshooting guide](https://docs.logbook.boogles.dev/users/troubleshooting/), or open an issue on [Logbook's GitHub](https://github.com/apneduniya/logbook/issues). Don't paste your Logbook key or install command there.

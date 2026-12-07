@@ -263,7 +263,7 @@
 		</form>
 	</Panel>
 
-	<Panel title="Install keys" meta="{data.keys.length} of 20">
+	<Panel title="Install keys" meta="{data.keys.length} of 20" anchor="install">
 		<p class="mute max-w-[64ch]">
 			Each computer gets its own key. The agent and your editor plugins use it to send time to
 			Logbook. Revoke a key when you stop using that computer.

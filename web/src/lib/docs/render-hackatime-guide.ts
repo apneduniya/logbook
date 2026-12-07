@@ -1,49 +1,74 @@
-const HACKATIME_DOCS = 'https://hackatime.hackclub.com/docs';
+/**
+ * The editor guides in ./hackatime/editors are Hackatime's MDX pages, already
+ * adapted for Logbook (see ./hackatime/README.md). This turns one into
+ * Markdown that marked can render. It changes only the structure: imports
+ * become image paths, MDX components become Markdown, and relative links point
+ * at Logbook's own pages and files. It never rewrites the guides' words, so
+ * credits to plugin authors stay as their authors wrote them.
+ */
 
-/** Convert the upstream MDX editor pages into safe, renderable Markdown. */
-export function prepareHackatimeGuide(markdown: string, slug: string): string {
+/** Where web/static/hackatime-docs is served. */
+const STATIC = '/hackatime-docs';
+const SCREENSHOTS = `${STATIC}/docs/editors/images/`;
+const ICONS = `${STATIC}/public/images/editor-icons/`;
+
+export function prepareHackatimeGuide(markdown: string): string {
 	let body = markdown.replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*\r?\n/, '');
-	const preservedNames = new Map([
-		['Hackatime Time Tracker', '__LOGBOOK_SOURCE_PLUGIN__'],
-		['Hackatime API Key', '__LOGBOOK_SOURCE_API_KEY__'],
-		['Hackatime Dashboard', '__LOGBOOK_SOURCE_DASHBOARD__'],
-		['Hackatime logo', '__LOGBOOK_SOURCE_LOGO__'],
-		['#hackatime-help', '__LOGBOOK_SOURCE_HELP__']
-	]);
-	for (const [name, token] of preservedNames) body = body.replaceAll(name, token);
-	const imports = [...body.matchAll(/^import\s+(\w+)\s+from\s+["']([^"']+)["'];?\s*$/gm)];
-	for (const [, name, path] of imports) {
-		const filename = path.split('/').at(-1);
-		if (filename) {
-			body = body.replaceAll(`{${name}.src}`, `/hackatime-docs/docs/editors/images/${filename}`);
-		}
+
+	// `import shot from "./images/x.png"` and `src={shot.src}` become the served file.
+	for (const [, name, path] of body.matchAll(/^import\s+(\w+)\s+from\s+["']([^"']+)["'];?\s*$/gm)) {
+		const file = path.split('/').at(-1);
+		if (file) body = body.replaceAll(`{${name}.src}`, `"${SCREENSHOTS}${file}"`);
 	}
 	body = body.replace(/^import\s+\w+\s+from\s+["'][^"']+["'];?\s*\r?\n/gm, '');
-	body = body.replaceAll('../../public/images/editor-icons/', '/hackatime-docs/public/images/editor-icons/');
+
+	// Relative links: icons, screenshots and other guides are served by Logbook.
+	body = body.replaceAll('](../../public/images/editor-icons/', `](${ICONS}`);
+	body = body.replaceAll('](./images/', `](${SCREENSHOTS}`);
+	body = body.replace(/\]\(\.\/([a-z0-9+-]+)\)/g, '](/docs/editors/$1)');
+
+	// Screenshots come in light and dark pairs; data-docs-theme stays so the
+	// page shows only the one that matches the theme, and lazy loading keeps the
+	// hidden one from downloading.
 	body = body.replace(/width=\{(\d+)\}/g, 'width="$1"');
-	body = body.replace(/\sdata-docs-theme="(?:light|dark)"/g, '');
-	body = body.replace(/<Panel\s+title="([^"]*)">/g, '\n> **$1**\n');
+	body = body.replace(/<img\s/g, '<img loading="lazy" ');
+
+	body = dedentComponents(body);
+	// A panel is a note: a quote with its title in bold.
+	body = body.replace(
+		/<Panel\s+title="([^"]*)">\n([\s\S]*?)\n<\/Panel>/g,
+		(_panel, title: string, content: string) =>
+			['', `> **${title}**`, '>', ...content.split('\n').map((l) => (l ? `> ${l}` : '>')), ''].join(
+				'\n'
+			)
+	);
 	body = body.replace(/<AccordionItem\s+title="([^"]*)">/g, '\n### $1\n');
 	body = body.replace(/<Expandable\s+title="([^"]*)">/g, '\n### $1\n');
 	body = body.replace(/<Tooltip\b[^>]*>([\s\S]*?)<\/Tooltip>/g, '$1');
 	body = body.replace(/<\/?(?:Accordion|AccordionItem|Expandable|Panel)>/g, '\n');
-	body = body.replace(/\]\((\.{1,2}\/[^)]+)\)/g, (_match, path: string) => {
-		const target = new URL(path, `${HACKATIME_DOCS}/editors/${slug}`).toString();
-		return `](${target})`;
-	});
-	body = body.replace(/## Step 1: (?:Make a Hackatime account|Log into Hackatime)/g, '## Step 1: Sign in to Logbook');
-	body = body.replace(/Go to \[Hackatime\]\(https:\/\/hackatime\.hackclub\.com\) and make an account\. Then log in\./g, 'Create a Logbook account, then sign in.');
-	body = body.replace(/Make sure you have a \[Hackatime account\]\(https:\/\/hackatime\.hackclub\.com\) and are logged in\./g, 'Make sure you have a Logbook account and are signed in.');
-	body = body.replaceAll('https://hackatime.hackclub.com/my/settings/setup', '/settings#devices');
-	body = body.replaceAll('https://hackatime.hackclub.com/my/settings', '/settings');
-	body = body.replaceAll('https://hackatime.hackclub.com/setup', '/settings#devices');
-	body = body.replace(/https:\/\/hackatime\.hackclub\.com(?=[)\s]|$)/g, '/');
-	body = body.replaceAll('Hackatime', 'Logbook');
-	body = body.replace(
-		/(^|\n)(## Step \d+:)/m,
-		'\n> **Logbook setup:** Install the [Logbook agent from Settings → Computers](/settings#devices) first. If a step asks for a Hackatime API key or server URL, use the Logbook agent setup instead; some original screenshots may still show Hackatime.\n\n$2'
-	);
-	for (const [name, token] of preservedNames) body = body.replaceAll(token, name);
 	return body.trim();
 }
 
+const COMPONENT = /^<\/?(?:Accordion|AccordionItem|Expandable|Panel)\b/;
+
+/**
+ * MDX indents what is inside a component by 2 spaces per level. In Markdown, 4
+ * spaces would start a code block, so the indentation goes, except what a
+ * line has beyond it (a list item's own indentation stays).
+ */
+function dedentComponents(body: string): string {
+	let depth = 0;
+	return body
+		.split('\n')
+		.map((line) => {
+			const trimmed = line.trim();
+			if (COMPONENT.test(trimmed)) {
+				if (trimmed.startsWith('</')) depth = Math.max(0, depth - 1);
+				else if (!trimmed.endsWith('/>')) depth++;
+				return trimmed;
+			}
+			const indent = line.length - line.trimStart().length;
+			return line.slice(Math.min(indent, 2 * depth));
+		})
+		.join('\n');
+}

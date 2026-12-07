@@ -4,28 +4,8 @@ sidebar: { icon: "/images/editor-icons/codetasty-32.webp" }
 ---
 ![CodeTasty](../../public/images/editor-icons/codetasty-128.png)
 
-Follow these steps to start tracking your coding time in CodeTasty with Hackatime.
+**Logbook can't track CodeTasty yet.**
 
-## Step 1: Log into Hackatime
+CodeTasty runs in your browser, and its WakaTime extension sends your time to WakaTime's servers. It can't send it to the Logbook agent on your computer.
 
-Make sure you have a [Hackatime account](https://hackatime.hackclub.com) and are logged in.
-
-## Step 2: Run the setup script
-
-Visit the [setup page](https://hackatime.hackclub.com/setup) to automatically configure your API key and endpoint. This ensures everything works perfectly with Hackatime.
-
-## Step 3: Install CodeTasty plugin
-
-Follow the detailed plugin installation instructions on the [WakaTime CodeTasty page](https://wakatime.com/codetasty).
-
-The WakaTime plugin will automatically use your Hackatime configuration after running the setup script.
-
-## Troubleshooting
-
-- **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first
-- **Plugin not working?** Try restarting CodeTasty after installation
-- **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel)
-
-## Next steps
-
-Once configured, your coding time will automatically appear on your [Hackatime dashboard](https://hackatime.hackclub.com). Happy coding!
+Logbook counts time only from plugins that send it to the Logbook agent, which runs on Windows, macOS and Linux computers. Pick another editor from the [editor guides](/docs#editor-guides).
