@@ -3,6 +3,7 @@ import { ApiError } from './api.ts';
 import {
 	decisionError,
 	evidenceOf,
+	historyOf,
 	maskReviewLinks,
 	packetView,
 	submissionMeta,
@@ -376,6 +377,70 @@ describe('decisionError', () => {
 		expect(decisionError(new ApiError(410, 'gone')).message).toMatch(/withdrew/);
 		expect(decisionError(new ApiError(429, 'x', 30)).message).toBe(
 			'Too many requests. Try again in 30 s.'
+		);
+	});
+});
+
+describe('historyOf', () => {
+	it('is null when the server sent no history', () => {
+		expect(historyOf(review())).toBeNull();
+	});
+
+	it('says an empty history plainly', () => {
+		const r = { ...review(), prior_submissions: [], prior_submissions_elsewhere: 0 };
+		expect(historyOf(r)).toEqual({ lines: [], elsewhere: 'None went to other programs.' });
+	});
+
+	it('prints each earlier submission to this program and counts the rest', () => {
+		const r: Review = {
+			...review(),
+			prior_submissions: [
+				{
+					from: '2026-10-01',
+					to: '2026-10-20',
+					status: 'ready',
+					counted_seconds: 36000,
+					decision: { value: 'adjusted', approved_seconds: 30000 },
+					created_at: '2026-10-21T08:00:00Z'
+				},
+				{
+					from: '2026-09-01',
+					to: '2026-09-02',
+					status: 'ready',
+					counted_seconds: 600,
+					decision: { value: 'rejected', approved_seconds: null },
+					created_at: '2026-09-03T08:00:00Z'
+				},
+				{
+					from: '2026-08-01',
+					to: '2026-08-01',
+					status: 'ready',
+					counted_seconds: 60,
+					decision: null,
+					created_at: '2026-08-02T08:00:00Z'
+				},
+				{
+					from: '2026-07-01',
+					to: '2026-07-01',
+					status: 'failed',
+					counted_seconds: 0,
+					decision: null,
+					created_at: '2026-07-02T08:00:00Z'
+				}
+			],
+			prior_submissions_elsewhere: 2
+		};
+		expect(historyOf(r)).toEqual({
+			lines: [
+				{ dates: '1–20 Oct 2026', counted: '10h 00m', outcome: 'ready · adjusted to 8h 20m' },
+				{ dates: '1–2 Sep 2026', counted: '10m', outcome: 'ready · rejected' },
+				{ dates: '1 Aug 2026', counted: '1m', outcome: 'ready · no decision yet' },
+				{ dates: '1 Jul 2026', counted: '0m', outcome: 'failed' }
+			],
+			elsewhere: '2 earlier submissions of this project went to other programs.'
+		});
+		expect(historyOf({ ...r, prior_submissions_elsewhere: 1 })?.elsewhere).toBe(
+			'1 earlier submission of this project went to other programs.'
 		);
 	});
 });

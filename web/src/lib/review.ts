@@ -274,6 +274,53 @@ export function packetView(p: Packet): PacketView {
 	};
 }
 
+/** One earlier submission of the project to the same program, as the page prints it. */
+export interface PriorLine {
+	dates: string;
+	counted: string;
+	/** The status, then the decision when there is one: "ready · adjusted to 8h 20m". */
+	outcome: string;
+}
+
+/** The EARLIER SUBMISSIONS panel. */
+export interface HistoryView {
+	lines: PriorLine[];
+	/** How many earlier submissions of the project went to other programs, in words. */
+	elsewhere: string;
+}
+
+/**
+ * The review's history (docs/api/submissions.md): earlier submissions of
+ * the project to this same program, newest first, and only a count of
+ * those to other programs. null when the server sent none, which is
+ * different from an empty history: the page then says nothing at all.
+ */
+export function historyOf(review: Review): HistoryView | null {
+	if (!Array.isArray(review.prior_submissions)) return null;
+	const n = review.prior_submissions_elsewhere ?? 0;
+	return {
+		lines: review.prior_submissions.map((p) => {
+			let outcome: string = p.status;
+			if (p.decision?.value === 'adjusted' && p.decision.approved_seconds !== null) {
+				outcome += ` · adjusted to ${duration(p.decision.approved_seconds, { long: true })}`;
+			} else if (p.decision) {
+				outcome += ` · ${p.decision.value}`;
+			} else if (p.status === 'ready') {
+				outcome += ' · no decision yet';
+			}
+			return {
+				dates: dateRange(p.from, p.to),
+				counted: duration(p.counted_seconds, { long: true }),
+				outcome
+			};
+		}),
+		elsewhere:
+			n === 0
+				? 'None went to other programs.'
+				: `${thousands(n)} earlier ${n === 1 ? 'submission' : 'submissions'} of this project went to other programs.`
+	};
+}
+
 /** Who is reading a review link, which decides what the DECISION panel offers. */
 export type Viewer =
 	| { kind: 'signed-out' }

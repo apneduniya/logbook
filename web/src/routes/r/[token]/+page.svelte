@@ -17,7 +17,7 @@
 	import { app, REVIEW } from '#lib/app.svelte.ts';
 	import { duration, percent } from '#lib/format.ts';
 	import { poll } from '#lib/poll.ts';
-	import { packetView, submissionMeta } from '#lib/review.ts';
+	import { historyOf, packetView, submissionMeta } from '#lib/review.ts';
 	import CopyField from '#lib/components/CopyField.svelte';
 	import LiveBadge from '#lib/components/LiveBadge.svelte';
 	import Panel from '#lib/components/Panel.svelte';
@@ -34,6 +34,7 @@
 	const status = $derived(review?.submission.status ?? null);
 	const meta = $derived(review ? submissionMeta(review) : []);
 	const view = $derived(review?.packet ? packetView(review.packet) : null);
+	const history = $derived(review ? historyOf(review) : null);
 	const member = $derived(data.state === 'ok' && data.viewer.kind === 'member');
 	const submitter = $derived(data.state === 'ok' && data.viewer.kind === 'submitter');
 	// The decision on screen: the loaded one, or the one just recorded. Both
@@ -221,35 +222,43 @@
 					{/if}
 				</Panel>
 
-				{#if review.submission.program}
-					<Panel title="Earlier submissions for this project" meta="Logbook records">
-						{#if review.prior_submissions?.length}
-							<ul class="grid gap-3">
-								{#each review.prior_submissions as prior, i (i)}
-									<li class="grid gap-1">
-										<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-											<span>{prior.program.name}</span>
-											<span class="mono">{duration(prior.counted_seconds, { long: true })} submitted</span>
-										</div>
-										<p class="lbl">{prior.from} to {prior.to} · {prior.program.slug} · {prior.status}</p>
-										{#if prior.decision}
-											<p class="lbl">
-												{prior.decision.value}
-												{#if prior.decision.approved_seconds !== null}
-													· {duration(prior.decision.approved_seconds, { long: true })} approved
-												{/if}
-											</p>
-										{/if}
-									</li>
-								{/each}
-							</ul>
+				{#if history && review.submission.program}
+					<Panel
+						title="Earlier submissions"
+						meta={`to ${review.submission.program.name}`}
+						padded={!history.lines.length}
+					>
+						{#if history.lines.length}
+							<table class="rows">
+								<thead class="lbl">
+									<tr>
+										<th scope="col">Dates (UTC)</th>
+										<th scope="col">Outcome</th>
+										<th scope="col" class="r">Counted</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each history.lines as h, i (i)}
+										<tr>
+											<td class="mono">{h.dates}</td>
+											<td>{h.outcome}</td>
+											<td class="mono r">{h.counted}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
 						{:else}
-							<p class="hint">No earlier Logbook submissions for this project.</p>
+							<p class="hint">
+								No earlier submissions of this project to {review.submission.program.name}.
+							</p>
 						{/if}
-						<p class="hint mt-3">
-							This lists earlier non-withdrawn submissions recorded by Logbook. Imported Hackatime time does not
-							include records of where it was submitted outside Logbook.
-						</p>
+						<div class="notes" class:under={history.lines.length}>
+							<p class="hint">{history.elsewhere}</p>
+							<p class="hint">
+								Only submissions made through Logbook, withdrawn ones left out. Imported Hackatime
+								time doesn’t say where it was submitted before.
+							</p>
+						</div>
 					</Panel>
 				{/if}
 
@@ -544,6 +553,17 @@
 	}
 	.rows .when {
 		white-space: nowrap;
+	}
+	/* EARLIER SUBMISSIONS: what the list leaves out, under it. */
+	.notes {
+		display: grid;
+		gap: 8px;
+		margin-top: 12px;
+	}
+	.notes.under {
+		margin-top: 0;
+		padding: 12px 14px 14px;
+		border-top: 1px solid var(--color-rule);
 	}
 	.phone,
 	.phone-only {
