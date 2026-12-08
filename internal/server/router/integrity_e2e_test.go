@@ -26,6 +26,7 @@ func (s *server) adminBrowser(username string) *browser {
 func TestBannedAccountIsRestricted(t *testing.T) {
 	s := newServer(t)
 	admin, alice, bob := s.adminBrowser("root"), s.signIn("alice"), s.signIn("bob")
+	aliceElsewhere := s.signIn("alice")
 	key := decode[map[string]any](t, s.expect(request{method: http.MethodPost, target: "/api/v1/api_keys", browser: alice,
 		body: `{"name": "laptop"}`}, http.StatusCreated))["key"].(string)
 	statusBar := request{target: "/api/v1/users/current/statusbar/today", bearer: key}
@@ -64,10 +65,61 @@ func TestBannedAccountIsRestricted(t *testing.T) {
 	s.expect(request{target: "/api/v1/me/submissions", browser: alice}, http.StatusOK)
 	s.expect(statusBar, http.StatusUnauthorized)
 
-	// Banned again, the account holder can still sign out.
+	// Banned again, the account holder can still sign out, by either route.
 	s.expect(ban, http.StatusOK)
 	s.expect(request{method: http.MethodDelete, target: "/api/v1/session", browser: alice}, http.StatusNoContent)
 	s.expect(request{target: "/api/v1/session", browser: alice}, http.StatusUnauthorized)
+	s.expect(request{method: http.MethodPost, target: "/auth/logout", browser: aliceElsewhere}, http.StatusNoContent)
+	s.expect(request{target: "/api/v1/session", browser: aliceElsewhere}, http.StatusUnauthorized)
+}
+
+// A ban refuses the account's own credentials wherever they are used, even
+// ones it didn't revoke (issued while the ban committed), and leaves the
+// program apps the account owns working: they serve other people (ADR
+// 0024).
+func TestBanRefusesTheAccountNotItsApps(t *testing.T) {
+	s := newServer(t)
+	admin, fiona, alice := s.adminBrowser("root"), s.signIn("fiona"), s.signIn("alice")
+	terra, rival := s.registerApp(fiona, "terra"), s.registerApp(alice, "rival")
+	key := decode[map[string]any](t, s.expect(request{method: http.MethodPost, target: "/api/v1/api_keys", browser: alice,
+		body: `{"name": "laptop"}`}, http.StatusCreated))["key"].(string)
+	clientToken := func(a app) string {
+		form := url.Values{"grant_type": {"client_credentials"}, "scope": {"submissions"}}
+		return decode[token](t, s.expect(request{method: http.MethodPost, target: "/oauth/token", form: form, basic: a.creds()}, http.StatusOK)).AccessToken
+	}
+	statusBar := request{target: "/api/v1/users/current/statusbar/today", bearer: key}
+	me := request{target: "/api/v1/authenticated/me", bearer: s.exchange(terra, s.authorize(alice, terra, "profile")).AccessToken}
+	inbox := request{target: "/api/v1/submissions", bearer: clientToken(rival)}
+	for _, rq := range []request{statusBar, me, inbox} {
+		s.expect(rq, http.StatusOK)
+	}
+	setBan := func(sql string) {
+		t.Helper()
+		if _, err := s.st.Pool.Exec(context.Background(), sql, alice.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The ban alone, without its revocations: the key and the user token are
+	// refused; the app alice owns still reads its inbox.
+	setBan(`UPDATE users SET banned_at = now(), ban_reason = 'test' WHERE id = $1`)
+	s.expect(statusBar, http.StatusUnauthorized)
+	s.expect(me, http.StatusUnauthorized)
+	s.expect(inbox, http.StatusOK)
+
+	// A maker admin's ban revokes alice's own credentials for good, and still
+	// not her app's: while she is banned, its token works and it gets new
+	// ones.
+	setBan(`UPDATE users SET banned_at = NULL, ban_reason = '' WHERE id = $1`)
+	s.expect(me, http.StatusOK)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/users/ban", browser: admin,
+		body: `{"username": "alice", "reason": "Modified client"}`}, http.StatusOK)
+	s.expect(inbox, http.StatusOK)
+	s.expect(request{target: "/api/v1/submissions", bearer: clientToken(rival)}, http.StatusOK)
+	s.expect(request{method: http.MethodPost, target: "/api/v1/review/users/unban", browser: admin,
+		body: `{"username": "alice"}`}, http.StatusOK)
+	s.expect(me, http.StatusUnauthorized)
+	s.expect(statusBar, http.StatusUnauthorized)
 }
 
 // A program asks with its own client-credentials token whether one of its
