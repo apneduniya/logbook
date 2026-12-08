@@ -1,6 +1,19 @@
 <!--
-  Browser flow for an evidence-backed project submission. The local agent
-  builds a preview first; the user reviews what will be sent and confirms.
+  "Submit these hours" on a project page (docs/web.md, "Submissions"):
+
+  - the `logbook submit …` command, always, with the project and a range
+    filled in. It works with every agent and in every browser;
+  - when the Logbook agent on this computer says it takes submissions from
+    the website (v0.3.0 and later), the same submission from the page
+    (docs/agent/submit.md, "From the website"): the agent shows what the
+    upload holds, then uploads exactly that when the user confirms. Each
+    step carries a single-use grant from the server (#lib/project/agent.ts),
+    so no other program on the computer can start one;
+  - the review link that comes back is copied, never printed.
+
+  The range defaults to the 30 UTC days ending yesterday, the latest day the
+  agent accepts. Safari can't reach the agent from a website, so it gets the
+  command only.
 
   Props:
   - project: the project's name.
@@ -8,10 +21,28 @@
   - programs: the public programs, or null when the list couldn't load.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { defaultSubmitRange, lastSealedDay, rangeProblem } from '#lib/submit.ts';
+	import { app } from '#lib/app.svelte.ts';
+	import { ApiError } from '#lib/api.ts';
+	import { defaultSubmitRange, lastSealedDay, rangeProblem, submitCommand } from '#lib/submit.ts';
 	import type { PublicProgram } from '#lib/types.ts';
+	import CopyField from '#lib/components/CopyField.svelte';
 	import Panel from '#lib/components/Panel.svelte';
+	import {
+		AgentError,
+		MIN_AGENT_VERSION,
+		canReachAgent,
+		checkAgent,
+		confirmOnAgent,
+		loopbackPermission,
+		previewOnAgent,
+		sentence,
+		type AgentPreview,
+		type AgentResult,
+		type AgentState,
+		type SubmitRequest
+	} from './agent.ts';
 
 	interface Props {
 		project: string;
@@ -20,59 +51,99 @@
 	}
 	let { project, counted, programs }: Props = $props();
 
+	type Step = 'preview' | 'confirm';
+
+	const shell = navigator.userAgent.includes('Windows') ? 'windows' : 'unix';
 	const last = lastSealedDay();
 	const start = defaultSubmitRange();
+	// Called as a plain function, so `this` stays the window.
+	const send: typeof fetch = (input, init) => fetch(input, init);
 
 	let from = $state(start.from);
 	let to = $state(start.to);
 	let program = $state('');
-	let preview = $state<string | null>(null);
-	let submittedSummary = $state<string | null>(null);
-	let busy = $state(false);
-	let message = $state<string | null>(null);
-	let error = $state<string | null>(null);
 	// The range's problem shows once a day has been changed or left, not mid-typing.
 	let touched = $state(false);
 
+	let agent = $state<AgentState>(
+		canReachAgent(navigator.userAgent) ? { kind: 'unchecked' } : { kind: 'unsupported' }
+	);
+	// A preview and an upload's answer belong to the request they were made
+	// for: changing the days, the program or the project puts them away.
+	let previewed = $state<{ req: SubmitRequest; preview: AgentPreview } | null>(null);
+	let sent = $state<{ req: SubmitRequest; result: AgentResult } | null>(null);
+	let busy = $state<Step | null>(null);
+	let error = $state<{ step: Step; text: string } | null>(null);
+
 	const problem = $derived(rangeProblem(from, to));
+	const request = $derived<SubmitRequest>({ project, from, to, program: program.trim() });
+	const command = $derived(submitCommand(request, shell));
+	const shown = $derived(previewed && same(previewed.req, request) ? previewed.preview : null);
+	const result = $derived(sent && same(sent.req, request) ? sent.result : null);
 	const touch = () => (touched = true);
-	function changed() {
-		preview = null;
-		submittedSummary = null;
-		message = null;
-		error = null;
+
+	function same(a: SubmitRequest, b: SubmitRequest): boolean {
+		return a.project === b.project && a.from === b.from && a.to === b.to && a.program === b.program;
 	}
-	async function localRequest(action: 'preview' | 'confirm') {
-		busy = true;
-		message = null;
+
+	// Look for the agent at once only when the browser won't ask the user
+	// first: a permission prompt nobody asked for would be a surprise.
+	onMount(() => {
+		if (agent.kind !== 'unchecked') return;
+		void loopbackPermission().then((p) => {
+			if (agent.kind !== 'unchecked') return;
+			if (p === 'granted') void check();
+			else if (p === 'denied') agent = { kind: 'blocked' };
+		});
+	});
+
+	async function check() {
+		agent = { kind: 'checking' };
 		error = null;
-		if (action === 'preview') submittedSummary = null;
+		agent = await checkAgent(send, () => loopbackPermission());
+	}
+
+	async function step(kind: Step, run: () => Promise<void>) {
+		busy = kind;
+		error = null;
 		try {
-			const response = await fetch(`http://127.0.0.1:47231/local/v1/submissions/${action}`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json', 'X-Logbook-Intent': 'user-action' },
-				body: JSON.stringify({ project, from, to, program })
-			});
-			const result = (await response.json().catch(() => ({}))) as { summary?: string; error?: string };
-			if (response.status === 404) {
-				throw new Error('Update and restart the Logbook agent to enable browser submissions.');
-			}
-			if (!response.ok) throw new Error(result.error || 'The local agent could not submit these hours.');
-			if (action === 'preview') preview = result.summary || 'No preview was returned.';
-			else {
-				preview = null;
-				submittedSummary = result.summary || 'Submission sent.';
-				message = 'Submission sent. The review link is also available under Submissions.';
-			}
+			await run();
 		} catch (err) {
-			error = err instanceof TypeError
-				? 'Could not reach the Logbook agent on this computer. Start the agent and try again.'
-				: err instanceof Error
-					? err.message
-					: 'The local agent could not submit these hours.';
+			// The agent stopped answering: say so where the button was.
+			if (err instanceof AgentError && err.status === 0) agent = { kind: 'unreachable' };
+			else error = { step: kind, text: failure(err) };
 		} finally {
-			busy = false;
+			busy = null;
 		}
+	}
+
+	function failure(err: unknown): string {
+		if (err instanceof ApiError) return err.userMessage;
+		if (err instanceof AgentError) return sentence(err.message);
+		return 'Something went wrong. Try again.';
+	}
+
+	function preview() {
+		if (problem) {
+			touched = true;
+			document.getElementById('submit-from')?.focus();
+			return;
+		}
+		const req = request;
+		void step('preview', async () => {
+			const { grant } = await app.api.submissionGrant({ action: 'preview', ...req });
+			previewed = { req, preview: await previewOnAgent(send, grant, req) };
+		});
+	}
+
+	function confirm() {
+		if (!previewed || !shown) return;
+		const { req, preview: p } = previewed;
+		void step('confirm', async () => {
+			const { grant } = await app.api.submissionGrant({ action: 'confirm', ...req });
+			sent = { req, result: await confirmOnAgent(send, grant, p.preview_id, req) };
+			previewed = null;
+		});
 	}
 </script>
 
@@ -95,9 +166,8 @@
 							class="field"
 							type="date"
 							max={last}
-							disabled={busy}
+							disabled={busy !== null}
 							bind:value={from}
-							oninput={changed}
 							onchange={touch}
 							onblur={touch}
 							aria-invalid={touched && !!problem}
@@ -110,9 +180,8 @@
 							class="field"
 							type="date"
 							max={last}
-							disabled={busy}
+							disabled={busy !== null}
 							bind:value={to}
-							oninput={changed}
 							onchange={touch}
 							onblur={touch}
 							aria-invalid={touched && !!problem}
@@ -128,75 +197,145 @@
 			</div>
 			{#if programs === null}
 				<div class="row">
-					<label for="submit-program-slug">Program slug <span class="mute">optional</span></label>
+					<label for="submit-program-slug">Program <span class="mute">optional</span></label>
 					<div class="grid gap-1.5">
-					<input
-						id="submit-program-slug"
-						class="field mono"
-						bind:value={program}
-						oninput={changed}
-						disabled={busy}
-						placeholder="program-name"
-					/>
-					<span class="hint">
-						The program list didn’t load. Enter its slug to send this to its reviewers, or leave blank
-						for a private link.
-					</span>
+						<input
+							id="submit-program-slug"
+							class="field mono"
+							bind:value={program}
+							disabled={busy !== null}
+							placeholder="program-name"
+							autocomplete="off"
+							spellcheck="false"
+						/>
+						<span class="hint">
+							The list of programs didn’t load. Enter a program’s short name to send it to its
+							reviewers, or leave it blank and share the review link yourself.
+						</span>
 					</div>
 				</div>
 			{:else if programs.length}
 				<div class="row">
 					<label for="submit-program">Program</label>
 					<div class="grid gap-1.5">
-						<select
-							id="submit-program"
-							class="field"
-							bind:value={program}
-							onchange={changed}
-							disabled={busy}
-						>
+						<select id="submit-program" class="field" bind:value={program} disabled={busy !== null}>
 							<option value="">No program</option>
 							{#each programs as p (p.slug)}<option value={p.slug}>{p.name}</option>{/each}
 						</select>
-						<span class="hint">Its reviewers get the submission. Leave blank for a private review link.</span>
+						<span class="hint">
+							Its reviewers get the submission. Without one, you share the review link yourself.
+						</span>
 					</div>
 				</div>
 			{/if}
-			<div class="actions">
-				<button
-					class="btn"
-					type="button"
-					onclick={() => localRequest('preview')}
-					disabled={busy || !!problem}
-				>
-					{busy && !preview ? 'Preparing preview…' : 'Preview submission'}
-				</button>
-				<span class="hint">
-					The local agent checks your signed evidence on this computer. It uploads nothing until you confirm.
-				</span>
-			</div>
-			{#if preview}
-				<div class="preview" aria-live="polite">
-					<h3>Review what will be sent</h3>
-					<pre>{preview}</pre>
-					<p class="hint">
-						Check the dates, minutes, and evidence details. Confirming uploads this submission to Logbook.
-					</p>
-					<button class="btn" type="button" onclick={() => localRequest('confirm')} disabled={busy}>
-						{busy ? 'Sending…' : 'Confirm and submit'}
-					</button>
+			<div class="row">
+				<span>Command</span>
+				<div class="grid min-w-0 gap-1.5">
+					<CopyField value={command} label="Submit command" />
+					<span class="hint">
+						Run it on the computer you worked on. It lists what it will upload and asks before
+						sending. The review link then shows under
+						<a class="link underline underline-offset-2" href={resolve('/submissions')}>
+							Submissions
+						</a>.
+					</span>
 				</div>
+			</div>
+			<div class="row">
+				<span>In this browser</span>
+				<div class="here">
+					{#if agent.kind === 'unsupported'}
+						<p class="warn">
+							Safari can’t reach apps on this computer from a website. Use the command above, or
+							open this page in Chrome, Edge or Firefox.
+						</p>
+					{:else if agent.kind === 'ready'}
+						<button class="btn" type="button" onclick={preview} disabled={busy !== null}>
+							{busy === 'preview' ? 'Preparing preview…' : 'Preview submission'}
+						</button>
+						<span class="hint">
+							The Logbook agent on this computer{agent.version ? ` (${agent.version})` : ''} builds the
+							evidence here and uploads nothing until you confirm.
+						</span>
+						{#if error?.step === 'preview'}<p class="warn" role="alert">{error.text}</p>{/if}
+					{:else}
+						<button class="btn" type="button" onclick={check} disabled={agent.kind === 'checking'}>
+							{agent.kind === 'checking'
+								? 'Looking for the agent…'
+								: agent.kind === 'unchecked'
+									? 'Use the agent on this computer'
+									: 'Check again'}
+						</button>
+						<div role="status">
+							{#if agent.kind === 'unchecked' || agent.kind === 'checking'}
+								<span class="hint">
+									Your browser may ask to let this site reach apps on this computer.
+								</span>
+							{:else if agent.kind === 'old'}
+								<p class="warn">
+									The Logbook agent on this computer can’t take submissions from this site: it’s
+									older than {MIN_AGENT_VERSION}, or signed in to another Logbook. Run the install
+									command from
+									<a
+										class="link underline underline-offset-2"
+										href="{resolve('/settings')}#install"
+									>
+										Settings
+									</a>
+									again to update it, or use the command above.
+								</p>
+							{:else if agent.kind === 'unreachable'}
+								<p class="warn">
+									Couldn’t reach the Logbook agent on this computer. Check that it’s running (<span
+										class="mono"
+									>
+										logbook status
+									</span>), or use the command above.
+								</p>
+							{:else if agent.kind === 'blocked'}
+								<p class="warn">
+									Your browser blocked this site from reaching apps on this computer. Allow local
+									network access for it in the browser’s site settings, or use the command above.
+								</p>
+							{/if}
+						</div>
+					{/if}
+				</div>
+			</div>
+			{#if shown}
+				<section class="box" aria-labelledby="submit-preview">
+					<h3 id="submit-preview">What will be sent</h3>
+					<pre>{shown.summary}</pre>
+					<p class="hint">
+						Check the days, the minutes and what the evidence reveals. Confirming uploads exactly
+						this.
+					</p>
+					<button class="btn" type="button" onclick={confirm} disabled={busy !== null}>
+						{busy === 'confirm' ? 'Sending…' : 'Confirm and submit'}
+					</button>
+					{#if error?.step === 'confirm'}<p class="warn" role="alert">{error.text}</p>{/if}
+				</section>
 			{/if}
-			{#if message}
-				<p class="hint" role="status">
-					{message}
-					<a class="link underline underline-offset-2" href={resolve('/submissions')}>Open Submissions</a>.
-				</p>
+			{#if result}
+				<section class="box" aria-labelledby="submit-sent">
+					<h3 id="submit-sent">Submitted</h3>
+					<p class="hint" role="status">
+						Logbook is checking it now. It’s under
+						<a class="link underline underline-offset-2" href={resolve('/submissions')}>
+							Submissions
+						</a>, where you can follow it.
+					</p>
+					{#if result.review_url}
+						<CopyField bare value={result.review_url} label="Review link" button="Copy link" />
+					{/if}
+					{#if result.add_command}
+						<p class="hint">Your other computers with minutes in these days add their part with:</p>
+						<div class="w-full min-w-0">
+							<CopyField value={result.add_command} label="Add command" />
+						</div>
+					{/if}
+				</section>
 			{/if}
-			{#if submittedSummary}
-				<pre class="result" aria-live="polite">{submittedSummary}</pre>
-			{/if}
-			{#if error}<p class="hint text-ink" role="alert">{error}</p>{/if}
 		</div>
 	{/if}
 </Panel>
@@ -205,35 +344,8 @@
 	.form {
 		display: grid;
 		gap: 18px;
-		/* Keep the date range and program picker comfortable on desktop. */
+		/* Wider than the settings form below: a command with a program fits on one line. */
 		max-width: 900px;
-	}
-	.actions,
-	.preview {
-		display: grid;
-		justify-items: start;
-		gap: 10px;
-	}
-	.preview {
-		padding: 14px;
-		border: 1px solid var(--color-line);
-		border-radius: 10px;
-		background: var(--color-surface);
-	}
-	.preview h3 {
-		font-weight: 600;
-	}
-	.preview pre {
-		max-width: 100%;
-		white-space: pre-wrap;
-		font: var(--text-sm) var(--font-mono);
-		color: var(--color-subtle);
-	}
-	.result {
-		max-width: 100%;
-		white-space: pre-wrap;
-		font: var(--text-sm) var(--font-mono);
-		color: var(--color-subtle);
 	}
 	.row {
 		display: grid;
@@ -246,6 +358,45 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px 10px;
+	}
+	.here {
+		display: grid;
+		justify-items: start;
+		gap: 8px;
+		min-width: 0;
+	}
+	/* A preview to confirm, or what the upload got back. */
+	.box {
+		display: grid;
+		justify-items: start;
+		gap: 10px;
+		min-width: 0;
+		padding: 14px;
+		border: 1px solid var(--color-rule);
+		border-radius: 10px;
+	}
+	.box h3 {
+		font-weight: 600;
+	}
+	.box pre {
+		width: 100%;
+		max-height: 32em;
+		overflow: auto;
+		scrollbar-width: thin;
+		padding: 12px 14px;
+		border-radius: 8px;
+		background: var(--color-fill);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		font: var(--text-sm) / 1.55 var(--font-mono);
+		color: var(--color-ink-2);
+	}
+	/* Warnings are sentences with a rule on their left, never a colour. */
+	.warn {
+		border-left: 2px solid var(--color-ink);
+		padding-left: 12px;
+		max-width: 60ch;
+		font-size: var(--text-sm);
 	}
 	select.field {
 		max-width: 320px;
