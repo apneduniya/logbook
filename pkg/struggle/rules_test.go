@@ -751,11 +751,15 @@ func TestSensorStall(t *testing.T) {
 			if !tt.away {
 				return
 			}
+			cut := 0
 			for _, r := range Compute(in).Minutes {
 				inStall := !r.Minute.Before(at(stallAt)) && r.Minute.Before(at(stallAt+tt.stall))
-				if inStall && !slices.Equal(r.Cuts, []string{CutBackgroundEditor}) {
-					t.Errorf("rules v2: stall minute %s cut %v, want background_editor", r.Minute.Format("15:04"), r.Cuts)
+				if inStall && slices.Equal(r.Cuts, []string{CutBackgroundEditor}) {
+					cut++
 				}
+			}
+			if want := int(tt.stall / m); cut != want {
+				t.Errorf("rules v2: %d of the stall's minutes cut as background_editor, want %d", cut, want)
 			}
 		})
 	}
