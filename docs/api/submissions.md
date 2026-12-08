@@ -8,7 +8,7 @@ As in [devices.md](devices.md): API-key auth for the agent, session auth (plus `
 
 - A submission `{id}` that isn't a UUID, doesn't exist, or isn't the caller's is `404 {"error": "submission not found"}`.
 - **Rate limits** per user: `POST /api/v1/submissions` and `POST /api/v1/submissions/{id}/parts` share a burst of 10, refilled at 10 per hour. `GET /api/v1/me/submissions/plan`: a burst of 60, refilled at 1 per second. `POST /api/v1/review/{token}/decision`: a burst of 30, refilled at 30 per minute. `GET /api/v1/review/{token}`: per IP, a burst of 120, refilled at 120 per minute. `GET /api/v1/submissions*`: per token, a burst of 600, refilled at 600 per minute (ADR 0021). The submitter check: a burst of 120, refilled at 120 per hour, per member and per program app (see "The submitter check"). Over the limit: `429` with `Retry-After`.
-- **CORS:** the agent's routes (`/api/v1/me/submissions/plan`, `POST /api/v1/submissions*`) and the program's client-credentials routes (`/api/v1/submissions*`) answer no CORS; the review link, decisions, the members' submitter check and the user's and members' lists keep the web origin's CORS.
+- **CORS:** the agent's routes (`/api/v1/me/submissions/plan`, `POST /api/v1/submissions*`) and the program's client-credentials routes (`GET /api/v1/submissions*`) answer no CORS; the review link, decisions and the user's and members' lists keep the web origin's CORS.
 - Every answer that can carry a review link (`/api/v1/me/submissions*`, the program lists, `POST /api/v1/submissions`) is `Cache-Control: no-store`. No log line records a review token: every request under `/api/v1/review/` (matched on the cleaned path, in any case) is logged as `/api/v1/review/{token}/…`, whether a route answered it or not (a CORS preflight, a `404`, a `405`, a redirect), and so is the path of a `5xx`'s error line (`httpapi.LoggedPath`).
 
 ## Status values
@@ -266,6 +266,7 @@ or
 - `200 {"match": true}` or `200 {"match": false}`; nothing else about the account.
 - `400` for a body without exactly one well-formed field. The review-link route: `401` signed out, `403` for anyone but the program's members (the submitter included) or a submission with no program, `404` for an unknown token, `410` once withdrawn. The client route: `401` without a token, `403 insufficient_scope` for a user's token, `404` unless the submission is addressed to the token's app.
 - **Rate limit:** a burst of 120, refilled at 120 per hour, per member and per program app. Every token of an app shares the app's budget, since an app can get new tokens at will. Over it: `429` with `Retry-After`.
+- **CORS:** the review-link route keeps the web origin's CORS, as the review link does; the program's route answers none, as its other client-credentials routes don't.
 - **Audit:** every answered check writes `submission.submitter_check` about the submission, by the member (or with no actor for the app's token), with `program_id`, `via` (`member` or `program token`), what was asked (`username` or `slack_id`) and `match`. A program probing many accounts shows there.
 
 ## The re-check job (River, queue `submissions`)
