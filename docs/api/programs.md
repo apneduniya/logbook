@@ -1,6 +1,6 @@
 # Programs, OAuth and the Hackatime-shaped program API
 
-How a YSWS program connects to Logbook (ADR 0008, ADR 0021). Packages: `internal/server/oauth` (apps and their members, consent, codes, tokens, grants and the bearer middleware), `internal/server/programapi` (the Hackatime-shaped read endpoints, using `internal/server/stats` for streaks), `internal/server/submissions` (the submissions addressed to a program, [submissions.md](submissions.md#the-programs-inbox)). Package `internal/server` wires them together: it adapts OAuth access tokens and user API keys to the program API's `Authenticator` and registers every route.
+How a YSWS program connects to Logbook (ADR 0008, ADR 0021). Packages: `internal/server/oauth` (apps and their members, consent, codes, tokens, grants and the bearer middleware), `internal/server/programapi` (the Hackatime-shaped read endpoints, using `internal/server/stats` for streaks), `internal/server/submissions` (the submissions addressed to a program, [submissions.md](submissions.md#the-programs-inbox)). Package `internal/server/router` wires them together: it adapts OAuth access tokens and user API keys to the program API's `Authenticator` and registers every route.
 
 For a practical migration guide—including participant consent, the project picker, Logbook's browser submission flow, and review pipeline—see [YSWS integration: use Logbook in your form or dashboard](../integrations/ysws.md). Third-party YSWS forms can connect with OAuth and use the project API; signed evidence submission is completed from Logbook's own website or the agent CLI.
 
@@ -173,7 +173,7 @@ Bearer token from OAuth, or none where marked public. Package `internal/server/p
 
 An identifier that names nobody, or can't be a username: `404 {"error": "User not found"}`.
 
-Compatibility exceptions, documented and covered by tests: Slack ids and HCA ids aren't accepted in V1 (HCA doesn't give us the Slack id), so Crossroads, which looks users up by Slack id, needs a small patch. `my` is reserved and can't be a username (sign-up skips it; the database refuses it).
+Compatibility exceptions, documented and covered by tests: Slack ids and HCA ids aren't accepted in V1 (Logbook shows a linked Slack ID only to its holder and maker admins, ADR 0021), so Crossroads, which looks users up by Slack id, needs a small patch. `my` is reserved and can't be a username (sign-up skips it; the database refuses it).
 
 **Hidden projects** are invisible to programs on every call, even with the user's own token: left out of lists, totals, `filter_by_project` results, spans and heartbeats. Heartbeats sent without a project are reported as `Unknown`; hiding `Unknown` hides them everywhere too, heartbeats and spans included.
 
