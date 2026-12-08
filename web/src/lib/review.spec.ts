@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { ApiError } from './api.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Api, ApiError } from './api.ts';
 import {
 	accountQuery,
 	decisionError,
@@ -501,5 +501,28 @@ describe('submitterCheckError', () => {
 			)
 		).toBe("Only the program's owner and reviewers can check its submissions.");
 		expect(submitterCheckError(new Error('boom'))).toBe('That didn’t work. Try again.');
+	});
+});
+
+describe('the review page’s own calls on a 401', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('keep the session, so an ended sign-in never sends a reviewer away from the link', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => Promise.resolve(Response.json({ error: 'not signed in' }, { status: 401 })))
+		);
+		const ended = vi.fn();
+		const api = new Api('https://api.test', ended);
+		await expect(api.mySubmissions(undefined, true)).rejects.toMatchObject({ status: 401 });
+		await expect(api.checkSubmitter(TOKEN, { username: 'orpheus' })).rejects.toMatchObject({
+			status: 401
+		});
+		expect(ended).not.toHaveBeenCalled();
+		// Elsewhere a 401 still ends the session.
+		await expect(api.mySubmissions()).rejects.toMatchObject({ status: 401 });
+		expect(ended).toHaveBeenCalledOnce();
 	});
 });
