@@ -38,6 +38,10 @@ type App struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
 	SecretRotatedAt    *time.Time `json:"secret_rotated_at"`
+	// RejectedAt is when a maker admin last rejected the app or revoked its
+	// verification, null once one verifies it. Until then it gets no user
+	// tokens, whatever its status (availableUserScopes).
+	RejectedAt *time.Time `json:"rejected_at"`
 }
 
 // NewApp is returned when an app is created or its secret rotated: the
@@ -92,7 +96,7 @@ func toApp(a db.OauthApp, role, owner string) App {
 		ID: a.ID, ClientID: a.ID.String(), Name: a.Name, Slug: a.Slug,
 		RedirectURIs: a.RedirectUris, HomepageURL: a.HomepageUrl, Public: a.Public,
 		Scopes: a.Scopes, VerificationStatus: a.VerificationStatus, VerificationNote: a.VerificationNote,
-		Confidential: a.SecretHash != nil, Role: role, OwnerUsername: owner,
+		RejectedAt: a.RejectedAt, Confidential: a.SecretHash != nil, Role: role, OwnerUsername: owner,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, SecretRotatedAt: a.SecretRotatedAt,
 	}
 }
@@ -101,8 +105,9 @@ func memberRowApp(r db.OAuthAppForMemberRow) db.OauthApp {
 	return db.OauthApp{
 		ID: r.ID, OwnerID: r.OwnerID, Name: r.Name, Slug: r.Slug, RedirectUris: r.RedirectUris,
 		HomepageUrl: r.HomepageUrl, Public: r.Public, Scopes: r.Scopes,
-		VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, SecretHash: r.SecretHash,
-		SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, DeletedAt: r.DeletedAt,
+		VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, RejectedAt: r.RejectedAt,
+		SecretHash: r.SecretHash, SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		DeletedAt: r.DeletedAt,
 	}
 }
 
@@ -191,8 +196,8 @@ func (s *Service) ListApps(ctx context.Context, user uuid.UUID) ([]App, error) {
 		out[i] = toApp(db.OauthApp{
 			ID: r.ID, OwnerID: r.OwnerID, Name: r.Name, Slug: r.Slug, RedirectUris: r.RedirectUris,
 			HomepageUrl: r.HomepageUrl, Public: r.Public, Scopes: r.Scopes,
-			VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, SecretHash: r.SecretHash,
-			SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, RejectedAt: r.RejectedAt,
+			SecretHash: r.SecretHash, SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}, r.Role, r.OwnerUsername)
 	}
 	return out, nil

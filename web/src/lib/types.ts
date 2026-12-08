@@ -423,6 +423,8 @@ export interface App {
 	scopes: string[];
 	verification_status: 'unverified' | 'pending' | 'verified' | 'rejected';
 	verification_note: string;
+	/** When a maker admin last rejected the app; until one verifies it, nobody can sign in with it. */
+	rejected_at?: string | null;
 	confidential: boolean;
 	role: AppRole;
 	owner_username: string;
@@ -493,6 +495,8 @@ export interface OAuthAppReview {
 	scopes: string[];
 	verification_status: 'unverified' | 'pending' | 'verified' | 'rejected';
 	verification_note: string;
+	/** Set on a pending app a maker admin rejected before; verification_note says why. */
+	rejected_at: string | null;
 	owner_username: string;
 	owner_email: string;
 	/** The app's approved Fraud Squad roster. */

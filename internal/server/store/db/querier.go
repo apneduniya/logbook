@@ -317,17 +317,24 @@ type Querier interface {
 	// insert's foreign key check takes FOR KEY SHARE on the app, and must not
 	// wait here while it holds a grant that app deletion then waits for.
 	OAuthAppLockOwned(ctx context.Context, arg OAuthAppLockOwnedParams) (uuid.UUID, error)
+	// Queues the app for review. The note stays: after a rejection it is why,
+	// for the owner and the next maker admin.
 	OAuthAppRequestVerification(ctx context.Context, arg OAuthAppRequestVerificationParams) (OauthApp, error)
 	OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRevokeFraudReviewParams) error
+	// Takes a verified app back to rejected. It gets no user tokens until a
+	// maker admin verifies it again (rejected_at).
 	OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRevokeVerificationParams) error
 	// Changes only whether the app takes submissions. That changes nothing a
 	// maker admin verified, so the app keeps its verification and its access.
 	OAuthAppSetPublic(ctx context.Context, arg OAuthAppSetPublicParams) (OauthApp, error)
 	// Replaces a confidential app's secret. No row for public apps.
 	OAuthAppSetSecret(ctx context.Context, arg OAuthAppSetSecretParams) (OauthApp, error)
+	// A maker admin's decision. Rejecting sets rejected_at, so the app gets no
+	// user tokens until a maker admin verifies it, which clears it.
 	OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVerificationParams) (OauthApp, error)
 	// A change to what a maker admin verified (name, redirect URIs, homepage)
-	// sends the app back to unverified and takes its Fraud Squad scope away.
+	// sends the app back to unverified and takes its Fraud Squad scope away. A
+	// rejection stays (rejected_at), with its note.
 	OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) (OauthApp, error)
 	// Live apps the user owns or reviews for, newest first.
 	OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]OAuthAppsForMemberRow, error)

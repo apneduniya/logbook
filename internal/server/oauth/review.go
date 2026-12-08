@@ -29,8 +29,12 @@ type AppReview struct {
 	Scopes             []string  `json:"scopes"`
 	VerificationStatus string    `json:"verification_status"`
 	VerificationNote   string    `json:"verification_note"`
-	OwnerUsername      string    `json:"owner_username"`
-	OwnerEmail         string    `json:"owner_email"`
+	// RejectedAt is when a maker admin last rejected the app or revoked its
+	// verification, null once one verifies it: a pending app with it was
+	// rejected before, and VerificationNote says why.
+	RejectedAt    *time.Time `json:"rejected_at"`
+	OwnerUsername string     `json:"owner_username"`
+	OwnerEmail    string     `json:"owner_email"`
 	// FraudSlackIDs is the app's approved Fraud Squad roster.
 	FraudSlackIDs []string  `json:"fraud_slack_ids"`
 	CreatedAt     time.Time `json:"created_at"`
@@ -96,7 +100,7 @@ func (s *Service) OAuthAppsForReview(ctx context.Context, status string) ([]AppR
 		out[i] = AppReview{
 			ID: r.ID, Name: r.Name, Slug: r.Slug, HomepageURL: r.HomepageUrl,
 			RedirectURIs: r.RedirectUris, Scopes: r.Scopes, VerificationStatus: r.VerificationStatus,
-			VerificationNote: r.VerificationNote, OwnerUsername: r.OwnerUsername,
+			VerificationNote: r.VerificationNote, RejectedAt: r.RejectedAt, OwnerUsername: r.OwnerUsername,
 			OwnerEmail: r.OwnerEmail, FraudSlackIDs: r.FraudSlackIds, CreatedAt: r.CreatedAt,
 			Version: appVersion(r.Name, r.HomepageUrl, r.RedirectUris, r.Scopes),
 		}

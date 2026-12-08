@@ -272,6 +272,7 @@ type OauthApp struct {
 	VerificationNote   string
 	VerifiedBy         pgtype.UUID
 	VerifiedAt         *time.Time
+	RejectedAt         *time.Time
 }
 
 type OauthCode struct {

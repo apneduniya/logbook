@@ -35,11 +35,19 @@ export function unbanAsk(account: string): string {
 export const APP_CHANGED =
 	'The owner changed this app after the panel loaded it. Its details above are up to date now: review them again.';
 
+/**
+ * What a pending app a maker admin rejected before says: when, why, and
+ * that it stays stopped until it is verified.
+ */
+export function rejectedBefore(day: string, note: string): string {
+	return `Rejected ${day}${note ? `: ${note}` : ''}. Nobody can sign in with it until it is verified.`;
+}
+
 /** What verifying or rejecting an app asks before it acts. */
 export function appAsk(name: string, status: 'verified' | 'rejected'): string {
 	return status === 'verified'
 		? `Verify ${name}? It can then ask people for read access, and take submissions if it is public.`
-		: `Reject ${name}? Every grant and token it holds is revoked.`;
+		: `Reject ${name}? Every grant and token it holds is revoked, and nobody can sign in with it until a maker admin verifies it.`;
 }
 
 /** Whether a verified app has Fraud Squad access that a maker admin can end. */

@@ -278,8 +278,8 @@ func TestMakerAdminRevokesVerification(t *testing.T) {
 	s.expect(request{target: s.userInfo(f.orpheus), bearer: f.token.AccessToken}, http.StatusUnauthorized)
 	s.expect(request{target: "/api/v1/authenticated/me", bearer: reader.AccessToken}, http.StatusUnauthorized)
 	s.expect(request{target: "/api/v1/submissions", bearer: client.AccessToken}, http.StatusUnauthorized)
-	if loc := s.authorizeRedirect(f.orpheus, f.app, "profile read"); loc.Query().Get("error") != "invalid_scope" {
-		t.Fatalf("authorize for read after revocation went to %s, want invalid_scope", loc)
+	if loc := s.authorizeRedirect(f.orpheus, f.app, "profile read"); loc.Query().Get("error") != "unauthorized_client" {
+		t.Fatalf("authorize after revocation went to %s, want unauthorized_client", loc)
 	}
 	a := decode[map[string]any](t, s.expect(request{target: "/api/v1/me/apps/" + f.app.ID, browser: f.owner}, http.StatusOK))
 	if a["verification_status"] != "rejected" || a["verification_note"] != "Impersonates another program" {

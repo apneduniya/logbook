@@ -7,6 +7,7 @@ import {
 	findingSummary,
 	fraudAsk,
 	hasFraudAccess,
+	rejectedBefore,
 	revokeFraudAsk,
 	revokeVerificationAsk,
 	unbanAsk
@@ -53,6 +54,15 @@ describe('confirmations', () => {
 	it('says what verifying and rejecting an app do', () => {
 		expect(appAsk('Stardance', 'verified')).toMatch(/^Verify Stardance\? It can then ask/);
 		expect(appAsk('Stardance', 'rejected')).toMatch(/^Reject Stardance\? Every grant and token/);
+	});
+
+	it('says when and why a pending app was rejected before', () => {
+		expect(rejectedBefore('12/8/2026', 'Impersonates Stardance')).toBe(
+			'Rejected 12/8/2026: Impersonates Stardance. Nobody can sign in with it until it is verified.'
+		);
+		expect(rejectedBefore('12/8/2026', '')).toBe(
+			'Rejected 12/8/2026. Nobody can sign in with it until it is verified.'
+		);
 	});
 
 	it('sends the maker admin back to an app that changed under them', () => {

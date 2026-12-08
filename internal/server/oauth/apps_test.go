@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/apneduniya/logbook/internal/server/oauth"
 )
 
@@ -422,7 +424,7 @@ func TestUnverifiedAppsGetOnlyProfile(t *testing.T) {
 	if app.VerificationStatus != "unverified" {
 		t.Fatalf("new app is %s, want unverified", app.VerificationStatus)
 	}
-	for _, status := range []string{"unverified", "pending", "rejected"} {
+	for _, status := range []string{"unverified", "pending"} {
 		e.exec(`UPDATE oauth_apps SET verification_status = $2 WHERE id = $1`, app.ID, status)
 		if loc := e.authorize(alice, authParams(app, "profile read")); loc.Query().Get("error") != "invalid_scope" {
 			t.Fatalf("%s app: authorize for read went to %s, want invalid_scope", status, loc)
@@ -434,4 +436,72 @@ func TestUnverifiedAppsGetOnlyProfile(t *testing.T) {
 	if tok.Scope != "profile read" {
 		t.Fatalf("verified app's token scope = %q", tok.Scope)
 	}
+}
+
+// A rejected app gets no user tokens, not even profile, until a maker admin
+// verifies it: editing it or asking for verification again doesn't lift
+// the rejection, and its owner keeps seeing why. Its client stays valid, so
+// the program hears unauthorized_client at its redirect URI (r2-oauth-2).
+func TestRejectedAppsGetNoUserTokens(t *testing.T) {
+	p := newPanel(t)
+	owner := p.user("fiona")
+	a := p.createAppWith(owner, map[string]any{
+		"name": "Stardance", "slug": "stardance", "redirect_uris": []string{callback},
+		"scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
+	})
+	id := uuid.MustParse(a.ID)
+	tok := p.mustExchange(a, p.codeFor(p.alice, authParams(a, "profile")), "")
+	request := func() {
+		t.Helper()
+		p.expect(http.MethodPost, "/api/v1/me/apps/"+a.ID+"/verification-request", owner, "", http.StatusAccepted)
+	}
+	decide := func(status, note string) {
+		t.Helper()
+		p.expect(http.MethodPost, "/api/v1/review/oauth-apps/"+a.ID+"/decision", p.panelist,
+			mustJSON(map[string]string{"status": status, "note": note, "version": p.version(id)}), http.StatusOK)
+	}
+	refused := func(when string) {
+		t.Helper()
+		loc := p.authorize(p.alice, authParams(a, "profile"))
+		if loc.Query().Get("error") != "unauthorized_client" || loc.Query().Get("state") != "xyz" {
+			t.Fatalf("%s: authorize went to %s, want unauthorized_client", when, loc)
+		}
+	}
+	note := func(when string) {
+		t.Helper()
+		got := decode[map[string]any](t, p.do(http.MethodGet, "/api/v1/me/apps/"+a.ID, owner, ""))
+		if got["verification_note"] != "Impersonates Stardance" || got["rejected_at"] == nil {
+			t.Fatalf("%s: the owner sees %v", when, got)
+		}
+	}
+
+	request()
+	decide("rejected", "Impersonates Stardance")
+	if rec := p.probe("/probe/profile", tok.AccessToken); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("a token from before the rejection = %d", rec.Code)
+	}
+	refused("rejected")
+	note("rejected")
+
+	p.expect(http.MethodPatch, "/api/v1/me/apps/"+a.ID, owner, `{"name": "Stardance Club"}`, http.StatusOK)
+	refused("edited")
+	note("edited")
+
+	request()
+	refused("asked again")
+	note("asked again")
+	pending := decode[map[string][]oauth.AppReview](t, p.expect(http.MethodGet, "/api/v1/review/oauth-apps", p.panelist, "", http.StatusOK))["apps"]
+	if len(pending) != 1 || pending[0].RejectedAt == nil || pending[0].VerificationNote != "Impersonates Stardance" {
+		t.Fatalf("the queue shows %+v, want the earlier rejection", pending)
+	}
+
+	// Verified, it can ask for access again.
+	decide("verified", "")
+	if tok := p.mustExchange(a, p.codeFor(p.alice, authParams(a, "profile read")), ""); tok.Scope != "profile read" {
+		t.Fatalf("token after verification = %+v", tok)
+	}
+
+	// A revoked verification is a rejection too.
+	p.expect(http.MethodPost, "/api/v1/review/oauth-apps/"+a.ID+"/revoke-verification", p.panelist, `{"note": "Impersonates Stardance"}`, http.StatusOK)
+	refused("verification revoked")
 }

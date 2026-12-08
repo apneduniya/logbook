@@ -46,7 +46,7 @@ ORDER BY a.created_at DESC, a.id;
 -- queue ('pending') or the apps whose verification can be revoked
 -- ('verified'), with their Fraud Squad roster.
 SELECT a.id, a.name, a.slug, a.homepage_url, a.redirect_uris, a.scopes,
-       a.created_at, a.verification_status, a.verification_note,
+       a.created_at, a.verification_status, a.verification_note, a.rejected_at,
        u.username AS owner_username, u.email AS owner_email,
        coalesce((SELECT array_agg(f.slack_id ORDER BY f.slack_id) FROM fraud_squad_members f WHERE f.app_id = a.id),
                 '{}')::text[] AS fraud_slack_ids
@@ -75,24 +75,31 @@ WHERE id = $1 AND deleted_at IS NULL
 FOR SHARE;
 
 -- name: OAuthAppRevokeVerification :exec
+-- Takes a verified app back to rejected. It gets no user tokens until a
+-- maker admin verifies it again (rejected_at).
 UPDATE oauth_apps
 SET verification_status = 'rejected', verification_note = sqlc.arg(note),
-    verified_by = sqlc.narg(reviewer_id), verified_at = NULL,
+    verified_by = sqlc.narg(reviewer_id), verified_at = NULL, rejected_at = sqlc.arg(revoked_at)::timestamptz,
     scopes = array_remove(scopes, 'fraud_review'), updated_at = sqlc.arg(revoked_at)::timestamptz
 WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: OAuthAppSetVerification :one
+-- A maker admin's decision. Rejecting sets rejected_at, so the app gets no
+-- user tokens until a maker admin verifies it, which clears it.
 UPDATE oauth_apps
 SET verification_status = sqlc.arg(status), verification_note = sqlc.arg(note),
     verified_by = sqlc.narg(reviewer_id),
     verified_at = CASE WHEN sqlc.arg(status) = 'verified' THEN sqlc.arg(reviewed_at)::timestamptz ELSE NULL END,
+    rejected_at = CASE WHEN sqlc.arg(status) = 'rejected' THEN sqlc.arg(reviewed_at)::timestamptz ELSE NULL END,
     updated_at = sqlc.arg(reviewed_at)::timestamptz
 WHERE id = sqlc.arg(id) AND deleted_at IS NULL AND verification_status = 'pending'
 RETURNING *;
 
 -- name: OAuthAppRequestVerification :one
+-- Queues the app for review. The note stays: after a rejection it is why,
+-- for the owner and the next maker admin.
 UPDATE oauth_apps
-SET verification_status = 'pending', verification_note = '', verified_by = NULL,
+SET verification_status = 'pending', verified_by = NULL,
     verified_at = NULL, updated_at = sqlc.arg(requested_at)::timestamptz
 WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
   AND verification_status IN ('unverified', 'rejected')
@@ -201,12 +208,14 @@ FOR NO KEY UPDATE;
 
 -- name: OAuthAppUpdate :one
 -- A change to what a maker admin verified (name, redirect URIs, homepage)
--- sends the app back to unverified and takes its Fraud Squad scope away.
+-- sends the app back to unverified and takes its Fraud Squad scope away. A
+-- rejection stays (rejected_at), with its note.
 UPDATE oauth_apps
 SET name = sqlc.arg(name), redirect_uris = sqlc.arg(redirect_uris)::text[],
     homepage_url = sqlc.arg(homepage_url), public = sqlc.arg(public),
     scopes = array_remove(scopes, 'fraud_review'),
-    verification_status = 'unverified', verification_note = '', verified_by = NULL, verified_at = NULL,
+    verification_status = 'unverified', verified_by = NULL, verified_at = NULL,
+    verification_note = CASE WHEN rejected_at IS NULL THEN '' ELSE verification_note END,
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 RETURNING *;

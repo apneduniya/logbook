@@ -556,7 +556,7 @@ func (q *Queries) IntegrityReportsForReview(ctx context.Context) ([]IntegrityRep
 }
 
 const oAuthAppByID = `-- name: OAuthAppByID :one
-SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, u.username AS owner_username
+SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, a.rejected_at, u.username AS owner_username
 FROM oauth_apps a
 JOIN users u ON u.id = a.owner_id
 WHERE a.id = $1 AND a.deleted_at IS NULL
@@ -580,6 +580,7 @@ type OAuthAppByIDRow struct {
 	VerificationNote   string
 	VerifiedBy         pgtype.UUID
 	VerifiedAt         *time.Time
+	RejectedAt         *time.Time
 	OwnerUsername      string
 }
 
@@ -606,6 +607,7 @@ func (q *Queries) OAuthAppByID(ctx context.Context, id uuid.UUID) (OAuthAppByIDR
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 		&i.OwnerUsername,
 	)
 	return i, err
@@ -630,7 +632,7 @@ const oAuthAppDelete = `-- name: OAuthAppDelete :one
 UPDATE oauth_apps
 SET deleted_at = $1::timestamptz, public = false, updated_at = $1::timestamptz
 WHERE id = $2 AND owner_id = $3 AND deleted_at IS NULL
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at, rejected_at
 `
 
 type OAuthAppDeleteParams struct {
@@ -660,12 +662,13 @@ func (q *Queries) OAuthAppDelete(ctx context.Context, arg OAuthAppDeleteParams) 
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 	)
 	return i, err
 }
 
 const oAuthAppForMember = `-- name: OAuthAppForMember :one
-SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, m.role, o.username AS owner_username
+SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, a.rejected_at, m.role, o.username AS owner_username
 FROM oauth_apps a
 JOIN app_members m ON m.app_id = a.id AND m.user_id = $1
 JOIN users o ON o.id = a.owner_id
@@ -695,6 +698,7 @@ type OAuthAppForMemberRow struct {
 	VerificationNote   string
 	VerifiedBy         pgtype.UUID
 	VerifiedAt         *time.Time
+	RejectedAt         *time.Time
 	Role               string
 	OwnerUsername      string
 }
@@ -722,6 +726,7 @@ func (q *Queries) OAuthAppForMember(ctx context.Context, arg OAuthAppForMemberPa
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 		&i.Role,
 		&i.OwnerUsername,
 	)
@@ -757,7 +762,7 @@ VALUES ($1, $2, $3, $4::text[],
         $5, $6, $7,
         $8::text[], $9::timestamptz, $10, $10)
 ON CONFLICT (slug) DO NOTHING
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at, rejected_at
 `
 
 type OAuthAppInsertParams struct {
@@ -806,6 +811,7 @@ func (q *Queries) OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) 
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 	)
 	return i, err
 }
@@ -890,11 +896,11 @@ func (q *Queries) OAuthAppLockOwned(ctx context.Context, arg OAuthAppLockOwnedPa
 
 const oAuthAppRequestVerification = `-- name: OAuthAppRequestVerification :one
 UPDATE oauth_apps
-SET verification_status = 'pending', verification_note = '', verified_by = NULL,
+SET verification_status = 'pending', verified_by = NULL,
     verified_at = NULL, updated_at = $1::timestamptz
 WHERE id = $2 AND owner_id = $3 AND deleted_at IS NULL
   AND verification_status IN ('unverified', 'rejected')
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at, rejected_at
 `
 
 type OAuthAppRequestVerificationParams struct {
@@ -903,6 +909,8 @@ type OAuthAppRequestVerificationParams struct {
 	OwnerID     uuid.UUID
 }
 
+// Queues the app for review. The note stays: after a rejection it is why,
+// for the owner and the next maker admin.
 func (q *Queries) OAuthAppRequestVerification(ctx context.Context, arg OAuthAppRequestVerificationParams) (OauthApp, error) {
 	row := q.db.QueryRow(ctx, oAuthAppRequestVerification, arg.RequestedAt, arg.ID, arg.OwnerID)
 	var i OauthApp
@@ -924,6 +932,7 @@ func (q *Queries) OAuthAppRequestVerification(ctx context.Context, arg OAuthAppR
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 	)
 	return i, err
 }
@@ -947,7 +956,7 @@ func (q *Queries) OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRev
 const oAuthAppRevokeVerification = `-- name: OAuthAppRevokeVerification :exec
 UPDATE oauth_apps
 SET verification_status = 'rejected', verification_note = $1,
-    verified_by = $2, verified_at = NULL,
+    verified_by = $2, verified_at = NULL, rejected_at = $3::timestamptz,
     scopes = array_remove(scopes, 'fraud_review'), updated_at = $3::timestamptz
 WHERE id = $4 AND deleted_at IS NULL
 `
@@ -959,6 +968,8 @@ type OAuthAppRevokeVerificationParams struct {
 	ID         uuid.UUID
 }
 
+// Takes a verified app back to rejected. It gets no user tokens until a
+// maker admin verifies it again (rejected_at).
 func (q *Queries) OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRevokeVerificationParams) error {
 	_, err := q.db.Exec(ctx, oAuthAppRevokeVerification,
 		arg.Note,
@@ -972,7 +983,7 @@ func (q *Queries) OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRe
 const oAuthAppSetPublic = `-- name: OAuthAppSetPublic :one
 UPDATE oauth_apps SET public = $1, updated_at = $2
 WHERE id = $3 AND owner_id = $4 AND deleted_at IS NULL
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at, rejected_at
 `
 
 type OAuthAppSetPublicParams struct {
@@ -1010,6 +1021,7 @@ func (q *Queries) OAuthAppSetPublic(ctx context.Context, arg OAuthAppSetPublicPa
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 	)
 	return i, err
 }
@@ -1020,7 +1032,7 @@ SET secret_hash = $1, secret_rotated_at = $2::timestamptz,
     updated_at = $2::timestamptz
 WHERE id = $3 AND owner_id = $4 AND deleted_at IS NULL
   AND secret_hash IS NOT NULL
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at, rejected_at
 `
 
 type OAuthAppSetSecretParams struct {
@@ -1057,6 +1069,7 @@ func (q *Queries) OAuthAppSetSecret(ctx context.Context, arg OAuthAppSetSecretPa
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 	)
 	return i, err
 }
@@ -1066,9 +1079,10 @@ UPDATE oauth_apps
 SET verification_status = $1, verification_note = $2,
     verified_by = $3,
     verified_at = CASE WHEN $1 = 'verified' THEN $4::timestamptz ELSE NULL END,
+    rejected_at = CASE WHEN $1 = 'rejected' THEN $4::timestamptz ELSE NULL END,
     updated_at = $4::timestamptz
 WHERE id = $5 AND deleted_at IS NULL AND verification_status = 'pending'
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at, rejected_at
 `
 
 type OAuthAppSetVerificationParams struct {
@@ -1079,6 +1093,8 @@ type OAuthAppSetVerificationParams struct {
 	ID         uuid.UUID
 }
 
+// A maker admin's decision. Rejecting sets rejected_at, so the app gets no
+// user tokens until a maker admin verifies it, which clears it.
 func (q *Queries) OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVerificationParams) (OauthApp, error) {
 	row := q.db.QueryRow(ctx, oAuthAppSetVerification,
 		arg.Status,
@@ -1106,6 +1122,7 @@ func (q *Queries) OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVe
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 	)
 	return i, err
 }
@@ -1115,10 +1132,11 @@ UPDATE oauth_apps
 SET name = $1, redirect_uris = $2::text[],
     homepage_url = $3, public = $4,
     scopes = array_remove(scopes, 'fraud_review'),
-    verification_status = 'unverified', verification_note = '', verified_by = NULL, verified_at = NULL,
+    verification_status = 'unverified', verified_by = NULL, verified_at = NULL,
+    verification_note = CASE WHEN rejected_at IS NULL THEN '' ELSE verification_note END,
     updated_at = $5
 WHERE id = $6 AND owner_id = $7 AND deleted_at IS NULL
-RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at
+RETURNING id, owner_id, name, slug, redirect_uris, homepage_url, public, secret_hash, secret_rotated_at, created_at, updated_at, deleted_at, scopes, verification_status, verification_note, verified_by, verified_at, rejected_at
 `
 
 type OAuthAppUpdateParams struct {
@@ -1132,7 +1150,8 @@ type OAuthAppUpdateParams struct {
 }
 
 // A change to what a maker admin verified (name, redirect URIs, homepage)
-// sends the app back to unverified and takes its Fraud Squad scope away.
+// sends the app back to unverified and takes its Fraud Squad scope away. A
+// rejection stays (rejected_at), with its note.
 func (q *Queries) OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) (OauthApp, error) {
 	row := q.db.QueryRow(ctx, oAuthAppUpdate,
 		arg.Name,
@@ -1162,12 +1181,13 @@ func (q *Queries) OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) 
 		&i.VerificationNote,
 		&i.VerifiedBy,
 		&i.VerifiedAt,
+		&i.RejectedAt,
 	)
 	return i, err
 }
 
 const oAuthAppsForMember = `-- name: OAuthAppsForMember :many
-SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, m.role, o.username AS owner_username
+SELECT a.id, a.owner_id, a.name, a.slug, a.redirect_uris, a.homepage_url, a.public, a.secret_hash, a.secret_rotated_at, a.created_at, a.updated_at, a.deleted_at, a.scopes, a.verification_status, a.verification_note, a.verified_by, a.verified_at, a.rejected_at, m.role, o.username AS owner_username
 FROM oauth_apps a
 JOIN app_members m ON m.app_id = a.id AND m.user_id = $1
 JOIN users o ON o.id = a.owner_id
@@ -1193,6 +1213,7 @@ type OAuthAppsForMemberRow struct {
 	VerificationNote   string
 	VerifiedBy         pgtype.UUID
 	VerifiedAt         *time.Time
+	RejectedAt         *time.Time
 	Role               string
 	OwnerUsername      string
 }
@@ -1225,6 +1246,7 @@ func (q *Queries) OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]O
 			&i.VerificationNote,
 			&i.VerifiedBy,
 			&i.VerifiedAt,
+			&i.RejectedAt,
 			&i.Role,
 			&i.OwnerUsername,
 		); err != nil {
@@ -1240,7 +1262,7 @@ func (q *Queries) OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]O
 
 const oAuthAppsForReview = `-- name: OAuthAppsForReview :many
 SELECT a.id, a.name, a.slug, a.homepage_url, a.redirect_uris, a.scopes,
-       a.created_at, a.verification_status, a.verification_note,
+       a.created_at, a.verification_status, a.verification_note, a.rejected_at,
        u.username AS owner_username, u.email AS owner_email,
        coalesce((SELECT array_agg(f.slack_id ORDER BY f.slack_id) FROM fraud_squad_members f WHERE f.app_id = a.id),
                 '{}')::text[] AS fraud_slack_ids
@@ -1260,6 +1282,7 @@ type OAuthAppsForReviewRow struct {
 	CreatedAt          time.Time
 	VerificationStatus string
 	VerificationNote   string
+	RejectedAt         *time.Time
 	OwnerUsername      string
 	OwnerEmail         string
 	FraudSlackIds      []string
@@ -1287,6 +1310,7 @@ func (q *Queries) OAuthAppsForReview(ctx context.Context, status string) ([]OAut
 			&i.CreatedAt,
 			&i.VerificationStatus,
 			&i.VerificationNote,
+			&i.RejectedAt,
 			&i.OwnerUsername,
 			&i.OwnerEmail,
 			&i.FraudSlackIds,

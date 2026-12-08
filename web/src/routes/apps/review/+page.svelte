@@ -26,6 +26,7 @@
 		findingSummary,
 		fraudAsk,
 		hasFraudAccess,
+		rejectedBefore,
 		revokeFraudAsk,
 		revokeVerificationAsk,
 		unbanAsk
@@ -250,6 +251,9 @@
 							</div>
 							<time class="lbl" datetime={item.created_at}>{day(item.created_at)}</time>
 						</div>
+						{#if item.rejected_at}
+							<p>{rejectedBefore(day(item.rejected_at), item.verification_note)}</p>
+						{/if}
 						<p class="hint">Requested scopes: {item.scopes.join(', ')}</p>
 						<p class="hint">Homepage: {item.homepage_url || 'none'}</p>
 						<div class="uris">

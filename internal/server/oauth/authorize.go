@@ -84,6 +84,9 @@ func (s *Service) Authorize(ctx context.Context, p AuthorizeParams, user uuid.UU
 	if len(p.State) > maxStateLen {
 		return fail("invalid_request", "state is too long")
 	}
+	if rejected(app) {
+		return fail("unauthorized_client", "a maker admin rejected this app; it can't ask for access until it is verified")
+	}
 	scopes, ok := parseScopes(p.Scope, availableUserScopes(app), ScopeProfile)
 	if !ok {
 		return fail("invalid_scope", "the requested scope is unavailable or has not been verified for this app")
@@ -390,14 +393,29 @@ func (s *Service) Decide(ctx context.Context, user uuid.UUID, id string, approve
 	return redirect, nil
 }
 
+// availableUserScopes are the scopes users may grant the app now: all of
+// its scopes once a maker admin verified it, none while it is rejected,
+// and otherwise only profile.
 func availableUserScopes(app db.OAuthAppByIDRow) []string {
-	if app.VerificationStatus != "verified" {
-		if slices.Contains(app.Scopes, ScopeProfile) {
-			return []string{ScopeProfile}
-		}
+	switch {
+	case app.VerificationStatus == "verified":
+		return app.Scopes
+	case rejected(app):
 		return nil
+	case slices.Contains(app.Scopes, ScopeProfile):
+		return []string{ScopeProfile}
 	}
-	return app.Scopes
+	return nil
+}
+
+// rejected reports whether a maker admin rejected the app, or revoked its
+// verification, and hasn't verified it since. Such an app gets no user
+// tokens: editing it or asking for verification again doesn't lift that,
+// so a maker admin's rejection stops an app until a maker admin decides
+// otherwise. Its client stays valid, so its owner hears why
+// (unauthorized_client) and its tokens can still be revoked.
+func rejected(app db.OAuthAppByIDRow) bool {
+	return app.VerificationStatus == "rejected" || (app.VerificationStatus != "verified" && app.RejectedAt != nil)
 }
 
 // recordGrant adds scopes to user's grant for the app (a revoked grant
