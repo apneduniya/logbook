@@ -9,6 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { app } from '#lib/app.svelte.ts';
 	import { duration, rangeLabel } from '#lib/format.ts';
+	import { projectName } from '#lib/project/name.ts';
 	import type { Project, Range, Summary, Today } from '#lib/types.ts';
 	import {
 		editorTotals,
@@ -109,7 +110,7 @@
 				<select bind:value={projectFilter}>
 					<option value="">All projects</option>
 					{#each summary.projects as p (p.name)}
-						<option value={p.name}>{p.name}</option>
+						<option value={p.name}>{projectName(p.name)}</option>
 					{/each}
 				</select>
 			</label>

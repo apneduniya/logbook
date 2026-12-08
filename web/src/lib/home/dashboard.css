@@ -228,7 +228,7 @@
 	color: var(--dash-text);
 	text-decoration: none;
 }
-.rd-project:hover .rd-project-name {
+a.rd-project:hover .rd-project-name {
 	color: var(--dash-accent);
 }
 .rd-project-name {

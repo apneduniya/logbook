@@ -1,7 +1,10 @@
-<!-- Clickable project card with keyboard and counted time. -->
+<!--
+  A project card with keyboard and counted time: a link to the project's
+  page (href, a resolve() result), or a plain card when it has no page.
+-->
 <script lang="ts">
 	interface Props {
-		href: string;
+		href?: string;
 		name: string;
 		keyboard: string;
 		counted: string;
@@ -11,16 +14,17 @@
 	let { href, name, keyboard, counted, live = false, note }: Props = $props();
 </script>
 
-<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- callers pass a resolve() result -->
-<a class="pr" {href} data-live={live || undefined}>
+<svelte:element this={href ? 'a' : 'div'} class="pr" {href} data-live={live || undefined}>
 	<span class="top">
 		<span class="n">
 			<span class="name">{name}</span>
 			{#if note}<span class="note">{note}</span>{/if}
 		</span>
-		<svg class="go" width="7" height="11" viewBox="0 0 7 11" aria-hidden="true">
-			<path d="M1 1l4.5 4.5L1 10" fill="none" stroke="currentColor" stroke-width="1.4" />
-		</svg>
+		{#if href}
+			<svg class="go" width="7" height="11" viewBox="0 0 7 11" aria-hidden="true">
+				<path d="M1 1l4.5 4.5L1 10" fill="none" stroke="currentColor" stroke-width="1.4" />
+			</svg>
+		{/if}
 	</span>
 	<span class="metrics">
 		<span class="metric kb">
@@ -37,7 +41,7 @@
 			</strong>
 		</span>
 	</span>
-</a>
+</svelte:element>
 
 <style>
 	.pr {
@@ -116,12 +120,12 @@
 			transform 150ms ease-out,
 			color 150ms ease-out;
 	}
-	.pr:hover {
+	a.pr:hover {
 		transform: translateY(-1px);
 		border-color: var(--color-ink-3);
 		background: var(--color-fill);
 	}
-	.pr:hover .go {
+	a.pr:hover .go {
 		color: var(--color-ink);
 		transform: translateX(2px);
 	}

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import { app } from '#lib/app.svelte.ts';
 	import { ago, duration } from '#lib/format.ts';
 	import Panel from '#lib/components/Panel.svelte';
 	import ProjectRow from '#lib/components/ProjectRow.svelte';
+	import { projectHref, projectName } from '#lib/project/name.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -16,7 +16,7 @@
 	const shown = $derived.by(() => {
 		const q = query.trim().toLowerCase();
 		return data.projects.filter(
-			(p) => (showArchived || !p.archived) && (!q || p.name.toLowerCase().includes(q))
+			(p) => (showArchived || !p.archived) && (!q || projectName(p.name).toLowerCase().includes(q))
 		);
 	});
 	const now = $derived(new Date(app.now));
@@ -52,8 +52,8 @@
 	<div class="project-cards">
 		{#each shown as p (p.name)}
 			<ProjectRow
-				href={resolve('/projects/[name]', { name: encodeURIComponent(p.name) })}
-				name={p.name}
+				href={projectHref(p.name) ?? undefined}
+				name={projectName(p.name)}
 				note={note(p)}
 				keyboard={duration(p.total_seconds)}
 				counted={p.credited_seconds === null

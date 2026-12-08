@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { duration } from '#lib/format.ts';
+	import { projectName } from '#lib/project/name.ts';
 	import {
 		PROJECT_COLORS,
 		timelineRows,
@@ -34,7 +35,9 @@
 	{:else}
 		<div class="rd-timeline-legend">
 			{#each timeline.names as name, i (name)}
-				<span><i style:background={PROJECT_COLORS[i % PROJECT_COLORS.length]}></i>{name}</span>
+				<span>
+					<i style:background={PROJECT_COLORS[i % PROJECT_COLORS.length]}></i>{projectName(name)}
+				</span>
 			{/each}
 		</div>
 		<div class="rd-timeline" aria-hidden="true">
@@ -60,7 +63,7 @@
 							{#each week.segments as segment (segment.name)}
 								{#if segment.seconds > 0}
 									<i
-										title="{segment.name}: {duration(segment.seconds)}"
+										title="{projectName(segment.name)}: {duration(segment.seconds)}"
 										style:height="{(segment.seconds / week.total) * 100}%"
 										style:background={segment.color}
 									></i>
@@ -79,7 +82,7 @@
 				<thead>
 					<tr>
 						<th scope="col">Week</th>
-						{#each timeline.names as name (name)}<th scope="col">{name}</th>{/each}
+						{#each timeline.names as name (name)}<th scope="col">{projectName(name)}</th>{/each}
 						<th scope="col">Total</th>
 					</tr>
 				</thead>
@@ -113,7 +116,7 @@
 						.sort((a, b) => b.seconds - a.seconds) as segment (segment.name)}
 						<div class="rd-tip-row">
 							<i style:background={segment.color}></i>
-							<span>{segment.name}</span>
+							<span>{projectName(segment.name)}</span>
 							<b>{duration(segment.seconds)}</b>
 						</div>
 					{/each}
