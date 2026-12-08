@@ -144,4 +144,4 @@ The data directory (config, local database, logs) is kept unless `--purge --yes`
 
 ## Releases
 
-`.github/workflows/release.yml` runs on `v*` tags. It runs the agent tests, then builds `logbook_{linux,darwin,windows}_{amd64,arm64}[.exe]` with `CGO_ENABLED=0 -trimpath -ldflags "-s -w -X main.version=<tag>"`, writes `checksums.txt` (`sha256sum` format), and publishes them with `gh release create --verify-tag --generate-notes`. The Go linker ad-hoc signs darwin/arm64 binaries, which Apple silicon requires.
+`.github/workflows/release.yml` runs on `v*` tags. It runs the agent tests, then builds `logbook_{linux,darwin,windows}_{amd64,arm64}[.exe]` with `CGO_ENABLED=0 -trimpath -ldflags "-s -w -X github.com/apneduniya/logbook/internal/agent/version.tag=<tag>"`, writes `checksums.txt` (`sha256sum` format), and publishes them with `gh release create --verify-tag --generate-notes`. The Go linker ad-hoc signs darwin/arm64 binaries, which Apple silicon requires.
