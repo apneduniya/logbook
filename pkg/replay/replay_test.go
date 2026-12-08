@@ -32,7 +32,9 @@ func at(hhmm string) time.Time {
 
 // session is a person working in app 10:30..11:50, away 11:25..11:36
 // while an AI turn runs, with a repo mapping that changes and rows the key
-// must not see.
+// must not see. No activity is recorded while they're away or after 11:50,
+// as if the sensor stalled, so under rules v2 the writes at 11:24 and 11:48
+// keep 11:25, 11:26 and 11:50 present.
 func session() []evidence.Row {
 	var rows []evidence.Row
 	seq := int64(0)

@@ -70,7 +70,10 @@ func TestVerifyHonestPart(t *testing.T) {
 // every row, also the minutes that v1's grace credits while the agent works
 // (00:25 to 00:27: the person walked away at 00:25) and after the session
 // (00:50 to 00:52). The same rows labelled v2 are replayed with v2, which
-// has no grace.
+// has no grace. The fixture records no activity sample while the person is
+// away or after 00:50, so v2 reads those minutes as a stalled sensor: the
+// writes at 00:24 and 00:48 keep 00:25, 00:26 and 00:50 present, and only
+// 00:27, 00:51 and 00:52 differ.
 func TestVerifyHonestV1Part(t *testing.T) {
 	f := buildFixture(t, struggle.RulesVersionV1, false)
 	graceWhileBusy := 0
@@ -105,7 +108,7 @@ func TestVerifyHonestV1Part(t *testing.T) {
 			differ = append(differ, r.Row.Minute.Format("15:04")+" "+r.Server.Label)
 		}
 	}
-	want := []string{"00:25 agent", "00:26 agent", "00:27 agent", "00:50 idle", "00:51 idle", "00:52 idle"}
+	want := []string{"00:27 agent", "00:51 idle", "00:52 idle"}
 	if !slices.Equal(differ, want) {
 		t.Fatalf("v1 rows replayed as v2 differ at %v, want %v", differ, want)
 	}

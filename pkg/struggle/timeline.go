@@ -49,7 +49,7 @@ type timeline struct {
 	kinds     [][numFocusKinds]int // samples per focus kind
 	lastKind  []focusKind          // focus of the minute's latest sample
 	present   []bool               // a sample in the minute saw recent input (low signal: a moving heartbeat, see newTimeline)
-	lowSignal []bool               // no working idle source near the minute
+	lowSignal []bool               // no activity sample within the rules' low-signal radius (v2: in the minute)
 	hbs       []int                // heartbeats in the minute
 	moved     []bool               // a human heartbeat with movement
 	humanHB   []bool               // a human (non-AI) heartbeat in the minute
@@ -166,7 +166,7 @@ func newTimeline(p prepared, turns []turn, rules ruleSet) *timeline {
 		}
 	}
 	for i := range n {
-		tl.lowSignal[i] = !tl.samplesWithin(i, int(lowSignalRadius/time.Minute))
+		tl.lowSignal[i] = !tl.samplesWithin(i, tl.rules.lowSignalRadius)
 		if tl.lowSignal[i] {
 			tl.present[i] = tl.movedWithin(i, tl.rules.heartbeatCadence)
 		} else {
@@ -329,7 +329,7 @@ func (tl *timeline) focusAllowed(i int) bool {
 		}
 		return false
 	}
-	for j := i - 1; j >= max(0, i-int(lowSignalRadius/time.Minute)); j-- {
+	for j := i - 1; j >= max(0, i-int(sampleReach/time.Minute)); j-- {
 		if tl.samples[j] > 0 {
 			return ok(tl.lastKind[j])
 		}
