@@ -4,33 +4,26 @@ sidebar: { icon: "/images/editor-icons/vs-code-32.webp" }
 ---
 ![VS Code](../../public/images/editor-icons/vs-code-128.png)
 
-## Automatic setup
-
-1. Configure your editor by using our [simple installer](https://hackatime.hackclub.com/setup)
-2. Restart VS Code and start coding!
-
----
-
 Let's set up VS Code to count how much time you spend coding!
 
-## Step 1: Make a Hackatime account
+## Step 1: Sign in to Logbook
 
-Go to [Hackatime](https://hackatime.hackclub.com) and make an account. Then log in.
+Sign in to [Logbook](/) with your Hack Club account.
 
-## Step 2: Get your settings ready
+## Step 2: Install the Logbook agent
 
-Click this link to the [setup page](https://hackatime.hackclub.com/setup). It will set up your device so it works with Hackatime.
+Open [Settings → Install keys](/settings#install) in Logbook, press **Get my install command** and run the command on this computer: in a terminal on macOS and Linux, or in PowerShell on Windows. The installer starts the Logbook agent and points `~/.wakatime.cfg` at it, so WakaTime plugins send your time to the agent.
 
 ## Step 3: Add the plugin to VS Code
 
 1. Open VS Code
 2. Click the squares icon on the left (Extensions)
-3. Type "Hackatime Time Tracker" in the search box
-4. Click the **Install** button next to Hackatime Time Tracker
+3. Type "WakaTime" in the search box
+4. Click the **Install** button next to **WakaTime**, published by WakaTime
 5. VS Code might ask you to reload your extensions to get it working - click **Reload Extensions** if it does
 
 <Panel title="Note">
-  Do not install the "Hackatime" extension as it is unofficial and will not work.
+  The WakaTime extension reads `~/.wakatime.cfg`, so it sends your time to the Logbook agent from Step 2. If you use the Hackatime Time Tracker extension instead, don't use its Hackatime sign-in: it points `~/.wakatime.cfg` back at Hackatime.
 </Panel>
 
 That's it! The plugin will use your settings from Step 2.
@@ -39,16 +32,16 @@ That's it! The plugin will use your settings from Step 2.
 
 <Accordion>
   <AccordionItem title="Can't see your time?">
-    Go back to the [setup page](https://hackatime.hackclub.com/setup) and try again.
+    Check that the Logbook agent is running: its status page at http://127.0.0.1:47231 should open. If it doesn't, install the agent again from [Settings → Install keys](/settings#install).
   </AccordionItem>
   <AccordionItem title="Plugin not working?">
     Close VS Code and open it again.
   </AccordionItem>
   <AccordionItem title="Still having trouble?">
-    Ask for help in [Hack Club Slack](https://hackclub.slack.com) - look for the #hackatime-help channel.
+    Read Logbook's [troubleshooting guide](https://docs.logbook.boogles.dev/users/troubleshooting/), or open an issue on [Logbook's GitHub](https://github.com/apneduniya/logbook/issues). Don't paste your Logbook key or install command there.
   </AccordionItem>
 </Accordion>
 
 ## What happens next
 
-Start coding! Your time will show up on your [Hackatime page](https://hackatime.hackclub.com) in a few minutes.
+Start coding! Your time shows up on your [Logbook dashboard](/) within a few minutes.

@@ -17,17 +17,17 @@ import wakatimeSettingsDark from "./images/goland-wakatime-settings-dark.png";
 
 ![GoLand](../../public/images/editor-icons/goland-128.png)
 
-Follow these steps to start tracking your coding time in GoLand with Hackatime. GoLand uses the WakaTime plugin, which works with Hackatime once the setup script has run. The screenshots are from macOS, but the steps are the same on Linux and Windows.
+Follow these steps to start tracking your coding time in GoLand with Logbook. GoLand uses the WakaTime plugin, which sends your time to the Logbook agent once the agent is installed. The screenshots are from macOS, but the steps are the same on Linux and Windows.
 
-## Step 1: Log into Hackatime
+## Step 1: Sign in to Logbook
 
-Make sure you have a [Hackatime account](https://hackatime.hackclub.com) and are logged in.
+Sign in to [Logbook](/) with your Hack Club account.
 
-## Step 2: Run the setup script
+## Step 2: Install the Logbook agent
 
-Visit the [setup page](https://hackatime.hackclub.com/setup) to automatically configure your API key and endpoint. This ensures everything works perfectly with Hackatime.
+Open [Settings → Install keys](/settings#install) in Logbook, press **Get my install command** and run the command on this computer: in a terminal on macOS and Linux, or in PowerShell on Windows. The installer starts the Logbook agent and points `~/.wakatime.cfg` at it, so WakaTime plugins send your time to the agent.
 
-If GoLand is already installed, the setup script also installs the WakaTime plugin for you. Restart GoLand and skip to [Step 4](#step-4-check-that-its-running) if **WakaTime** is already listed on the **Installed** tab in **Settings → Plugins**.
+If **WakaTime** is already listed on the **Installed** tab in **Settings → Plugins**, restart GoLand and skip to [Step 4](#step-4-check-that-its-running).
 
 ## Step 3: Install the WakaTime plugin
 
@@ -53,25 +53,24 @@ Open a project and start typing. Your coding time for today appears in the statu
 <img src={statusBarLight.src} width={345} alt="GoLand status bar showing today's coding time next to the WakaTime icon" data-docs-theme="light" />
 <img src={statusBarDark.src} width={345} alt="GoLand status bar showing today's coding time next to the WakaTime icon" data-docs-theme="dark" />
 
-Your time will also appear on your [Hackatime dashboard](https://hackatime.hackclub.com) within a few minutes.
+Your time also appears on your [Logbook dashboard](/) within a few minutes.
 
-The plugin reads your API key and Hackatime's server address from the setup script. If you skipped Step 2, open `~/.wakatime.cfg` (`%USERPROFILE%\.wakatime.cfg` on Windows) in a text editor and add both. Use the API key from your [Hackatime settings](https://hackatime.hackclub.com/my/settings):
+The plugin reads the agent's address and your Logbook key from `~/.wakatime.cfg` (`%USERPROFILE%\.wakatime.cfg` on Windows), which the installer set up in Step 2. The file should have these two lines:
 
 ```ini title="~/.wakatime.cfg"
 [settings]
-api_url = https://hackatime.hackclub.com/api/hackatime/v1
-api_key = YOUR_API_KEY
-heartbeat_rate_limit_seconds = 30
+api_url = http://127.0.0.1:47231/api/v1
+api_key = YOUR_LOGBOOK_KEY
 ```
 
-Without `api_url`, your time is sent to WakaTime instead of Hackatime. [Plugin settings](../configuration/plugin-settings) lists the other options.
+`YOUR_LOGBOOK_KEY` is the key in your install command, after `LOGBOOK_API_KEY=`. If a line is missing or different, set it back as shown, or get a new install command from [Settings → Install keys](/settings#install) and run it again. Without this `api_url`, your time goes to WakaTime instead of Logbook. [wakatime-cli's settings](https://github.com/wakatime/wakatime-cli/blob/develop/USAGE.md#settings-section) lists the other options.
 
 To check which key the plugin is using, open **Tools → WakaTime Settings**.
 
 <img src={toolsMenuLight.src} width={276} alt="GoLand Tools menu with WakaTime Settings at the top" data-docs-theme="light" />
 <img src={toolsMenuDark.src} width={275} alt="GoLand Tools menu with WakaTime Settings at the top" data-docs-theme="dark" />
 
-**API key** should match the key in your Hackatime settings. You can change the key here, but the server address can only be set in `~/.wakatime.cfg`.
+**API key** should be your Logbook key, the same as `api_key` in `~/.wakatime.cfg`. Don't change it here: the agent accepts only the key it was installed with.
 
 <img src={wakatimeSettingsLight.src} width={760} alt="WakaTime Settings dialog with the API key field" data-docs-theme="light" />
 <img src={wakatimeSettingsDark.src} width={760} alt="WakaTime Settings dialog with the API key field" data-docs-theme="dark" />
@@ -82,11 +81,11 @@ GoLand sends a heartbeat when you open or switch to a file, edit it, move the cu
 
 ## Troubleshooting
 
-- **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first, or that `~/.wakatime.cfg` has both `api_url` and `api_key` from [Step 4](#step-4-check-that-its-running). Then edit a file. Heartbeats can take a few minutes to show up.
+- **Not seeing your time?** Check that the Logbook agent is running: its status page at http://127.0.0.1:47231 should open. Check that `~/.wakatime.cfg` has the `api_url` and `api_key` from [Step 4](#step-4-check-that-its-running). Then edit a file. Time can take a few minutes to show up.
 - **Can't find WakaTime Settings?** The plugin isn't loaded. Check that WakaTime is enabled on the **Installed** tab in **Settings → Plugins**, then restart GoLand.
 - **Something else?** Tick **Debug** in **Tools → WakaTime Settings**, restart GoLand and look for WakaTime messages in **Help → Show Log in Finder** (**Show Log in Explorer** on Windows; on Linux the item is named after your file manager).
-- **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel).
+- **Still stuck?** Read Logbook's [troubleshooting guide](https://docs.logbook.boogles.dev/users/troubleshooting/), or open an issue on [Logbook's GitHub](https://github.com/apneduniya/logbook/issues). Don't paste your Logbook key or install command there.
 
 ## Next steps
 
-Once configured, your coding time will automatically appear on your [Hackatime dashboard](https://hackatime.hackclub.com). Happy coding!
+Once the agent is running, your time appears on your [Logbook dashboard](/) within a few minutes. Happy coding!

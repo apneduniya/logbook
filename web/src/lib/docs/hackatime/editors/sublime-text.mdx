@@ -15,15 +15,15 @@ import statusBarDark from "./images/sublime-text-status-bar-dark.png";
 
 ![Sublime Text](../../public/images/editor-icons/sublime-text-128.png)
 
-Follow these steps to start tracking your coding time in Sublime Text with Hackatime. The screenshots are from Sublime Text 4 on macOS, but the steps are the same on Linux and Windows.
+Follow these steps to start tracking your coding time in Sublime Text with Logbook. The screenshots are from Sublime Text 4 on macOS, but the steps are the same on Linux and Windows.
 
-## Step 1: Log into Hackatime
+## Step 1: Sign in to Logbook
 
-Make sure you have a [Hackatime account](https://hackatime.hackclub.com) and are logged in.
+Sign in to [Logbook](/) with your Hack Club account.
 
-## Step 2: Run the setup script
+## Step 2: Install the Logbook agent
 
-Visit the [setup page](https://hackatime.hackclub.com/setup) to automatically configure your API key and endpoint. This ensures everything works perfectly with Hackatime.
+Open [Settings → Install keys](/settings#install) in Logbook, press **Get my install command** and run the command on this computer: in a terminal on macOS and Linux, or in PowerShell on Windows. The installer starts the Logbook agent and points `~/.wakatime.cfg` at it, so WakaTime plugins send your time to the agent.
 
 ## Step 3: Install Package Control
 
@@ -51,16 +51,15 @@ Wait for the list of packages to load, then search for `wakatime` and press **En
 <img src={wakatimePackageLight.src} width={760} alt="Package Control search results showing the WakaTime package" data-docs-theme="light" />
 <img src={wakatimePackageDark.src} width={760} alt="Package Control search results showing the WakaTime package" data-docs-theme="dark" />
 
-The package downloads wakatime-cli in the background, so the status bar shows **WakaTime: Initializing...** for a moment. It reads your API key and Hackatime's server address from the setup script, so you won't be asked for a key. If you skipped Step 2, open `~/.wakatime.cfg` (`%USERPROFILE%\.wakatime.cfg` on Windows) in a text editor and add both. Use the API key from your [Hackatime settings](https://hackatime.hackclub.com/my/settings):
+The package downloads wakatime-cli in the background, so the status bar shows **WakaTime: Initializing...** for a moment. It reads the agent's address and your Logbook key from `~/.wakatime.cfg` (`%USERPROFILE%\.wakatime.cfg` on Windows), which the installer set up in Step 2, so you won't be asked for a key. The file should have these two lines:
 
 ```ini title="~/.wakatime.cfg"
 [settings]
-api_url = https://hackatime.hackclub.com/api/hackatime/v1
-api_key = YOUR_API_KEY
-heartbeat_rate_limit_seconds = 30
+api_url = http://127.0.0.1:47231/api/v1
+api_key = YOUR_LOGBOOK_KEY
 ```
 
-Without `api_url`, your time is sent to WakaTime instead of Hackatime. [Plugin settings](../configuration/plugin-settings) lists the other options. If Sublime Text asks for a key, paste the same one. The prompt only saves the key, not the server address.
+`YOUR_LOGBOOK_KEY` is the key in your install command, after `LOGBOOK_API_KEY=`. If a line is missing or different, set it back as shown, or get a new install command from [Settings → Install keys](/settings#install) and run it again. Without this `api_url`, your time goes to WakaTime instead of Logbook. [wakatime-cli's settings](https://github.com/wakatime/wakatime-cli/blob/develop/USAGE.md#settings-section) lists the other options. If Sublime Text asks for a key, paste your Logbook key. The prompt only saves the key, not the server address.
 
 ## Step 5: Check that it's running
 
@@ -69,7 +68,7 @@ Open a project folder and edit a file. Your coding time for today appears on the
 <img src={statusBarLight.src} width={760} alt="Sublime Text status bar showing Today: 15m" data-docs-theme="light" />
 <img src={statusBarDark.src} width={760} alt="Sublime Text status bar showing Today: 15m" data-docs-theme="dark" />
 
-Your time will also appear on your [Hackatime dashboard](https://hackatime.hackclub.com) within a few minutes.
+Your time also appears on your [Logbook dashboard](/) within a few minutes.
 
 ## What gets tracked
 
@@ -77,11 +76,11 @@ Sublime Text sends a heartbeat when you edit a file or move the cursor in it, at
 
 ## Troubleshooting
 
-- **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first, or that `~/.wakatime.cfg` has both `api_url` and `api_key` from [Step 4](#step-4-install-the-wakatime-package). Then edit a file. Heartbeats can take a few minutes to show up.
+- **Not seeing your time?** Check that the Logbook agent is running: its status page at http://127.0.0.1:47231 should open. Check that `~/.wakatime.cfg` has the `api_url` and `api_key` from [Step 4](#step-4-install-the-wakatime-package). Then edit a file. Time can take a few minutes to show up.
 - **Stuck on "WakaTime: Initializing..."?** The package downloads wakatime-cli from GitHub the first time it runs. Check your connection, wait a while if GitHub is rate limiting your network, then restart Sublime Text.
 - **Something else?** Open the console with **View → Show Console** and look for lines starting with `[WakaTime]`.
-- **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel).
+- **Still stuck?** Read Logbook's [troubleshooting guide](https://docs.logbook.boogles.dev/users/troubleshooting/), or open an issue on [Logbook's GitHub](https://github.com/apneduniya/logbook/issues). Don't paste your Logbook key or install command there.
 
 ## Next steps
 
-Once configured, your coding time will automatically appear on your [Hackatime dashboard](https://hackatime.hackclub.com). Happy coding!
+Once the agent is running, your time appears on your [Logbook dashboard](/) within a few minutes. Happy coding!

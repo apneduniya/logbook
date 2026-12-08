@@ -8,6 +8,7 @@
 	import { ago, dayLabel, todayIn } from '#lib/format.ts';
 	import { grantsSentence, scopeWords } from '#lib/grants.ts';
 	import {
+		appearanceTokens,
 		applyAppearance,
 		DEFAULT_APPEARANCE,
 		readAppearance,
@@ -63,20 +64,19 @@
 		updateAppearance({ theme: selectedTheme, mode });
 	}
 
+	// Each card previews the palette with the colours it would really get.
 	function previewStyle(option: ThemeOption): string {
-		const dark = selectedMode === 'dark' ||
-			(selectedMode === 'system' && typeof window !== 'undefined' &&
-				window.matchMedia('(prefers-color-scheme: dark)').matches);
-		const colors = option.colors;
+		const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+		const { tokens } = appearanceTokens({ theme: option.id, mode: selectedMode }, systemDark);
 		return [
-			`--preview-ground:${dark ? colors.ground : '#f4f2ed'}`,
-			`--preview-surface:${dark ? colors.surface : '#fffefa'}`,
-			`--preview-raised:${dark ? colors.raised : '#ebe8e2'}`,
-			`--preview-text:${dark ? colors.text : '#26232c'}`,
-			`--preview-muted:${dark ? colors.muted : '#625e69'}`,
-			`--preview-rule:${dark ? colors.rule : '#d9d5dc'}`,
-			`--preview-accent:${colors.accent}`,
-			`--preview-secondary:${dark ? colors.secondary : '#4b9aa6'}`
+			`--preview-ground:${tokens['--color-ground']}`,
+			`--preview-surface:${tokens['--color-surface']}`,
+			`--preview-raised:${tokens['--color-fill']}`,
+			`--preview-text:${tokens['--color-ink']}`,
+			`--preview-muted:${tokens['--color-ink-2']}`,
+			`--preview-rule:${tokens['--color-rule']}`,
+			`--preview-accent:${tokens['--color-accent']}`,
+			`--preview-secondary:${tokens['--dash-accent-soft']}`
 		].join(';');
 	}
 
@@ -146,7 +146,8 @@
 <div class="stack">
 	<Panel title="Appearance" meta="Saved on this browser">
 		<p class="mute max-w-[64ch]">
-			Choose a palette and how it appears. System follows this device; Light and Dark stay fixed even if you use Logbook on another operating system.
+			Choose a palette and how it appears. System follows this device; Light and Dark stay fixed
+			even if you use Logbook on another operating system.
 		</p>
 		<div class="mode-picker" role="group" aria-label="Appearance mode">
 			{#each [{ id: 'system', label: 'System' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }] as mode (mode.id)}
@@ -155,7 +156,9 @@
 					class:chosen={selectedMode === mode.id}
 					aria-pressed={selectedMode === mode.id}
 					onclick={() => previewMode(mode.id as AppearanceMode)}
-				>{mode.label}</button>
+				>
+					{mode.label}
+				</button>
 			{/each}
 		</div>
 		{#each ['T3', 'Hackatime'] as group (group)}
@@ -194,7 +197,11 @@
 			<span>Slack ID</span>
 			<div class="grid gap-1.5">
 				<code class="mono">{app.user?.slack_id || 'Not shared by Hack Club Auth'}</code>
-				<span class="hint">Private to your account. Enable the slack_id scope in your Hack Club Auth app, then sign in again if it is missing.</span>
+				<span class="hint">
+					Hack Club Auth shares it when you sign in. It links you to Fraud Squad rosters and
+					maker-admin access; only you and maker admins see it. Give it to an app owner who asks for
+					Fraud Squad access. Missing? Sign out and in again.
+				</span>
 			</div>
 		</div>
 		<form class="form" onsubmit={saveProfile}>
@@ -263,7 +270,7 @@
 		</form>
 	</Panel>
 
-	<Panel title="Install keys" meta="{data.keys.length} of 20">
+	<Panel title="Install keys" meta="{data.keys.length} of 20" anchor="install">
 		<p class="mute max-w-[64ch]">
 			Each computer gets its own key. The agent and your editor plugins use it to send time to
 			Logbook. Revoke a key when you stop using that computer.
@@ -458,7 +465,9 @@
 		text-align: left;
 		font: inherit;
 		cursor: pointer;
-		transition: border-color 120ms ease, background-color 120ms ease;
+		transition:
+			border-color 120ms ease,
+			background-color 120ms ease;
 	}
 	.theme-option.chosen {
 		border-color: var(--color-accent);

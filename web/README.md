@@ -4,6 +4,7 @@ The browser UI for Logbook: a static SvelteKit app (Svelte 5, Tailwind 4) deploy
 
 - **Behaviour, pages and security:** [`docs/web.md`](../docs/web.md)
 - **Look and feel:** [`DESIGN.md`](DESIGN.md)
+- **In-app docs:** `src/lib/docs`. The editor guides are Hackatime's, adapted for Logbook ([`src/lib/docs/hackatime/README.md`](src/lib/docs/hackatime/README.md)); Prettier leaves them alone.
 
 ## Develop
 

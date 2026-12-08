@@ -118,7 +118,9 @@
 			<div>
 				<dt class="lbl">Total tracked</dt>
 				<dd class="mono">
-					{p.credited_seconds === null ? '—' : duration(p.credited_seconds + allTimeAISeconds, { long: true })}
+					{p.credited_seconds === null
+						? '—'
+						: duration(p.credited_seconds + allTimeAISeconds, { long: true })}
 				</dd>
 			</div>
 			<div>

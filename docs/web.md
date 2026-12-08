@@ -1,6 +1,6 @@
 # Web UI
 
-The browser app at `https://logbook.boogles.dev`. Code: `web/`. Design: the B3 "mono HUD" screens on the Doop canvas *Logbook web UI* and `web/DESIGN.md`. Hosting and origins: ADR 0011.
+The browser app at `https://logbook.boogles.dev`. Code: `web/`. Design: `web/DESIGN.md`, the slate look the owner accepted on 2026-12-08. Hosting and origins: ADR 0011.
 
 ## Stack
 
@@ -8,9 +8,10 @@ The browser app at `https://logbook.boogles.dev`. Code: `web/`. Design: the B3 "
 - `@sveltejs/adapter-static` with an `index.html` fallback. Every route is client-rendered (`ssr = false` in the root layout). The build is plain files on Cloudflare Pages (ADR 0018), with no functions and nothing billable.
 - One build-time setting: `LOGBOOK_API_URL`, the API origin (`https://api.logbook.boogles.dev`). It must be `https://`, or `http://localhost` / `127.0.0.1` for development.
 - Fonts are self-hosted, so no third-party font requests:
-  - Departure Mono (SIL OFL) for big figures and panel heads;
   - Geist for UI text;
-  - Geist Mono for numbers and labels.
+  - Geist Mono for numbers and labels;
+  - Departure Mono (SIL OFL) for page titles and a few marks.
+- `marked` and `DOMPurify` render the editor guides ("Docs" below). There is no other UI framework.
 
 ## Talking to the API
 
@@ -27,25 +28,24 @@ The browser app at `https://logbook.boogles.dev`. Code: `web/`. Design: the B3 "
 
 | Path | Who | Shows | API |
 |---|---|---|---|
-| `/` signed out | anyone | What Logbook does; "Sign in with Hack Club"; an example hour cut minute by minute (illustrative, labelled "example") | none |
+| `/` signed out | anyone | What Logbook does (philosophy, features, editors, setup, FAQ); "Start tracking", which signs in with Hack Club; an example dashboard of a made-up account, labelled as an example | none |
 | `/` signed in | user | The dashboard, for every account: Total time ("Words" below); a filter menu (date range, project, language, OS, editor, category); project durations; language, editor, OS and category pies; the project timeline (12 weeks); the coding streak; the coding rhythm. The range is All Time (the default: from the first day with data, at most back to 1 January 2024, where Logbook's history starts), the last 7 or 30 days, or the last year. Until the first device registers, an "Install the agent" panel with the install command | `GET /api/v1/me/today`, `GET /api/v1/me/summary` (All Time: one per calendar year; the timeline: one for its past weeks, then one per week with time), `GET /api/v1/me/projects`, `GET /api/v1/me/devices`, `POST /api/v1/api_keys`, live |
-| `/docs` | anyone | Logbook setup steps, searchable list of editors published in Hackatime's docs, editor setup guides and FAQs | none |
-| `/projects` | user | All projects: total tracked (human + AI) and keyboard time, last active, hidden or archived | `GET /api/v1/me/projects` |
-| `/projects/[name]` | user | One project: total tracked, human, AI and keyboard time; the all-time keyboard total split into Hackatime-imported and Logbook-tracked seconds; the last 30 days by day, languages; "Submit these hours" ("Submissions" below); settings (GitHub repo, hidden, archived) | `GET /api/v1/me/projects/{name}`, `GET /api/v1/me/summary?project=`, `GET /api/v1/programs`, local agent submission routes, `PATCH` |
+| `/docs`, `/docs/[section]` | anyone | Logbook's own docs ("Docs" below): an overview (quick start, how counting works), getting started, configuration, OAuth with the reviewer, program and Fraud Squad guides, and troubleshooting. Short, and linking to the full docs site | none |
+| `/docs/editors/[slug]` | anyone | One of 73 editor setup guides, adapted from Hackatime's, with a searchable list of them | none |
+| `/projects` | user | All projects as cards: tracked time (counted plus agent alone) and keyboard time, last active, hidden or archived | `GET /api/v1/me/projects` |
+| `/projects/[name]` | user | One project: tracked, counted ("human"), agent-alone ("AI") and keyboard time; the all-time keyboard total split into Hackatime-imported and Logbook-tracked seconds; the last 30 days by day, languages; "Submit these hours" ("Submissions" below); settings (GitHub repo, hidden, archived) | `GET /api/v1/me/projects/{name}`, `GET /api/v1/me/summary?project=`, `GET /api/v1/programs`, local agent submission routes, `PATCH` |
 | `/u/[username]` | public | Public profile: totals, top projects, languages; live while open | `GET /api/v1/users/{username}/profile`, public live |
-| `/settings` | user | Profile (display name, time zone, public or private); API keys; devices; Hackatime link; apps with access; admin keys (admins only); sign out | session, profile, api_keys, devices, hackatime, grants, admin_keys |
+| `/settings` | user | Appearance (palette and mode, saved in this browser); profile (Slack ID, display name, time zone, public or private); install keys (`#install`); computers (`#devices`); Hackatime link; apps with access (`#apps`); sign out | session, profile, api_keys, devices, hackatime, grants |
 | `/submissions` | user | Their submissions ("Submissions" below): project, dates, program, status, counted hours, evidence counts, decision; filter All · Verifying · Undecided · Decided; copy the review link; withdraw before a decision | `GET /api/v1/me/submissions`, `DELETE /api/v1/me/submissions/{id}` |
-| `/r/[token]` | anyone with the link | Anonymous review: headline time, evidence, cuts and flags, day strips and commits, AI sessions, mismatches, earlier non-withdrawn Logbook submissions for the same project, justification, and decision. No submitter identity or Hackatime trust data. Program members also get approve / adjust / reject. `noindex` | `GET /api/v1/review/{token}`, `POST …/decision`, `GET /api/v1/me/apps` (signed in) |
-| `/apps` | user | The apps they own or review for, each with how many submissions wait for review; "Register an app". Linked from the account menu | `GET /api/v1/me/apps`, `GET …/{id}/submissions?status=ready&decision=none` per app |
-| `/apps/new` | user | Register an app: name, slug, homepage, redirect URIs (1–5), `profile` and optional `read` scopes, takes submissions or not, confidential or public client | `POST /api/v1/me/apps` |
-| `/apps/[id]` | members | The app as a record ("Apps" below): facts, credentials (client id, the secret shown once after register or rotate), the inbox, reviewers; owners also edit, rotate, add and remove reviewers, submit a separate Fraud Squad application, and delete | `GET`/`PATCH`/`DELETE /api/v1/me/apps/{id}`, `POST …/secret`, `…/members`, `…/submissions`, `…/fraud-application` |
-| `/apps/review` | users with role `admin` or a linked Slack ID in `LOGBOOK_ADMIN_PANEL_SLACK_IDS` | Maker Admin panel for OAuth app verification and separate Fraud Squad access applications. Decisions do not grant investigator scope or roster membership to the admin | `GET`/`POST /api/v1/review/oauth-apps`, `GET`/`POST /api/v1/review/fraud-applications`; decisions use the `/decision` subroute |
+| `/r/[token]` | anyone with the link | Anonymous review: headline time, evidence, cuts and flags, day strips and commits, AI sessions, mismatches, earlier submissions of the same project (the review API's `prior_submissions`, [submissions.md](api/submissions.md)), justification, and decision. No submitter identity or Hackatime trust data. Program members also get approve / adjust / reject. `noindex` | `GET /api/v1/review/{token}`, `POST …/decision`, `GET /api/v1/me/apps` (signed in) |
+| `/apps` | user | The apps they own or review for, each with how many submissions wait for review; "Register an app". My OAuth Apps in the sidebar | `GET /api/v1/me/apps`, `GET …/{id}/submissions?status=ready&decision=none` per app |
+| `/apps/new` | user | Register an app: name (the program ID is made from it and can't change), homepage, redirect URIs (1–5), `profile` and optional `read` scopes, takes submissions or not, confidential or public client | `POST /api/v1/me/apps` |
+| `/apps/[id]` | members | The app as a record ("Apps" below): facts, its verification, credentials (client id, the secret shown once after register or rotate), the inbox, reviewers; owners also ask for verification, edit, rotate, add and remove reviewers, apply for Fraud Squad access, and delete | `GET`/`PATCH`/`DELETE /api/v1/me/apps/{id}`, `POST …/secret`, `POST …/verification-request`, `…/members`, `…/submissions`, `…/fraud-application` |
+| `/apps/review` | maker admins: role `admin`, or a linked Slack ID in `LOGBOOK_ADMIN_PANEL_SLACK_IDS` | The Admin panel: the integrity inbox (reports from server re-checks), banning by Slack ID and the active bans, OAuth app verification, and Fraud Squad applications (ADR 0024). Decisions do not grant investigator scope or roster membership to the admin | `GET /api/v1/review/integrity-reports`, `POST …/{id}/dismiss`, `GET /api/v1/review/bans`, `POST /api/v1/review/users/ban` and `…/unban`, `GET`/`POST /api/v1/review/oauth-apps`, `GET`/`POST /api/v1/review/fraud-applications`; decisions use the `/decision` subroute |
 | `/oauth/authorize` | user | Consent ("Consent" below): the app, its owner, what each requested scope lets it read, where you go back to; Allow / Deny. Unverified apps can request only `profile`; `fraud_review` appears only after separate approval. `noindex` | `GET`/`POST /api/v1/oauth/requests/{id}` |
+| `/banned` | a banned account | The ban notice with the maker admin's reason, and Sign out. While banned, every other page sends the account here; a signed-in account that isn't banned is sent home. `/banned?preview=1` shows the notice in development builds only | session |
 
-**Leaving out what the API can't back.** The B3 mock had a "longest run", a programs panel and the dates of the best streak.
-- The API has no endpoint for the first or the last, so those are dropped.
-
-**Navigation.** The signed-in sidebar links Home, Projects, Docs, Settings and My OAuth Apps. The profile card opens the user's public profile, and Logout stays at the bottom of the sidebar.
+**Navigation.** The signed-in sidebar (`Header.svelte`, sections in `#lib/sections.ts`) links Home, Projects, Submissions, Docs, Settings, Admin (maker admins only) and My OAuth Apps; the current one is filled. The photo and name at the top open the user's public profile; the agent's state and Logout are at the bottom. From 721 to 900 px it is a rail of icons, and under 721 px a top bar with the sections in a scrolling row. `/docs` has its own shell instead, and the consent page and `/banned` only the wordmark.
 
 ## Submissions
 
@@ -64,7 +64,7 @@ Submitting runs in the local agent (`logbook submit`, [docs/agent/submit.md](age
 
 ## Review page
 
-`/r/[token]` is public: the token is the credential, so it works signed out (with the public header) and signed in (with the app header). It reads like an audited timesheet, top to bottom: SUBMISSION (project, dates, program, version, rules, devices, how long raw logs are kept), HOURS (counted, at the keyboard and the one-third AI rule, in programs' one-decimal hours, then the evidence sentence with a `VERIFIED` tag or `2 DIFFER · 1,234 UNBACKED` linking to the list), MADE OF, earlier non-withdrawn Logbook submissions for this same project (program, dates, status, hours and decision, without submitter or reviewer identity), CUTS AND FLAGS, DAYS, AI SESSIONS and NOT VERIFIED. The page does not show the submitter's identity or Hackatime account/trust information. On desktop, the side rail holds JUSTIFICATION and DECISION.
+`/r/[token]` is public: the token is the credential, so it works signed out (with the public header) and signed in (with the sidebar). It reads like an audited timesheet, top to bottom: SUBMISSION (project, dates, program, version, rules, devices, how long raw logs are kept), HOURS (counted, at the keyboard and the one-third AI rule, in programs' one-decimal hours, then the evidence sentence with a `VERIFIED` tag or `2 DIFFER · 1,234 UNBACKED` linking to the list), MADE OF, the submitter's earlier submissions of this project as the review API returns them (`prior_submissions`, without submitter or reviewer identity), CUTS AND FLAGS, DAYS, AI SESSIONS and NOT VERIFIED. The page does not show the submitter's identity or Hackatime account/trust information. On desktop, the side rail holds JUSTIFICATION and DECISION.
 
 - **Times are UTC** everywhere on the page, and say so: the packet's days and strips are UTC days, and reviewers sit in many time zones.
 - **States:**
@@ -86,22 +86,22 @@ Submitting runs in the local agent (`logbook submit`, [docs/agent/submit.md](age
 
 An app is also a program (docs/api/programs.md). `/apps/[id]` is a record page, after Linear's app page: what the app is, apart from how it authenticates.
 
-New apps start unverified. The owner registers `profile` and optional `read` scopes; a maker admin must verify the app before it can request `read`. Fraud Squad access is a separate application with an organization, purpose, and the exact linked Slack IDs of selected app members. After a maker admin approves it, each selected person must still consent to the app's `fraud_review` scope. That token gives audited, read-only investigation API access. Admin panel access does not add the admin to the investigator roster or grant the scope. `/apps/review` is available to users with the `admin` role or a linked Slack ID configured in `LOGBOOK_ADMIN_PANEL_SLACK_IDS`.
+New apps start unverified: people can grant them only `profile`, and they can't take submissions. The owner registers `profile` and optional `read` and asks for verification on the app's page; a maker admin verifies or rejects it in the Admin panel (`/apps/review`), and can take a verification back later. Changing the name, homepage or redirect URIs sends the app back to unverified and ends every grant and token it holds, Fraud Squad access included; turning submissions on or off doesn't. Fraud Squad access is a separate application: an organization, a purpose and the investigators' Slack IDs, which a maker admin approves only for a verified app and only when every ID belongs to a current member. Each investigator must still consent to the app's `fraud_review` scope; that token gives audited, read-only investigation API access. Maker admins can't decide on apps or applications they are part of, and deciding adds nobody to a roster. Details: [programs.md](api/programs.md#oauth-app-verification-and-fraud-squad-requests).
 
-- **Layout:** the title line (the slug's identicon, the name, who made it and your role), then FACTS (slug, homepage, redirect URIs, whether it takes submissions, client type) beside CREDENTIALS on the 8/4 grid, the INBOX across the page, and REVIEWERS with the owner's DELETE APP under it. On phones it is one column; reviewers get the inbox first, because it is what they come for.
+- **Layout:** the title line (the slug's identicon, the name, who made it and your role), then FACTS (program ID, homepage, redirect URIs, whether it takes submissions, client type, verification) beside CREDENTIALS on the 8/4 grid, the INBOX across the page, then REVIEWERS, the owner's FRAUD SQUAD ACCESS and DELETE APP. On phones it is one column; reviewers get the inbox first, because it is what they come for.
 - **Owner-only actions are hidden** for reviewers, not disabled: Edit, Rotate secret, adding and removing reviewers, Delete app. The API refuses them anyway (`403`).
-- **The form** (register and edit) uses the Settings `.row` layout. The slug follows the name until it is typed by hand; it is the stable identifier participants choose when submitting to the program. Redirect URIs are 1–5 fields with "Add another"; blank fields are dropped. Fields are checked on submit and once left, with the API's rules (`#lib/apps.ts`, unit-tested): `https://`, or `http://` only on `localhost` and `127.0.0.1`, no user info, fragment or spaces. The server's answers get plain sentences (a taken slug goes under the slug field). Slug and client type can't change after register, so the edit form leaves them out.
+- **The form** (register and edit) uses the Settings `.row` layout. The program ID (the slug) is made from the name as it is typed and can't be edited; it is the stable identifier participants choose when submitting to the program. Redirect URIs are 1–5 fields with "Add another"; blank fields are dropped. Fields are checked on submit and once left, with the API's rules (`#lib/apps.ts`, unit-tested): `https://`, or `http://` only on `localhost` and `127.0.0.1`, no user info, fragment or spaces. The server's answers get plain sentences (a taken program ID goes under the name). The program ID, client type and scopes can't change after register, so the edit form leaves the first two out and shows the scopes fixed.
 - **The client secret** is shown once, masked until "Show" (`CopyField`), right after register or rotate, with "Copy it now. Logbook keeps only a hash, so it can't be shown again." The register page hands it to the app's page in memory (`#lib/secret.ts`): the first read takes it, so a reload or a later visit shows only "Set <date> UTC". Rotate, Remove and Delete ask once inline (`ConfirmButton`).
 - **The inbox** lists anonymous `SubmissionRow`s without a submitter column. A `Segmented` filter picks To review (ready with no decision yet; the default), Verifying, Approved, Adjusted, Rejected or All, 100 at a time with "Show 100 more". Each row opens its review page; "Copy link" copies the review link for the program's tracker, which is never printed. It loads by itself, so a filter change doesn't reload the page, and it has loading, empty (per filter) and error states.
-- **Fraud Squad access** is an owner-only panel on the app page, which opens after app registration. It accepts the organization, purpose, and Slack IDs (or quick selections from linked app members), then submits them for maker-admin review. After a decision, owners can edit and submit an updated request; pending requests are locked, and an approved roster remains active until an update is approved.
-- **Navigation:** the header's account menu has "Apps". It isn't a tab, because most people never make one.
+- **Fraud Squad access** is an owner-only panel on the app page. It takes the organization, the purpose and the investigators' Slack IDs, and sends them for maker-admin review. The owner asks each member for the Slack ID their Settings show: the member list shows nobody's Slack ID but your own. After a decision, owners can edit and send an updated request; pending requests are locked, and an approved roster stays active until an update is approved.
+- **Navigation:** My OAuth Apps in the sidebar; the Admin panel is Admin, for maker admins.
 - Loads depend on `logbook:apps` (`APPS` in `#lib/apps.ts`), not `ME`, so live minute events don't reset a form being typed.
 
 ## Consent
 
 `/oauth/authorize` is where the API's `GET /oauth/authorize` sends the browser. The page has only the wordmark in its header (`PublicHeader bare`), signed in or not, so the choice is the only thing on it.
 
-- **The sheet** (about 520 px, centred): the app's identicon → yours, "**Stardance** by fiona-hackworth wants to:", one row per scope with the server's own description, "Either way, you go back to `stardance.example`" (both answers redirect there), then **Allow** (solid ink, the second primary) and Deny (secondary, the same height). Under it: who you're signed in as, "Logbook doesn't review apps, so only allow apps you trust", and where to remove access (Settings → Apps with access, `/settings#apps`). The panel's meta is when the request expires, in your time zone.
+- **The sheet** (about 520 px, centred): the app's identicon → yours, "**Stardance** by fiona-hackworth wants to:", one row per scope with the server's own description, "Either way, you go back to `stardance.example`" (both answers redirect there), then **Allow** (solid ink, the second primary) and Deny (secondary, the same height). Under it: who you're signed in as, "A maker admin checks an app before it can read your activity, but only allow apps you trust", and where to remove access (Settings → Apps with access, `/settings#apps`). The panel's meta is when the request expires, in your time zone.
 - **States:**
   - `?error=invalid_client` or `invalid_redirect_uri`: "This app's link is broken. Tell the program." and why, with no buttons and no redirect.
   - No `?request=`: a sentence, no buttons.
@@ -109,6 +109,13 @@ New apps start unverified. The owner registers `profile` and optional `read` sco
   - `already_granted`: approved without asking; the page says so while it leaves.
   - `404` (unknown, expired, answered, someone else's), on load or on answering: "This request has ended", with no buttons.
 - **Leaving:** Allow and Deny post `{approve}`, then set `window.location` to the returned `redirect`, but only after checking it is `http(s)` with the request's own redirect URI's origin and path (`safeRedirect`). Anything else shows a sentence and goes nowhere.
+
+## Docs
+
+`/docs` is public and leaves the app shell for its own (`DocsShell`): a top bar with the wordmark and a search of the editor guides, a rail of sections and guides, the article, and a rail with "On this page", Edit on GitHub and Copy as Markdown. The owner decided on 2026-12-08 to keep these docs in the app and short, linking to the full docs site (`https://docs.logbook.boogles.dev`) where it says more.
+
+- **Sections** (`/docs/[section]`): the overview (quick start, how counting works under rules v2 and v1, sources), getting started, configuration, OAuth with the guides for reviewers, programs and Fraud Squad, and troubleshooting. Their text is in `#lib/docs/pages.ts`. They link only docs site pages checked against what ships, listed in `pages.spec.ts`; for the rest they link the repository's docs.
+- **Editor guides** (`/docs/editors/[slug]`): Hackatime's 73 editor guides at commit `bc3ba23` (MIT), adapted for Logbook in the source files (`src/lib/docs/hackatime/README.md` says how). Setup steps install the Logbook agent and show `~/.wakatime.cfg` exactly as the installer writes it; no guide points `api_url` or a key at Hackatime. Guides for editors whose plugins can't reach the agent say so. Credits to plugin authors are kept as written. `render-hackatime-guide.ts` turns the MDX into Markdown without changing words; `marked` renders it and DOMPurify sanitizes the HTML. Screenshots are served from `static/hackatime-docs` and come in light and dark pairs; CSS shows the one matching `data-color-mode`. A test renders every guide and checks all of this.
 
 ## Shared components
 
@@ -141,14 +148,17 @@ When `credited_*` is `null` (no device ever registered), nothing is counted yet:
 
 ## Security (threat-model delta)
 
-- **XSS:** Svelte escapes all text. No `{@html}` anywhere.
+- **XSS:** Svelte escapes all text. The one `{@html}` is the editor guide page (`/docs/editors/[slug]`): its Markdown is bundled with the app, never from users or the API, and its HTML goes through DOMPurify first.
   - Project names, display names and repo URLs come from users and are rendered as text only.
   - Links to repos are built only from the `https://github.com/<owner>/<repo>` form the API enforces, and only rendered after the app checks they start with `https://github.com/`.
-- **Headers:** `static/_headers` sends these on every response (Cloudflare Pages):
-  - a strict CSP: `default-src 'self'`; `connect-src` the API origin; `img-src 'self' data: https://cachet.dunkirk.sh https://avatars.slack-edge.com` (Slack profile photos are loaded by Slack ID through Cachet and its Slack CDN); `frame-ancestors 'none'`; `base-uri 'none'`; `form-action` the API origin;
-  - `Referrer-Policy: strict-origin-when-cross-origin`, `X-Content-Type-Options: nosniff`, `Permissions-Policy` off for camera, microphone and geolocation.
+- **CSP:** SvelteKit writes it into each page as a `<meta>` tag at build time (`vite.config.ts`):
+  - `default-src 'self'`; `script-src 'self'` and the hashes of SvelteKit's inline boot script; `style-src 'self' 'unsafe-inline'` (Svelte's `style:` directives); `font-src 'self'`; `base-uri 'none'`; `object-src 'none'`;
+  - `img-src 'self' data: https://cachet.dunkirk.sh https://avatars.slack-edge.com`: the signed-in user's Slack photo, loaded by Slack ID from Cachet, which redirects to Slack's CDN ("Third parties" below);
+  - `connect-src 'self'`, the API origin and the local agent (`http://127.0.0.1:47231`, `http://localhost:47231`), for submitting from the project page;
+  - `form-action 'self'` and the API origin.
+- **Headers:** `static/_headers` adds what a meta tag can't (Cloudflare Pages): `frame-ancestors 'none'` and `X-Frame-Options: DENY`, `Strict-Transport-Security`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Content-Type-Options: nosniff`, and `Permissions-Policy` off for camera, microphone and geolocation.
 - **API keys:** a new key is shown once, held only in component state, and gone on navigation. It is never written to storage or the URL. The install command shows the key masked until "Show" is pressed, and "Copy" copies the full command.
 - **Redirects:** the `next` path sent to `/auth/login` is the current path only. The API validates it again.
 - **Review tokens and secrets:** a review link is copied, never printed in full (lists copy it; the review page masks it inside the justification). A client secret is shown only once, masked until "Show", right after create or rotate. It goes from the register page to the app's page in memory only (`#lib/secret.ts`), never in storage, history state or the URL.
 - **Consent:** the browser is sent only to an `http(s)` redirect with the request's own redirect URI's origin and path. `static/_headers` sends `X-Robots-Tag: noindex` for `/oauth/*`.
-- **Third parties:** no analytics, third-party scripts or fonts. Slack profile images use Cachet and the Slack image CDN; the signed-in user's Slack ID is included in the Cachet image URL.
+- **Third parties:** no analytics, third-party scripts or fonts. The one third party is Cachet (`cachet.dunkirk.sh`, a Hack Club community service), which serves the signed-in user's Slack photo in the sidebar: its URL carries their Slack ID, so Cachet sees the Slack ID and the viewer's IP address. It redirects to `avatars.slack-edge.com`. Without a Slack ID, or if it fails, the sidebar shows the identicon and nothing is requested. The in-app privacy docs say this. Accepted with the look on 2026-12-08.

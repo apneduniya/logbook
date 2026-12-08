@@ -4,28 +4,28 @@ sidebar: { icon: "/images/editor-icons/pulsar-32.webp" }
 ---
 ![Pulsar](../../public/images/editor-icons/pulsar-128.png)
 
-Follow these steps to start tracking your coding time in Pulsar with Hackatime.
+Follow these steps to start tracking your coding time in Pulsar with Logbook.
 
-## Step 1: Log into Hackatime
+## Step 1: Sign in to Logbook
 
-Make sure you have a [Hackatime account](https://hackatime.hackclub.com) and are logged in.
+Sign in to [Logbook](/) with your Hack Club account.
 
-## Step 2: Run the setup script
+## Step 2: Install the Logbook agent
 
-Visit the [setup page](https://hackatime.hackclub.com/setup) to automatically configure your API key and endpoint. This ensures everything works perfectly with Hackatime.
+Open [Settings → Install keys](/settings#install) in Logbook, press **Get my install command** and run the command on this computer: in a terminal on macOS and Linux, or in PowerShell on Windows. The installer starts the Logbook agent and points `~/.wakatime.cfg` at it, so WakaTime plugins send your time to the agent.
 
 ## Step 3: Install Pulsar plugin
 
 Follow the detailed plugin installation instructions on the [WakaTime Pulsar page](https://wakatime.com/pulsar).
 
-The WakaTime plugin will automatically use your Hackatime configuration after running the setup script.
+The WakaTime plugin reads `~/.wakatime.cfg`, so it sends your time to the Logbook agent from Step 2.
 
 ## Troubleshooting
 
-- **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first
+- **Not seeing your time?** Check that the Logbook agent is running: its status page at http://127.0.0.1:47231 should open.
 - **Plugin not working?** Try restarting Pulsar after installation
-- **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel)
+- **Still stuck?** Read Logbook's [troubleshooting guide](https://docs.logbook.boogles.dev/users/troubleshooting/), or open an issue on [Logbook's GitHub](https://github.com/apneduniya/logbook/issues). Don't paste your Logbook key or install command there.
 
 ## Next steps
 
-Once configured, your coding time will automatically appear on your [Hackatime dashboard](https://hackatime.hackclub.com). Happy coding!
+Once the agent is running, your time appears on your [Logbook dashboard](/) within a few minutes. Happy coding!

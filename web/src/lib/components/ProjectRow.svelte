@@ -30,7 +30,9 @@
 		<span class="metric ct">
 			<span class="label">Tracked</span>
 			<strong>
-				{#if counted === '—'}<span aria-hidden="true">—</span><span class="sr-only">not tracked</span>
+				{#if counted === '—'}<span aria-hidden="true">—</span><span class="sr-only">
+						not tracked
+					</span>
 				{:else}{counted}<span class="sr-only"> tracked</span>{/if}
 			</strong>
 		</span>
@@ -52,7 +54,10 @@
 		color: var(--color-ink);
 		text-decoration: none;
 		font-size: var(--text-base);
-		transition: background 150ms ease-out, border-color 150ms ease-out, transform 150ms ease-out;
+		transition:
+			background 150ms ease-out,
+			border-color 150ms ease-out,
+			transform 150ms ease-out;
 	}
 	.top {
 		display: flex;
@@ -100,20 +105,30 @@
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
-	.kb strong { color: var(--color-ink-3); }
+	.kb strong {
+		color: var(--color-ink-3);
+	}
 	.go {
 		flex: none;
 		margin-top: 3px;
 		color: var(--color-ink-3);
-		transition: transform 150ms ease-out, color 150ms ease-out;
+		transition:
+			transform 150ms ease-out,
+			color 150ms ease-out;
 	}
 	.pr:hover {
 		transform: translateY(-1px);
 		border-color: var(--color-ink-3);
 		background: var(--color-fill);
 	}
-	.pr:hover .go { color: var(--color-ink); transform: translateX(2px); }
-	.pr:focus-visible { outline: 1px solid var(--color-ink); outline-offset: 2px; }
+	.pr:hover .go {
+		color: var(--color-ink);
+		transform: translateX(2px);
+	}
+	.pr:focus-visible {
+		outline: 1px solid var(--color-ink);
+		outline-offset: 2px;
+	}
 	.pr[data-live] {
 		border-color: var(--color-accent);
 		box-shadow: inset 0 2px 0 var(--color-accent);
