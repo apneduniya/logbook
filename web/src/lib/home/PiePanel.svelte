@@ -51,26 +51,28 @@
 		<p class="rd-muted">No time in this range.</p>
 	{:else}
 		<div class="rd-pie-layout">
-			<div
-				class="rd-pie"
-				role="img"
-				aria-label={pie.rows
-					.map((row) => `${formatName(row.name)} ${percent(row.seconds, total)}%`)
-					.join(', ')}
-				style:background={pie.background}
-			>
-				<svg class="rd-pie-hit-targets" viewBox="0 0 220 220" aria-hidden="true">
-					{#each pie.rows as row (row.key)}
-						<path
-							d={pieSectorPath(row.start, row.end)}
-							fill="transparent"
-							role="presentation"
-							onpointerenter={(event) => show(event, row)}
-							onpointermove={(event) => show(event, row)}
-							onpointerleave={() => (hovered = null)}
-						/>
-					{/each}
-				</svg>
+			<div class="rd-pie-cell">
+				<div
+					class="rd-pie"
+					role="img"
+					aria-label={pie.rows
+						.map((row) => `${formatName(row.name)} ${percent(row.seconds, total)}%`)
+						.join(', ')}
+					style:background={pie.background}
+				>
+					<svg class="rd-pie-hit-targets" viewBox="0 0 220 220" aria-hidden="true">
+						{#each pie.rows as row (row.key)}
+							<path
+								d={pieSectorPath(row.start, row.end)}
+								fill="transparent"
+								role="presentation"
+								onpointerenter={(event) => show(event, row)}
+								onpointermove={(event) => show(event, row)}
+								onpointerleave={() => (hovered = null)}
+							/>
+						{/each}
+					</svg>
+				</div>
 			</div>
 			<div class="rd-legend">
 				{#each pie.rows as row (row.key)}

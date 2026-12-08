@@ -45,7 +45,8 @@
 	let categoryFilter = $state('');
 	let filtersOpen = $state(false);
 
-	// The language and editor pies are as tall as the project durations beside them.
+	// Beside the project durations, the language and editor pies are at least
+	// as tall (dashboard.css).
 	let projectDuration = $state<HTMLDivElement>();
 	let projectDurationHeight = $state(0);
 	$effect(() => {
@@ -164,7 +165,9 @@
 		</div>
 		<div
 			class="rd-language-editor-stack"
-			style:height={projectDurationHeight ? `${projectDurationHeight}px` : undefined}
+			style:--rd-project-durations-height={projectDurationHeight
+				? `${projectDurationHeight}px`
+				: undefined}
 		>
 			<PiePanel
 				title="Languages"

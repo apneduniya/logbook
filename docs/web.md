@@ -151,8 +151,7 @@ When `credited_*` is `null` (no device ever registered), nothing is counted yet:
 
 - **Total time on All Time can count a minute twice:** a minute an agent labelled `agent` from AI events alone, while another editor's heartbeats for it reached Logbook only through the Hackatime import, is both agent-alone and imported time ([stats.md](api/stats.md#projects)).
 - **All Time starts on 1 January 2024 at the earliest,** where the Hackatime import and agent minutes start. Heartbeats dated earlier, which only a backdated upload can make, don't show. An exact start would need the server's date of first activity.
-- **Home keeps three layout bugs from the dashboard it was ported from,** for parity:
-  - Languages and Editors are as tall as Project durations, so on phones the pies are clipped and the legends cut, and on a desktop with few projects "No time in this range." and long legends are hidden. Setting that height only when the columns sit side by side (wider than 850 px), and as a minimum, would fix it.
+- **Home keeps two layout bugs from the dashboard it was ported from,** for parity:
   - The timeline's week labels overlap at 390 px.
   - At 1280 px, "Operating systems" wraps and the Categories legend's duration is clipped.
 
