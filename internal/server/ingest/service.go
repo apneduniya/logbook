@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/apneduniya/logbook/internal/server/ingest/rollup"
+	"github.com/apneduniya/logbook/internal/server/ingest/useragent"
 	"github.com/apneduniya/logbook/internal/server/store"
 	"github.com/apneduniya/logbook/internal/server/store/db"
 	"github.com/apneduniya/logbook/pkg/wire"
@@ -206,7 +207,10 @@ func recompute(ctx context.Context, q *db.Queries, userID uuid.UUID, windows []r
 			Time: h.Time,
 			Key: rollup.Key{
 				Project: h.Project, Language: h.Language, Editor: h.Editor,
-				OperatingSystem: h.OperatingSystem, Category: h.Category,
+				// A body's "Windows" is the same OS as a user agent's
+				// "windows". The heartbeat keeps the name as sent, because
+				// its fields hash covers it, so it is lowercased here.
+				OperatingSystem: useragent.OS(h.OperatingSystem), Category: h.Category,
 			},
 			Imported: h.Source == SourceImport,
 		}

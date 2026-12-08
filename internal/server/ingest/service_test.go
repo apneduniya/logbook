@@ -451,6 +451,48 @@ func TestIngestRollsUpOperatingSystems(t *testing.T) {
 	}
 }
 
+// An operating system named only in the heartbeat body rolls up under the
+// lowercase name a user agent gives it, so one OS never splits in two. The
+// stored heartbeat keeps the name as sent, because its fields hash covers it.
+func TestIngestRollsUpOperatingSystemsInLowercase(t *testing.T) {
+	svc, st, _ := newService(t)
+	ctx := context.Background()
+	user := newUser(t, st, "UTC")
+	s := time.Second
+	fromBody := func(d time.Duration, os string) wire.Heartbeat {
+		h := beat(base.Add(d), "alpha")
+		h.UserAgent, h.OperatingSystem = "Mozilla/5.0", os // names no OS
+		return h
+	}
+	fromAgent := beat(base.Add(40*s), "alpha")
+	fromAgent.UserAgent = "wakatime/v1.102.1 (windows-10.0.22631-x86_64) go1.23.4 vscode/1.95.3 vscode-wakatime/24.9.1"
+	hbs := []wire.Heartbeat{
+		fromBody(0, "Windows"), fromBody(20*s, "Windows"), fromAgent, fromBody(50*s, "Darwin"), fromBody(60*s, "UNKNOWN"),
+	}
+	if _, err := svc.Ingest(ctx, user, hbs, ingest.SourceEditor); err != nil {
+		t.Fatal(err)
+	}
+	row := func(os string, sec int16) minuteRow {
+		return minuteRow{
+			Minute: base, Project: "alpha", Language: "Go", Editor: "vscode", OperatingSystem: os,
+			Category: "coding", Label: "you", Seconds: sec,
+		}
+	}
+	want := []minuteRow{row("Unknown", 10), row("macos", 10), row("windows", 40)}
+	if got := minutesOf(t, st, user); !reflect.DeepEqual(got, want) {
+		t.Fatalf("user_minutes =\n%+v\nwant\n%+v", got, want)
+	}
+	if n := countRows(t, st, "SELECT count(*) FROM heartbeats WHERE user_id = $1 AND operating_system = 'Windows'", user); n != 2 {
+		t.Fatalf("stored heartbeats named Windows = %d, want 2 (as sent)", n)
+	}
+	if err := svc.RebuildUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if got := minutesOf(t, st, user); !reflect.DeepEqual(got, want) {
+		t.Fatalf("rebuilt user_minutes =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
 // A minute is imported while only imported heartbeats reach into it. A
 // heartbeat Logbook receives later turns the minutes it reaches into into
 // Logbook's, even when their seconds stay the same, and the Hackatime copy

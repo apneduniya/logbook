@@ -64,7 +64,7 @@ The range can be at most 366 days.
 
 - `total_seconds`, `labels`, `languages`, `editors`, `operating_systems`, `categories`, `coding_rhythm` and every plain `seconds` are raw time (see Conventions).
   - `editors` is raw time per editor. Agent time never appears in it, even for an AI tool with an editor's name (`cursor`).
-  - `operating_systems` is raw time per operating system, as each heartbeat's user agent or body named it, in lowercase (`linux`, `macos`, `windows`, ...). Heartbeats with none count under `Unknown`.
+  - `operating_systems` is raw time per operating system, as each heartbeat's user agent or body named it, in lowercase (`linux`, `macos`, `windows`, ...). A body's name is mapped the way a user agent's is, so `Windows` counts as `windows` and `Darwin` as `macos`. Heartbeats with none count under `Unknown`.
   - `coding_rhythm` is raw time per weekday and hour in the user's time zone. It always has all 168 entries, zeros included, in order from Monday 00:00. `weekday` is 0 for Monday through 6 for Sunday; `hour` is 0 through 23.
 - `credited_seconds` is the agent's credited time in the range (see Conventions).
 - `credited_labels` counts the minutes the agent reported, 60 s each, by label. A minute is counted once, under its strongest label across devices and projects (`you`, then `agent`, then `idle`).

@@ -36,7 +36,9 @@
 // which is how WakaTime and Hackatime display them. Raw heartbeats keep the
 // empty string, and no projects row is created for it. A heartbeat's
 // operating system is part of the key the same way: rows are split by it,
-// and heartbeats without one are rolled up under "Unknown".
+// and heartbeats without one are rolled up under "Unknown". Keys compare
+// names exactly, so callers pass one name per operating system (ingest
+// lowercases them).
 //
 // # Imported minutes
 //

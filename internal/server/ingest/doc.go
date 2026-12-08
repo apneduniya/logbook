@@ -48,4 +48,9 @@
 // "<<LAST_LANGUAGE>>" and "<<LAST_BRANCH>>" become "" (so their time counts
 // as Unknown/Other and no project is created for them), empty category
 // becomes "coding" and empty type becomes "file".
+//
+// The operating system is stored as the user agent or the body named it,
+// because the fields hash covers it. Rollups name it by useragent.OS, the
+// lowercase form a user agent gives ("windows" for a body's "Windows",
+// "macos" for "Darwin"), so one OS never splits into two rollup keys.
 package ingest

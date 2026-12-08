@@ -53,7 +53,7 @@ WakaTime's format plus Hackatime's AI fields (`pkg/wire.Heartbeat`). Unknown fie
 | `ai_prompt_length` | int | 0 to 2147483647 |
 | `ai_line_changes`, `human_line_changes` | int | Net line delta, negative when lines were removed: -2147483648 to 2147483647 |
 
-The server removes NUL bytes from every string, strips control characters from `project`, and trims it. The placeholders `<<LAST_PROJECT>>`, `<<LAST_LANGUAGE>>` and `<<LAST_BRANCH>>` are stored as empty strings, so that time counts under `Unknown` (project) and no project is created for them. Heartbeats are deduplicated per user on all their fields: resending one is accepted and reported with the same `id`, but stored once.
+The server removes NUL bytes from every string, strips control characters from `project`, and trims it. It stores `operating_system` as sent; totals use its lowercase name (see the status bar below). The placeholders `<<LAST_PROJECT>>`, `<<LAST_LANGUAGE>>` and `<<LAST_BRANCH>>` are stored as empty strings, so that time counts under `Unknown` (project) and no project is created for them. Heartbeats are deduplicated per user on all their fields: resending one is accepted and reported with the same `id`, but stored once.
 
 Request bodies are limited to 1 MiB.
 
@@ -161,7 +161,7 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
 
 - Every list is an array, never `null`. Lists are sorted by time, longest first.
 - `machines` and `dependencies` are always empty: rollups don't keep them.
-- `operating_systems` groups the time by each heartbeat's operating system, in lowercase as its user agent or body named it (`linux`, `macos`, `windows`, ...). Heartbeats with none count under `Unknown`.
+- `operating_systems` groups the time by each heartbeat's operating system, in lowercase as its user agent or body named it (`linux`, `macos`, `windows`, ...). A body's name is mapped the way a user agent's is, so `Windows` counts as `windows` and `Darwin` as `macos`. Heartbeats with none count under `Unknown`.
 - Heartbeats without a project are counted under `Unknown`; an empty language is `Other`, an empty editor `Unknown`.
 - `text` follows WakaTime: `2 hrs 17 mins`, `1 hr`, `49 mins`, `7 secs`; `0 secs` when there's no activity.
 

@@ -173,10 +173,20 @@ func editorFromPlatform(platform string) string {
 }
 
 func normalizeOS(platform, ua string) string {
-	p := strings.ToLower(strings.TrimSpace(platform))
-	switch {
-	case strings.Contains(strings.ToLower(ua), "-wsl2-"):
+	if strings.Contains(strings.ToLower(ua), "-wsl2-") {
 		return "wsl"
+	}
+	return OS(platform)
+}
+
+// OS returns the lowercase name Logbook uses for an operating system, as a
+// user agent's platform or a heartbeat's operating_system field names it:
+// "Darwin" and "Mac OS X" are "macos", "Win32" and "Windows_NT" are
+// "windows", "Linux" is "linux". It returns "" for no name and for
+// "unknown" or "none".
+func OS(name string) string {
+	p := strings.ToLower(strings.TrimSpace(name))
+	switch {
 	case strings.Contains(p, "android"):
 		return "android"
 	case p == "chrome os":
