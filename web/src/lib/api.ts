@@ -447,7 +447,7 @@ export class Api {
 		return r.accounts;
 	}
 
-	/** Bans the account target names; its keys, tokens and codes are revoked for good. */
+	/** Bans the account target names; its keys, grants, codes and tokens are revoked for good. */
 	banUser(target: BanTarget, reason: string): Promise<{ account: BannedAccount }> {
 		return this.#call('POST', '/api/v1/review/users/ban', { ...target, reason });
 	}

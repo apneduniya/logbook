@@ -163,9 +163,9 @@
 
 	<Panel title="Ban an account" meta="by username or Slack ID" padded>
 		<p class="hint">
-			A ban restricts the account’s session and revokes its API keys, OAuth tokens and unused
-			sign-in codes for good, which stops its agent and the apps it allowed. Apps it owns keep
-			working. Unbanning lifts the ban but doesn’t restore what it revoked.
+			A ban restricts the account’s session and revokes its API keys and the access it gave apps
+			(grants, tokens and unused sign-in codes) for good, which stops its agent and those apps. Apps
+			it owns keep working. Unbanning lifts the ban but doesn’t restore what it revoked.
 		</p>
 		<div class="manual">
 			<Segmented

@@ -20,7 +20,7 @@ export function accountName(a: { username: string; slack_id: string }): string {
 
 /** What a ban asks before it acts: it names the account and what can't be undone. */
 export function banAsk(account: string): string {
-	return `Ban ${account}? Their API keys, OAuth tokens and unused sign-in codes are revoked for good; an unban doesn’t restore them.`;
+	return `Ban ${account}? Their API keys and the access they gave apps (grants, tokens and unused sign-in codes) are revoked for good; an unban doesn’t restore them.`;
 }
 
 /** What an unban asks before it acts. */
