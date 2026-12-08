@@ -15,9 +15,12 @@ import (
 	"github.com/apneduniya/logbook/pkg/struggle"
 )
 
-var update = flag.Bool("update", false, "rewrite testdata/*.golden")
+var update = flag.Bool("update", false, "rewrite the packet goldens, and the rows goldens of rules versions that haven't shipped")
 
-// golden compares got with testdata/name, rewriting it under -update.
+// golden compares got with testdata/name, rewriting it under -update. The
+// packet goldens use it: they pin the packet's format for each rules
+// version, and the rules' results are pinned by the rows goldens
+// (TestRowsGolden), which -update never rewrites once a version has shipped.
 func golden(t *testing.T, name string, got []byte) {
 	t.Helper()
 	path := filepath.Join("testdata", name)

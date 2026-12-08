@@ -71,11 +71,11 @@ Only `you` minutes earn credit, up to 60 seconds each. A person watching the age
 
 ## Tuning
 
-The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) are first guesses. They'll be tuned on real sessions from the team and the pilot program. Once an agent has shipped with a rules version, every change makes a new version. Submitted hours are always re-checked with the version that produced them.
+The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) are first guesses. They'll be tuned on real sessions from the team and the pilot program. Once an agent has shipped with a rules version, every change makes a new version ([Freezing a shipped version](#freezing-a-shipped-version)). Submitted hours are always re-checked with the version that produced them.
 
 ## Implementation notes (rules v2)
 
-`pkg/struggle` implements the rules above. Where the text above leaves room, the code decides as follows; ADR 0012 records the output contract. Golden scenarios pin every rule: each scenario in `pkg/struggle/testdata` is rendered under v2 (`testdata/v2`, rewritten by `go test -update` after a reviewed change) and, for the 29 scenarios of the released engine, under v1 (`testdata/v1`, never rewritten). `TestRulesV1AndV2`, `TestLowSignalHeartbeatCadence` and `TestSensorStall` check each rule v2 changed under both versions.
+`pkg/struggle` implements the rules above. Where the text above leaves room, the code decides as follows; ADR 0012 records the output contract. Golden scenarios pin every rule: each scenario in `pkg/struggle/testdata` is rendered under v2 (`testdata/v2`, rewritten by `go test -update` after a reviewed change until v2 ships, then frozen) and, for the 29 scenarios of the released engine, under v1 (`testdata/v1`, frozen: never rewritten). See [Freezing a shipped version](#freezing-a-shipped-version). `TestRulesV1AndV2`, `TestLowSignalHeartbeatCadence` and `TestSensorStall` check each rule v2 changed under both versions.
 
 **Window, context and finality**
 - `Window.From` and `Window.To` are truncated down to whole UTC minutes; a window longer than 7 days is cut to its first 7 days.
@@ -162,6 +162,14 @@ The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) 
 
 Every minute and every evidence day carries the rules version that computed it. The server's re-check of a submission and `logbook verify` replay each minute with its own version (`replay.Engine`); a day's signed version is only metadata. The server accepts minutes of every version it can re-run, `v1` and `v2`, from any device: released agents don't update themselves and keep computing v1 until the person upgrades, and an upgraded agent still sends its older v1 rows.
 
+### Freezing a shipped version
+
+`struggle.ShippedRulesVersions` lists the versions that released agents compute and sign minutes with: `v1` (agent v0.2.0). A shipped version's results never change, so its golden files are pinned by digest: `pkg/struggle/testdata/<version>`, `pkg/replay/testdata/run_<version>.golden` and `pkg/submission/testdata/rows_<version>.golden`. `go test -update` never rewrites them, and the tests fail when a file differs from its digest or a shipped version has no digest.
+
+The release commit of the first agent that computes with a version adds it to the list, with its digests ([deploy.md](deploy.md), step 8), and `release.yml` publishes no agent whose `struggle.RulesVersion` isn't in the list. Until then, `-update` rewrites the version's files after a reviewed change; from then on, a change to its results is a bug, and a change to the rules makes a new version, whose files are the next `-update` target. v2 is frozen in the release commit of agent v0.3.0.
+
+The review packet goldens (`pkg/submission/testdata/packet*.golden`) aren't frozen: they pin the packet's format, which may change for every version, while `rows_<version>.golden` pins the rules' results under them.
+
 ### Rules v2 (current)
 
 Accepted by the owner on 2026-12-08, as the rules above. Changes from v1:
@@ -196,7 +204,7 @@ The scenarios added for v2: `agent_watching_same_minute` 2,400 → 1,860, `brows
 
 ### Rules v1 (replay only)
 
-What agent v0.2.0 runs and signs. `struggle.ComputeV1` is kept only to re-check those minutes, and must give exactly what those agents computed: `testdata/v1` (the released engine's results on its 29 scenarios, pinned by a digest test) and `pkg/replay`'s `run_v1.golden` fail on any change, and `-update` never rewrites them. Rules v1 is the rules above except:
+What agent v0.2.0 runs and signs. `struggle.ComputeV1` is kept only to re-check those minutes, and must give exactly what those agents computed: `testdata/v1` (the released engine's results on its 29 scenarios), `pkg/replay`'s `run_v1.golden` and `pkg/submission`'s `rows_v1.golden` are pinned by digest and fail on any change, and `-update` never rewrites them. Rules v1 is the rules above except:
 
 - **Present:** OS idle time under 60 s at a sample in the minute; on a low-signal minute (no activity sample within 2 minutes either side of it), a moving heartbeat in that minute.
 - **Engaged:** present in the minute or in one of the 3 minutes before it, for every minute: also while an agent is busy (a person watching the agent, with input within 3 minutes, is `you`), and on low-signal minutes.

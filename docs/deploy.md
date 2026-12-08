@@ -42,7 +42,14 @@ The release that ships agent v0.3.0 changes the server, the web app and the agen
 
    The pages it doesn't link need the same pass: the rest of the reviewers, programs and fraud-squad pages, and `users/what-counts`, `submit` and `dashboard`. The site's screenshot seed asks an unverified app for `profile read`, which this server refuses: ask for `profile`, or verify the app.
 
-8. **Release agent v0.3.0.** Tag `v0.3.0` on `main` and push the tag. `release.yml` tests, builds and publishes the binaries, and the install scripts fetch the latest release. The agent goes last because it counts with rules v2: a server that doesn't know v2 refuses v2 minutes, which the agent then holds, and v2 evidence days, which stops the device's chain. Then check:
+8. **Release agent v0.3.0.** The agent goes last because it counts with rules v2: a server that doesn't know v2 refuses v2 minutes, which the agent then holds, and v2 evidence days, which stops the device's chain.
+
+   First freeze rules v2, in the release commit on `main`. From this release on, agents sign minutes with v2 and the server re-checks them with the same engine, so its results must never change again ([STRUGGLE-RULES.md](STRUGGLE-RULES.md#freezing-a-shipped-version)):
+   - add `RulesVersion` (`v2`) to `ShippedRulesVersions` in `pkg/struggle/versions.go`;
+   - pin its golden files: add a `v2` entry with an empty digest to `shippedGoldenDigests` (`pkg/struggle/golden_test.go`), `shippedRunDigests` (`pkg/replay/replay_test.go`) and `shippedRowsDigests` (`pkg/submission/rows_test.go`), run `go test ./pkg/struggle ./pkg/replay ./pkg/submission`, and copy into each entry the digest its failure prints; then the tests pass, and `-update` no longer rewrites `testdata/v2`, `run_v2.golden` or `rows_v2.golden`;
+   - check: `go test -count=1 -run TestReleaseRulesVersionShipped ./pkg/struggle -release` passes. `release.yml` runs the same check and publishes nothing when the agent's rules version isn't frozen.
+
+   Then tag `v0.3.0` on `main` and push the tag. `release.yml` tests, builds and publishes the binaries, and the install scripts fetch the latest release. Then check:
    - `logbook install` finishes on macOS (v0.2.0's rolled itself back);
    - `logbook status` shows `(can submit hours from the Logbook website)` after the version;
    - in Chrome against production, a project page's Preview submission, Confirm and submit, and Copy link.

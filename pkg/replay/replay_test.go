@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 	"github.com/apneduniya/logbook/pkg/wire"
 )
 
-var update = flag.Bool("update", false, "rewrite testdata/*.golden")
+var update = flag.Bool("update", false, "rewrite the golden files of rules versions that haven't shipped")
 
 // t0 is a run's T in the fixture: 12:00 UTC.
 var t0 = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
@@ -198,26 +199,21 @@ func TestIsAIHeartbeat(t *testing.T) {
 	}
 }
 
-// The replay of the fixture session at its key, pinned for each rules
-// version: what the server's re-check computes from these rows.
-// run_v1.golden is what the engine of released v0.2.0 agents (main at
-// 9ba9e3a) computed from them, so -update never rewrites it: a v1 replay
-// that changes would turn those agents' honest minutes into mismatches.
+// The replay of the fixture session at its key, pinned for every rules
+// version in testdata/run_<version>.golden: what the server's re-check
+// computes from these rows. The golden of a shipped version is what agents
+// released with it computed from them, so -update never rewrites it and
+// TestShippedRunGoldensUnchanged pins it: a replay that changes would turn
+// those agents' honest minutes into mismatches.
 func TestRunGolden(t *testing.T) {
-	for _, tt := range []struct {
-		rules, golden string
-		frozen        bool
-	}{
-		{struggle.RulesVersion, "run.golden", false},
-		{struggle.RulesVersionV1, "run_v1.golden", true},
-	} {
-		t.Run(tt.rules, func(t *testing.T) {
-			res, err := Run(session(), Key{T: t0, H: 1000}, tt.rules, nil)
+	for _, rules := range struggle.RulesVersions() {
+		t.Run(rules, func(t *testing.T) {
+			res, err := Run(session(), Key{T: t0, H: 1000}, rules, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.RulesVersion != tt.rules {
-				t.Fatalf("rules %s replayed as %s", tt.rules, res.RulesVersion)
+			if res.RulesVersion != rules {
+				t.Fatalf("rules %s replayed as %s", rules, res.RulesVersion)
 			}
 			var b strings.Builder
 			for m := at("11:00"); m.Before(t0); m = m.Add(time.Minute) {
@@ -225,8 +221,9 @@ func TestRunGolden(t *testing.T) {
 					fmt.Fprintf(&b, "%s %s %s %d %v\n", m.Format("15:04"), c.Project, c.Label, c.Credited, c.Cuts)
 				}
 			}
-			path := filepath.Join("testdata", tt.golden)
-			if *update && !tt.frozen {
+			path := runGolden(rules)
+			frozen := struggle.Shipped(rules)
+			if *update && !frozen {
 				if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -236,13 +233,55 @@ func TestRunGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			if b.String() != string(want) {
-				t.Fatalf("replay changed:\n got:\n%s\nwant:\n%s", b.String(), want)
+				hint := "run go test ./pkg/replay -update and review the diff"
+				if frozen {
+					hint = "rules " + rules + " has shipped, so its replay must not change"
+				}
+				t.Fatalf("replay changed (%s):\n got:\n%s\nwant:\n%s", hint, b.String(), want)
 			}
 		})
 	}
 	if _, err := Run(session(), Key{T: t0, H: 1000}, "v0", nil); !errors.Is(err, ErrUnknownRules) {
 		t.Fatalf("unknown rules: %v", err)
 	}
+}
+
+// shippedRunDigests pins testdata/run_<version>.golden of every shipped
+// rules version by its SHA-256 (sha256sum). Never change an entry, or the
+// file it pins; the release commit that ships a version adds its entry.
+//   - v1: the engine of agent v0.2.0 (main at 9ba9e3a).
+var shippedRunDigests = map[string]string{
+	struggle.RulesVersionV1: "69a7edb47cc51610b971edfb3241121cf012da65848a9ba2e70b8025505de934",
+}
+
+// TestShippedRunGoldensUnchanged checks the replay golden of every shipped
+// rules version against its digest. A shipped version without a digest
+// fails, and so does a digest of a version that hasn't shipped.
+func TestShippedRunGoldensUnchanged(t *testing.T) {
+	for _, v := range struggle.ShippedRulesVersions() {
+		want, ok := shippedRunDigests[v]
+		if !ok {
+			t.Errorf("rules %s has shipped, but %s has no digest in shippedRunDigests", v, runGolden(v))
+			continue
+		}
+		b, err := os.ReadFile(runGolden(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != want {
+			t.Errorf("%s changed (digest %s): rules %s has shipped, so its replay must stay as it is", runGolden(v), got, v)
+		}
+	}
+	for v := range shippedRunDigests {
+		if !struggle.Shipped(v) {
+			t.Errorf("%s has a digest, but rules %s isn't in struggle.ShippedRulesVersions", runGolden(v), v)
+		}
+	}
+}
+
+// runGolden is the replay golden of a rules version.
+func runGolden(rules string) string {
+	return filepath.Join("testdata", "run_"+rules+".golden")
 }
 
 // What the server will do (ADR 0020): seal the rows, open the window of a
