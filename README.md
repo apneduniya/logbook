@@ -53,7 +53,7 @@ LOGBOOK_HCA_CLIENT_ID=<Hack Club Auth client ID>
 LOGBOOK_HCA_CLIENT_SECRET=<Hack Club Auth client secret>
 ```
 
-Set the Hack Club Auth callback URL to `http://localhost:8080/auth/callback`, and allow the app the `email`, `name` and `slack_id` scopes. Sign-in asks for all three. Production needs the same: enable `slack_id` on the Hack Club Auth app before deploying a server that asks for it. Until then people still sign in, without a Slack ID ([auth.md](docs/api/auth.md#get-authlogin)). To enable the maker Admin panel for selected linked Slack IDs, optionally set `LOGBOOK_ADMIN_PANEL_SLACK_IDS` to a comma-separated list. Admin panel access does not grant investigator access; Fraud Squad access requires its own approval and OAuth consent.
+Set the Hack Club Auth callback URL to `http://localhost:8080/auth/callback`, and allow the app the `email`, `name` and `slack_id` scopes: sign-in asks for all three ([auth.md](docs/api/auth.md#get-authlogin) says what happens when `slack_id` isn't allowed). To make people maker admins by their linked Slack IDs, optionally set `LOGBOOK_ADMIN_PANEL_SLACK_IDS` to a comma-separated list; accounts with the `admin` role are maker admins too. Admin panel access does not grant investigator access; Fraud Squad access requires its own approval and OAuth consent. For production, see [Deploying this release](docs/deploy.md).
 
 To import existing Hackatime history, register a Hackatime OAuth app with callback URL `http://localhost:8080/auth/hackatime/callback` and add its credentials to `deploy/.env`:
 
@@ -118,6 +118,7 @@ Database-backed tests use PostgreSQL; `make db-up` starts only the development d
 - [Web routes and behavior](docs/web.md)
 - [Security and privacy threat model](docs/THREAT-MODEL.md)
 - [Architecture decisions](docs/adr/)
+- [Deploying this release](docs/deploy.md)
 
 The in-app **Docs** section also includes setup guides for users, reviewers, program owners, and investigators.
 

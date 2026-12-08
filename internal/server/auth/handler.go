@@ -110,7 +110,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	if q.Get("error") == "invalid_scope" && !st.NoSlack {
-		// The HCA app doesn't allow slack_id yet (a deploy step, README).
+		// The HCA app doesn't allow slack_id yet (a deploy step, docs/deploy.md).
 		// Sign in without it rather than not at all; the account has no
 		// Slack ID until the app allows it and the user signs in again.
 		slog.WarnContext(r.Context(), "Hack Club Auth refused the slack_id scope; signing in without it")
