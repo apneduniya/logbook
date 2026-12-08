@@ -43,9 +43,9 @@ Starts sign-in. The UI navigates the browser here; don't call it with `fetch`.
 | Auth | none |
 | Query | `next` (optional): a same-origin path such as `/projects?range=week` to land on afterwards. Anything else, including absolute URLs, `//host`, backslashes and control characters, is replaced by `/`. |
 | Response | `302` to `https://auth.hackclub.com/oauth/authorize` with `state`, `code_challenge` (S256) and `scope=email name slack_id`. Sets a 10-minute `logbook_oauth` cookie (`Path=/auth/`, `HttpOnly`) that holds the state, PKCE verifier and `next`, MAC'd with a key derived from the server key. |
+| Errors | `503` if HCA isn't configured (`LOGBOOK_HCA_CLIENT_ID` unset). `429` if rate-limited. |
 
 The HCA app must allow all three scopes: enabling `slack_id` on it is a deploy step (README). Until it does, HCA refuses the request. When it refuses by sending the browser back with `error=invalid_scope`, the callback starts sign-in once more with `scope=email name` (a new state cookie, the same `next`), so people can still sign in; their account has no Slack ID until the app allows the scope and they sign in again, and the server logs a warning each time. A second refusal is `access_denied`. If HCA shows its own error page instead of sending the browser back, sign-in fails until the scope is allowed.
-| Errors | `503` if HCA isn't configured (`LOGBOOK_HCA_CLIENT_ID` unset). `429` if rate-limited. |
 
 ### `GET /auth/callback`
 
