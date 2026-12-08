@@ -423,6 +423,8 @@ export interface App {
 	scopes: string[];
 	verification_status: 'unverified' | 'pending' | 'verified' | 'rejected';
 	verification_note: string;
+	/** When a maker admin last rejected the app; until one verifies it, nobody can sign in with it. */
+	rejected_at?: string | null;
 	confidential: boolean;
 	role: AppRole;
 	owner_username: string;
@@ -493,11 +495,15 @@ export interface OAuthAppReview {
 	scopes: string[];
 	verification_status: 'unverified' | 'pending' | 'verified' | 'rejected';
 	verification_note: string;
+	/** Set on a pending app a maker admin rejected before; verification_note says why. */
+	rejected_at: string | null;
 	owner_username: string;
 	owner_email: string;
 	/** The app's approved Fraud Squad roster. */
 	fraud_slack_ids: string[];
 	created_at: string;
+	/** Names the name, homepage, redirect URIs and scopes shown; a decision sends it back. */
+	version: string;
 }
 
 export interface IntegrityReport {
@@ -510,6 +516,18 @@ export interface IntegrityReport {
 	mismatch_minutes: number;
 	finding: 'minute_mismatch' | 'signed_evidence_mismatch';
 	created_at: string;
+	/** The submission's first and last UTC day. */
+	from: string;
+	to: string;
+	/** The program it went to, '' for none. */
+	program: string;
+	submission_status: 'verifying' | 'ready' | 'failed' | 'withdrawn';
+	/** The reason a failed check gave, naming the device; '' unless failed. */
+	failure: string;
+	/** The newest mismatched minutes: what the device said and what the server got. */
+	mismatches: PacketMismatch[] | null;
+	/** The submission's review link, null once withdrawn. */
+	review_url: string | null;
 }
 
 /** The account a ban or unban names: one username, Slack ID or (ban only) open report. */

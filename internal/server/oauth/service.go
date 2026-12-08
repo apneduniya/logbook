@@ -78,10 +78,14 @@ var (
 	// ErrUserNotFound: no user has the username.
 	ErrUserNotFound = errors.New("user not found")
 	// ErrOwnDecision: a maker admin tried to decide on an app they belong
-	// to, an application they sent, or a roster naming their Slack ID.
-	ErrOwnDecision = errors.New("maker admins can't decide on their own apps or rosters")
+	// to, an application they sent, a roster naming their Slack ID, or an
+	// integrity report about their own account.
+	ErrOwnDecision = errors.New("maker admins can't decide on their own apps, rosters or accounts")
 	// ErrNotVerified: the app's verification can't be revoked; it isn't verified.
 	ErrNotVerified = errors.New("the app isn't verified")
+	// ErrAppChanged: a maker admin's decision names a version of the app it
+	// no longer has.
+	ErrAppChanged = errors.New("the app changed since you loaded it")
 	// ErrNoFraudAccess: the app has no Fraud Squad access to revoke.
 	ErrNoFraudAccess = errors.New("the app has no Fraud Squad access")
 	// ErrNotFraudMember: the user's Slack ID is not in this app's approved

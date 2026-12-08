@@ -12,19 +12,22 @@
 	import { resolve } from '$app/paths';
 	import { app } from '#lib/app.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
-	import { accountQuery, type AccountKind } from '#lib/review.ts';
+	import { accountQuery, mismatchRows, type AccountKind } from '#lib/review.ts';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import ReasonConfirm from '#lib/components/ReasonConfirm.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
-	import type { BanTarget } from '#lib/types.ts';
+	import type { BanTarget, OAuthAppReview } from '#lib/types.ts';
 	import {
 		accountName,
+		APP_CHANGED,
 		appAsk,
 		banAsk,
 		findingSummary,
 		fraudAsk,
 		hasFraudAccess,
+		rejectedBefore,
+		reportSubmission,
 		revokeFraudAsk,
 		revokeVerificationAsk,
 		unbanAsk
@@ -77,8 +80,17 @@
 		await invalidateAll();
 	}
 
-	async function decideApp(id: string, status: 'verified' | 'rejected') {
-		await app.api.decideOAuthApp(id, status, notes[id] ?? '');
+	async function decideApp(item: OAuthAppReview, status: 'verified' | 'rejected') {
+		try {
+			await app.api.decideOAuthApp(item.id, status, notes[item.id] ?? '', item.version);
+		} catch (err) {
+			// The owner changed what this row showed: show what it says now.
+			if (err instanceof ApiError && err.status === 409) {
+				await invalidateAll();
+				throw new ApiError(409, APP_CHANGED);
+			}
+			throw err;
+		}
 		await invalidateAll();
 	}
 
@@ -118,6 +130,7 @@
 		{:else}
 			<ul class="items">
 				{#each data.integrityReports as item (item.id)}
+					{@const rows = mismatchRows(item.mismatches)}
 					<li class="item">
 						<div class="itemhead">
 							<div>
@@ -129,6 +142,49 @@
 							<time class="lbl" datetime={item.created_at}>{day(item.created_at)}</time>
 						</div>
 						<p>{findingSummary(item)}.</p>
+						<div class="evidence">
+							<p class="hint">{reportSubmission(item)}</p>
+							{#if item.failure}
+								<p><span class="lbl">The check said</span> {item.failure}</p>
+							{/if}
+							{#if rows.length}
+								<table class="minutes">
+									<caption class="hint">
+										{rows.length < item.mismatch_minutes
+											? `The newest ${rows.length} of the minutes that differ`
+											: 'The minutes that differ'}
+									</caption>
+									<thead class="lbl">
+										<tr>
+											<th scope="col">Minute (UTC)</th>
+											<th scope="col">Device said</th>
+											<th scope="col">Server got</th>
+										</tr>
+									</thead>
+									<tbody>
+										{#each rows as m, i (i)}
+											<tr>
+												<td class="mono">{m.when}</td>
+												<td class="mono">{m.device}</td>
+												<td class="mono">{m.server}</td>
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+							{/if}
+							{#if item.review_url}
+								<a
+									class="link"
+									href={item.review_url}
+									target="_blank"
+									rel="external noopener noreferrer"
+								>
+									Open the review, as program reviewers see it →
+								</a>
+							{:else}
+								<p class="hint">Withdrawn by the submitter: there is no review to open.</p>
+							{/if}
+						</div>
 						<p class="hint">
 							A review flag, not a finding of misconduct: honest devices can disagree with the
 							server too. Ban only when the evidence shows a modified client.
@@ -240,6 +296,9 @@
 							</div>
 							<time class="lbl" datetime={item.created_at}>{day(item.created_at)}</time>
 						</div>
+						{#if item.rejected_at}
+							<p>{rejectedBefore(day(item.rejected_at), item.verification_note)}</p>
+						{/if}
 						<p class="hint">Requested scopes: {item.scopes.join(', ')}</p>
 						<p class="hint">Homepage: {item.homepage_url || 'none'}</p>
 						<div class="uris">
@@ -258,7 +317,7 @@
 									ask={appAsk(item.name, 'verified')}
 									confirm="Verify"
 									align="start"
-									run={() => decideApp(item.id, 'verified')}
+									run={() => decideApp(item, 'verified')}
 									onopenchange={opened(`verify:${item.id}`)}
 								/>
 							{/if}
@@ -269,7 +328,7 @@
 									confirm="Reject"
 									align="start"
 									name={`Reject ${item.name}`}
-									run={() => decideApp(item.id, 'rejected')}
+									run={() => decideApp(item, 'rejected')}
 									onopenchange={opened(`reject:${item.id}`)}
 								/>
 							{/if}
@@ -292,6 +351,11 @@
 							<p class="lbl">{item.slug} · owned by {item.owner_username} ({item.owner_email})</p>
 						</div>
 						<p class="hint">Scopes: {item.scopes.join(', ')}</p>
+						<p class="hint">Homepage: {item.homepage_url || 'none'}</p>
+						<div class="uris">
+							<span class="lbl">Redirect URIs</span>
+							{#each item.redirect_uris as uri (uri)}<code>{uri}</code>{/each}
+						</div>
 						{#if item.fraud_slack_ids.length > 0}
 							<div class="ids">
 								<span class="lbl">Fraud Squad roster</span>
@@ -442,6 +506,25 @@
 	}
 	.purpose {
 		white-space: pre-wrap;
+	}
+	.evidence {
+		display: grid;
+		gap: 8px;
+		justify-items: start;
+	}
+	.minutes {
+		border-collapse: collapse;
+		text-align: left;
+	}
+	.minutes caption {
+		text-align: left;
+		padding-bottom: 4px;
+	}
+	.minutes th,
+	.minutes td {
+		padding: 4px 14px 4px 0;
+		border-bottom: 1px solid var(--color-rule);
+		overflow-wrap: anywhere;
 	}
 	.actions {
 		display: flex;

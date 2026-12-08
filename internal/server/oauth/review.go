@@ -2,6 +2,9 @@ package oauth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,11 +29,38 @@ type AppReview struct {
 	Scopes             []string  `json:"scopes"`
 	VerificationStatus string    `json:"verification_status"`
 	VerificationNote   string    `json:"verification_note"`
-	OwnerUsername      string    `json:"owner_username"`
-	OwnerEmail         string    `json:"owner_email"`
+	// RejectedAt is when a maker admin last rejected the app or revoked its
+	// verification, null once one verifies it: a pending app with it was
+	// rejected before, and VerificationNote says why.
+	RejectedAt    *time.Time `json:"rejected_at"`
+	OwnerUsername string     `json:"owner_username"`
+	OwnerEmail    string     `json:"owner_email"`
 	// FraudSlackIDs is the app's approved Fraud Squad roster.
 	FraudSlackIDs []string  `json:"fraud_slack_ids"`
 	CreatedAt     time.Time `json:"created_at"`
+	// Version names the name, homepage, redirect URIs and scopes shown
+	// here (appVersion). A decision sends it back, and is refused when the
+	// app no longer has them.
+	Version string `json:"version"`
+}
+
+// appVersion names what a maker admin reviews of an app: its name,
+// homepage, redirect URIs and scopes. It is opaque to clients.
+func appVersion(name, homepage string, redirectURIs, scopes []string) string {
+	// Strings and slices of strings always encode, so the error is nil.
+	b, _ := json.Marshal([]any{name, homepage, redirectURIs, scopes})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
+}
+
+// AppDecision is a maker admin's decision on an app waiting for review.
+type AppDecision struct {
+	// Status is verified or rejected.
+	Status string
+	// Note is shown to the app's owner.
+	Note string
+	// Version is the AppReview.Version the maker admin reviewed.
+	Version string
 }
 
 // FraudRequest is a program's separate request for Fraud Squad access.
@@ -70,8 +100,9 @@ func (s *Service) OAuthAppsForReview(ctx context.Context, status string) ([]AppR
 		out[i] = AppReview{
 			ID: r.ID, Name: r.Name, Slug: r.Slug, HomepageURL: r.HomepageUrl,
 			RedirectURIs: r.RedirectUris, Scopes: r.Scopes, VerificationStatus: r.VerificationStatus,
-			VerificationNote: r.VerificationNote, OwnerUsername: r.OwnerUsername,
+			VerificationNote: r.VerificationNote, RejectedAt: r.RejectedAt, OwnerUsername: r.OwnerUsername,
 			OwnerEmail: r.OwnerEmail, FraudSlackIDs: r.FraudSlackIds, CreatedAt: r.CreatedAt,
+			Version: appVersion(r.Name, r.HomepageUrl, r.RedirectUris, r.Scopes),
 		}
 	}
 	return out, nil
@@ -107,18 +138,35 @@ func (s *Service) RequestOAuthAppVerification(ctx context.Context, owner, appID 
 
 // ReviewOAuthApp records a verification decision and who made it. A maker
 // admin can't decide on an app they own or review for (ErrOwnDecision).
-func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID, status, note string) error {
-	status, note, err := reviewDecision(status, note)
+// The decision applies to the version of the app the maker admin reviewed:
+// ErrAppChanged when the app's name, homepage, redirect URIs or scopes
+// changed since (the owner edited it and asked again), ErrNotFound when it
+// isn't waiting for review any more.
+func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID, d AppDecision) error {
+	status, note, err := reviewDecision(d.Status, d.Note)
 	if err != nil {
 		return err
 	}
 	if status != "verified" && status != "rejected" {
 		return fmt.Errorf("%w: OAuth app decision must be verified or rejected", ErrInvalid)
 	}
+	if d.Version == "" {
+		return fmt.Errorf("%w: version is required: send the version of the app you reviewed", ErrInvalid)
+	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		cur, err := lockForReview(ctx, q, appID)
+		if err != nil {
+			return err
+		}
+		if cur.VerificationStatus != "pending" {
+			return ErrNotFound
+		}
 		if err := notAMember(ctx, q, reviewer, appID); err != nil {
 			return err
+		}
+		if appVersion(cur.Name, cur.HomepageUrl, cur.RedirectUris, cur.Scopes) != d.Version {
+			return ErrAppChanged
 		}
 		app, err := q.OAuthAppSetVerification(ctx, db.OAuthAppSetVerificationParams{
 			ID: appID, Status: status, Note: note, ReviewerID: pgUUID(reviewer), ReviewedAt: now,
@@ -234,6 +282,12 @@ func (s *Service) FraudApplicationQueue(ctx context.Context) ([]FraudRequest, er
 // grants the app's fraud_review scope and replaces its Slack-ID membership.
 // A maker admin can't decide on an application they sent, for an app they
 // belong to, or naming their own Slack ID (ErrOwnDecision).
+//
+// The app is locked first (lockForReview), then the application, then the
+// roster, the package's lock order: every revocation, edit and member
+// removal locks the app before the roster too, so none of them can commit
+// between this check that the app is verified and the roster it writes,
+// nor deadlock with it.
 func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestID uuid.UUID, status, note string) error {
 	status, note, err := reviewDecision(status, note)
 	if err != nil {
@@ -244,6 +298,17 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		appID, err := q.FraudApplicationAppID(ctx, requestID)
+		if store.IsNotFound(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("reading Fraud Squad application: %w", err)
+		}
+		app, err := lockForReview(ctx, q, appID)
+		if err != nil {
+			return err
+		}
 		pending, err := q.FraudApplicationForDecision(ctx, requestID)
 		if store.IsNotFound(err) {
 			return ErrNotFound
@@ -273,16 +338,10 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 		if err != nil {
 			return fmt.Errorf("recording Fraud Squad decision: %w", err)
 		}
-		app, err := q.OAuthAppByID(ctx, r.AppID)
-		if store.IsNotFound(err) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("reading app for Fraud Squad decision: %w", err)
-		}
+		errNotVerified := fmt.Errorf("%w: verify the OAuth app before approving Fraud Squad access", ErrInvalid)
 		if status == "approved" {
 			if app.VerificationStatus != "verified" {
-				return fmt.Errorf("%w: verify the OAuth app before approving Fraud Squad access", ErrInvalid)
+				return errNotVerified
 			}
 			members, err := q.AppMembers(ctx, app.ID)
 			if err != nil {
@@ -309,8 +368,14 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 					return fmt.Errorf("adding approved Fraud Squad member: %w", err)
 				}
 			}
-			if err := q.OAuthAppGrantFraudReview(ctx, db.OAuthAppGrantFraudReviewParams{ID: app.ID, UpdatedAt: now}); err != nil {
+			granted, err := q.OAuthAppGrantFraudReview(ctx, db.OAuthAppGrantFraudReviewParams{ID: app.ID, UpdatedAt: now})
+			if err != nil {
 				return fmt.Errorf("granting Fraud Squad OAuth scope: %w", err)
+			}
+			if granted == 0 {
+				// The app's lock keeps it as checked above; this only makes
+				// sure fraud_review never goes to an app that isn't verified.
+				return errNotVerified
 			}
 		}
 		return audit(ctx, q, reviewer, "fraud_squad.review", app.ID, map[string]any{

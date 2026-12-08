@@ -76,14 +76,18 @@ export class Api {
 	readonly origin: string;
 	#csrf = '';
 	#onUnauthorized: () => void;
+	#onForbidden: () => void;
 
 	/**
 	 * @param origin the API origin (LOGBOOK_API_URL)
 	 * @param onUnauthorized called when a signed-in call gets 401 (the session ended)
+	 * @param onForbidden called when a signed-in call gets 403, which is also
+	 *   how every call of an account banned since the page loaded is refused
 	 */
-	constructor(origin: string, onUnauthorized: () => void) {
+	constructor(origin: string, onUnauthorized: () => void, onForbidden: () => void = () => {}) {
 		this.origin = origin;
 		this.#onUnauthorized = onUnauthorized;
+		this.#onForbidden = onForbidden;
 	}
 
 	/** The URL of an API path, for full-page navigations (sign-in, Hackatime link). */
@@ -138,10 +142,11 @@ export class Api {
 			Number.isFinite(retry) && retry > 0 ? retry : null
 		);
 		// A 401 means the session ended, except on the check that asks whether
-		// there is one (GET /api/v1/session answers 401 when signed out).
-		if (res.status === 401 && !keepSession && !(method === 'GET' && path === '/api/v1/session')) {
-			this.#onUnauthorized();
-		}
+		// there is one (GET /api/v1/session answers 401 when signed out). A 403
+		// may mean the account was banned meanwhile; the session check says.
+		const sessionCheck = method === 'GET' && path === '/api/v1/session';
+		if (res.status === 401 && !keepSession && !sessionCheck) this.#onUnauthorized();
+		if (res.status === 403 && !keepSession && !sessionCheck) this.#onForbidden();
 		throw err;
 	}
 
@@ -301,11 +306,12 @@ export class Api {
 
 	/**
 	 * A program member's check of whose submission this is (ADR 0023): true
-	 * when it is the account query names. A 401 doesn't end the app's
-	 * session, so the review link stays open.
+	 * when it is the account query names, false when it isn't, and null when
+	 * Logbook can't tell (a Slack ID the submitter hasn't linked). A 401
+	 * doesn't end the app's session, so the review link stays open.
 	 */
-	async checkSubmitter(token: string, query: SubmitterQuery): Promise<boolean> {
-		const r = await this.#call<{ match: boolean }>(
+	async checkSubmitter(token: string, query: SubmitterQuery): Promise<boolean | null> {
+		const r = await this.#call<{ match: boolean | null }>(
 			'POST',
 			`/api/v1/review/${encodeURIComponent(token)}/submitter-check`,
 			query,
@@ -481,14 +487,20 @@ export class Api {
 		);
 	}
 
+	/**
+	 * Verifies or rejects the version of an app the maker admin reviewed
+	 * (OAuthAppReview.version); 409 when the app changed since.
+	 */
 	decideOAuthApp(
 		id: string,
 		status: 'verified' | 'rejected',
-		note: string
+		note: string,
+		version: string
 	): Promise<{ status: string }> {
 		return this.#call('POST', `/api/v1/review/oauth-apps/${encodeURIComponent(id)}/decision`, {
 			status,
-			note
+			note,
+			version
 		});
 	}
 

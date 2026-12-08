@@ -24,19 +24,21 @@ func (w *world) checkByID(app uuid.UUID, id, body string, want int) []byte {
 		body: []byte(body)}, want)
 }
 
+// match is a check's yes or no; it fails on any other answer.
 func match(t *testing.T, b []byte) bool {
 	t.Helper()
-	m, ok := decode[map[string]bool](t, b)["match"]
-	if !ok {
-		t.Fatalf("no match in %s", b)
+	m, ok := decode[map[string]*bool](t, b)["match"]
+	if !ok || m == nil {
+		t.Fatalf("no yes or no in %s", b)
 	}
-	return m
+	return *m
 }
 
 // A program's members, on the review link, and its own client token, by
 // id, can check whether a submission is a given username's or Slack ID's,
-// and hear only yes or no. Nobody else can ask, and every check is
-// audited with what was asked.
+// and hear only yes or no, or can't tell for a Slack ID when the submitter
+// linked none. Nobody else can ask, and every check is audited with what
+// was asked.
 func TestSubmitterCheck(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -45,9 +47,19 @@ func TestSubmitterCheck(t *testing.T) {
 	w.verify(created.ID)
 	id := created.ID.String()
 
-	// Before alice links Slack, no Slack ID is hers.
-	if match(t, w.checkByToken(w.rita, token, `{"slack_id": "U0ALICE0001"}`, http.StatusOK)) {
-		t.Fatal("an account without a Slack ID matched one")
+	// Before alice links Slack, a Slack ID can't be told either way, which
+	// isn't a no: honest applicants often haven't linked it yet
+	// (r2-integrity-slack-check-false-no). Her username still answers.
+	for _, b := range [][]byte{
+		w.checkByToken(w.rita, token, `{"slack_id": "U0ALICE0001"}`, http.StatusOK),
+		w.checkByID(w.terra, id, `{"slack_id": "U0BOB000001"}`, http.StatusOK),
+	} {
+		if got := decode[map[string]any](t, b); len(got) != 1 || got["match"] != nil {
+			t.Fatalf("a Slack ID asked of an account without one = %s, want {\"match\": null}", b)
+		}
+	}
+	if !match(t, w.checkByID(w.terra, id, `{"username": "alice"}`, http.StatusOK)) {
+		t.Fatal("alice's username didn't match before she linked Slack")
 	}
 	w.exec(`UPDATE users SET slack_id = 'U0ALICE0001' WHERE id = $1`, w.alice)
 	w.exec(`UPDATE users SET slack_id = 'U0BOB000001' WHERE id = $1`, w.bob)
@@ -113,12 +125,16 @@ func TestSubmitterCheck(t *testing.T) {
 		t.Fatalf("rita has %d audited checks, want 9", checks)
 	}
 	if n := w.count(`SELECT count(*) FROM audit_log WHERE action = 'submission.submitter_check' AND actor_user_id IS NULL
-		AND subject_id = $1 AND data->>'via' = 'program token' AND data->>'program_id' = $2`, id, w.terra.String()); n != 8 {
-		t.Fatalf("%d audited checks by the program token, want 8", n)
+		AND subject_id = $1 AND data->>'via' = 'program token' AND data->>'program_id' = $2`, id, w.terra.String()); n != 10 {
+		t.Fatalf("%d audited checks by the program token, want 10", n)
 	}
 	if n := w.count(`SELECT count(*) FROM audit_log WHERE action = 'submission.submitter_check'
-		AND lower(data->>'username') = 'alice' AND (data->>'match')::boolean`); n != 6 {
-		t.Fatalf("%d audited matches for alice, want 6", n)
+		AND lower(data->>'username') = 'alice' AND (data->>'match')::boolean`); n != 7 {
+		t.Fatalf("%d audited matches for alice, want 7", n)
+	}
+	if n := w.count(`SELECT count(*) FROM audit_log WHERE action = 'submission.submitter_check'
+		AND data->'match' = 'null'::jsonb`); n != 2 {
+		t.Fatalf("%d audited can't-tell answers, want 2", n)
 	}
 }
 

@@ -206,8 +206,11 @@ type Querier interface {
 	// The user's earliest heartbeat, or NULL. Reads one row from the oldest
 	// non-empty partition via the (user_id, time) primary key.
 	FirstHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
+	// The app an application is for, read without a lock so the app can be
+	// locked before the application.
+	FraudApplicationAppID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// A pending application, locked until the transaction ends so its decision
-	// is made on what was read.
+	// is made on what was read. The caller has locked its app first.
 	FraudApplicationForDecision(ctx context.Context, id uuid.UUID) (FraudSquadApplication, error)
 	FraudApplicationForOwner(ctx context.Context, arg FraudApplicationForOwnerParams) (FraudSquadApplication, error)
 	FraudApplicationInsert(ctx context.Context, arg FraudApplicationInsertParams) (FraudSquadApplication, error)
@@ -255,6 +258,10 @@ type Querier interface {
 	// as the note, and returns their ids: the inbox holds only reports a maker
 	// admin can act on.
 	IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) ([]uuid.UUID, error)
+	// The open reports, oldest first, with what a maker admin judges one by:
+	// the submission (project, days, program, status), the plain reason a
+	// failed check gave, and the mismatched minutes its packet lists, as the
+	// review link shows them.
 	IntegrityReportsForReview(ctx context.Context) ([]IntegrityReportsForReviewRow, error)
 	LastHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
 	ListActiveAPIKeys(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
@@ -294,29 +301,44 @@ type Querier interface {
 	// A live app as one of its members sees it. No row: no such app, deleted,
 	// or the user isn't a member.
 	OAuthAppForMember(ctx context.Context, arg OAuthAppForMemberParams) (OAuthAppForMemberRow, error)
-	OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) error
+	// Adds fraud_review to a live verified app. 0 rows: deleted or not verified.
+	OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) (int64, error)
 	// Returns no row when the slug is taken (by any app, deleted ones included).
 	OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) (OauthApp, error)
-	// Locks a live app for a maker admin's revocation until the transaction
-	// ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
-	// token inserts can still check their foreign key).
+	// A live app's secret and verification, locked FOR SHARE until the
+	// transaction ends, for issuing a client-credentials token. A maker admin's
+	// decision or revocation, an owner's edit and a deletion take the app FOR
+	// NO KEY UPDATE, so each either commits first, and the issue sees the app
+	// as it is now, or waits for the issue and then revokes its token.
+	OAuthAppLockForClientToken(ctx context.Context, id uuid.UUID) (OAuthAppLockForClientTokenRow, error)
+	// Locks a live app for a maker admin's decision or revocation until the
+	// transaction ends, as ownedApp locks it for its owner's writes (FOR NO
+	// KEY UPDATE, so token inserts can still check their foreign key), with
+	// what the maker admin reviewed.
 	OAuthAppLockForReview(ctx context.Context, id uuid.UUID) (OAuthAppLockForReviewRow, error)
 	// Locks a live app owned by owner_id against other changes to it for the
 	// rest of the transaction. FOR NO KEY UPDATE, not FOR UPDATE: a token
 	// insert's foreign key check takes FOR KEY SHARE on the app, and must not
 	// wait here while it holds a grant that app deletion then waits for.
 	OAuthAppLockOwned(ctx context.Context, arg OAuthAppLockOwnedParams) (uuid.UUID, error)
+	// Queues the app for review. The note stays: after a rejection it is why,
+	// for the owner and the next maker admin.
 	OAuthAppRequestVerification(ctx context.Context, arg OAuthAppRequestVerificationParams) (OauthApp, error)
 	OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRevokeFraudReviewParams) error
+	// Takes a verified app back to rejected. It gets no user tokens until a
+	// maker admin verifies it again (rejected_at).
 	OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRevokeVerificationParams) error
 	// Changes only whether the app takes submissions. That changes nothing a
 	// maker admin verified, so the app keeps its verification and its access.
 	OAuthAppSetPublic(ctx context.Context, arg OAuthAppSetPublicParams) (OauthApp, error)
 	// Replaces a confidential app's secret. No row for public apps.
 	OAuthAppSetSecret(ctx context.Context, arg OAuthAppSetSecretParams) (OauthApp, error)
+	// A maker admin's decision. Rejecting sets rejected_at, so the app gets no
+	// user tokens until a maker admin verifies it, which clears it.
 	OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVerificationParams) (OauthApp, error)
 	// A change to what a maker admin verified (name, redirect URIs, homepage)
-	// sends the app back to unverified and takes its Fraud Squad scope away.
+	// sends the app back to unverified and takes its Fraud Squad scope away. A
+	// rejection stays (rejected_at), with its note.
 	OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) (OauthApp, error)
 	// Live apps the user owns or reviews for, newest first.
 	OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]OAuthAppsForMemberRow, error)
@@ -382,7 +404,9 @@ type Querier interface {
 	OAuthRequestsDeleteForApp(ctx context.Context, appID uuid.UUID) error
 	// The app's pending consent requests that ask for fraud_review.
 	OAuthRequestsDeleteFraudReview(ctx context.Context, appID uuid.UUID) error
-	// A usable access token: unrevoked, unexpired, of a live app. username and
+	// A usable access token: unrevoked, unexpired, of a live app. A user's
+	// token needs the user unbanned now, and a client-credentials token (no
+	// user) needs its app verified now, whatever was revoked when. username and
 	// role are null for client-credentials tokens.
 	OAuthTokenByAccess(ctx context.Context, arg OAuthTokenByAccessParams) (OAuthTokenByAccessRow, error)
 	OAuthTokenByRefreshForUpdate(ctx context.Context, refreshHash []byte) (OauthToken, error)
@@ -394,6 +418,10 @@ type Querier interface {
 	// Revokes the app's token whose access or refresh token hashes to hash.
 	// No row: unknown, another app's, or already revoked.
 	OAuthTokenRevokeByHash(ctx context.Context, arg OAuthTokenRevokeByHashParams) (OAuthTokenRevokeByHashRow, error)
+	// The user of the app's token whose access or refresh token hashes to hash
+	// (null for a client-credentials token), read without a lock so the user
+	// can be locked before the token. No row: unknown or another app's.
+	OAuthTokenUserByHash(ctx context.Context, arg OAuthTokenUserByHashParams) (pgtype.UUID, error)
 	OAuthTokensRevokeApp(ctx context.Context, arg OAuthTokensRevokeAppParams) (int64, error)
 	OAuthTokensRevokeFamily(ctx context.Context, arg OAuthTokensRevokeFamilyParams) (int64, error)
 	// The app's live tokens that carry fraud_review.
@@ -605,7 +633,10 @@ type Querier interface {
 	SubmissionGet(ctx context.Context, id uuid.UUID) (Submission, error)
 	SubmissionInsert(ctx context.Context, arg SubmissionInsertParams) error
 	// One report per submission. A newer packet version reopens a dismissed
-	// report; checking the same packet never creates repeat inbox noise.
+	// report; checking the same packet never creates repeat inbox noise. A
+	// report about an account that is banned already is stored closed
+	// (ban_applied): the inbox holds only reports a maker admin can act on.
+	// The caller read banned under the account's lock (SubmissionSubmitterBanned).
 	SubmissionIntegrityReportCreate(ctx context.Context, arg SubmissionIntegrityReportCreateParams) error
 	// The newest decision of each submission, with the decider's username
 	// ("" once their account is gone).
@@ -667,7 +698,8 @@ type Querier interface {
 	SubmissionSetResults(ctx context.Context, arg SubmissionSetResultsParams) error
 	// Whether a submitter has a Logbook ban, read with the account's row
 	// locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
-	// waits for a decision being recorded, or the decision sees the ban.
+	// waits for a decision or an integrity report being recorded, or the
+	// decision or report sees the ban.
 	SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error)
 	// The submitter's username and linked Slack ID ('' when none), for a
 	// program's submitter check (ADR 0023). Never served to reviewers.
@@ -675,6 +707,9 @@ type Querier interface {
 	// One of the user's devices, revoked or not.
 	SubmissionUserDevice(ctx context.Context, arg SubmissionUserDeviceParams) (SubmissionUserDeviceRow, error)
 	SubmissionWithdraw(ctx context.Context, arg SubmissionWithdrawParams) error
+	// The submissions with these ids, for the review links of the maker Admin
+	// panel's integrity inbox.
+	SubmissionsByIDs(ctx context.Context, ids []uuid.UUID) ([]Submission, error)
 	// The submissions addressed to an app, newest first. A null status or
 	// decision is no filter; decision 'none' matches submissions without one.
 	SubmissionsOfProgram(ctx context.Context, arg SubmissionsOfProgramParams) ([]Submission, error)
@@ -716,6 +751,12 @@ type Querier interface {
 	// a lock; the account is then locked by id (UserLockForBan) before anything
 	// else is, its reports included.
 	UserIDByUsername(ctx context.Context, username string) (uuid.UUID, error)
+	// Locks an account against a ban until the transaction ends, for a
+	// revocation that then locks the account's API keys, grants, codes or
+	// tokens and names the account in an audit row. FOR KEY SHARE, the lock
+	// that row's foreign key takes anyway, conflicts only with FOR UPDATE: a
+	// ban, which locks the account before those rows, commits first or waits.
+	UserLockAgainstBan(ctx context.Context, id uuid.UUID) error
 	// An account's ban state, locked until the transaction ends. A ban and an
 	// unban take it first, before the account's keys, grants, codes, tokens or
 	// reports; a decision on the account's submission (SubmissionSubmitterBanned)

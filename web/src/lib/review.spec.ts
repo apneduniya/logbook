@@ -478,6 +478,13 @@ describe('submitterAnswer', () => {
 			'No. The account with Slack ID U0123ABCD45 didn’t make this submission.'
 		);
 	});
+
+	it('says can’t tell, not no, when the submitter hasn’t linked a Slack ID', () => {
+		const answer = submitterAnswer({ slack_id: 'U0123ABCD45' }, null);
+		expect(answer).toMatch(/^Can’t tell\./);
+		expect(answer).toMatch(/check its Logbook username instead/);
+		expect(answer).not.toMatch(/didn’t make/);
+	});
 });
 
 describe('submitterCheckError', () => {

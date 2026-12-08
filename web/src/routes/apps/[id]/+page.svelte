@@ -155,6 +155,11 @@
 					{#if a.verification_status === 'pending'}Awaiting review{:else if a.verification_status === 'unverified'}Not
 						requested{:else}{a.verification_status}{/if}{#if a.verification_note}
 						· {a.verification_note}{/if}
+					{#if a.rejected_at && a.verification_status !== 'verified'}
+						<span class="hint block">
+							A maker admin rejected this app, so nobody can sign in with it until one verifies it.
+						</span>
+					{/if}
 				</dd>
 			</dl>
 			{#if owner}

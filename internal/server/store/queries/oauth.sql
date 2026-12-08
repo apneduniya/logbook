@@ -46,7 +46,7 @@ ORDER BY a.created_at DESC, a.id;
 -- queue ('pending') or the apps whose verification can be revoked
 -- ('verified'), with their Fraud Squad roster.
 SELECT a.id, a.name, a.slug, a.homepage_url, a.redirect_uris, a.scopes,
-       a.created_at, a.verification_status, a.verification_note,
+       a.created_at, a.verification_status, a.verification_note, a.rejected_at,
        u.username AS owner_username, u.email AS owner_email,
        coalesce((SELECT array_agg(f.slack_id ORDER BY f.slack_id) FROM fraud_squad_members f WHERE f.app_id = a.id),
                 '{}')::text[] AS fraud_slack_ids
@@ -56,43 +56,62 @@ WHERE a.deleted_at IS NULL AND a.verification_status = sqlc.arg(status)
 ORDER BY a.created_at, a.id;
 
 -- name: OAuthAppLockForReview :one
--- Locks a live app for a maker admin's revocation until the transaction
--- ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
--- token inserts can still check their foreign key).
-SELECT id, verification_status, scopes FROM oauth_apps
+-- Locks a live app for a maker admin's decision or revocation until the
+-- transaction ends, as ownedApp locks it for its owner's writes (FOR NO
+-- KEY UPDATE, so token inserts can still check their foreign key), with
+-- what the maker admin reviewed.
+SELECT id, name, homepage_url, redirect_uris, scopes, verification_status FROM oauth_apps
 WHERE id = $1 AND deleted_at IS NULL
 FOR NO KEY UPDATE;
 
+-- name: OAuthAppLockForClientToken :one
+-- A live app's secret and verification, locked FOR SHARE until the
+-- transaction ends, for issuing a client-credentials token. A maker admin's
+-- decision or revocation, an owner's edit and a deletion take the app FOR
+-- NO KEY UPDATE, so each either commits first, and the issue sees the app
+-- as it is now, or waits for the issue and then revokes its token.
+SELECT secret_hash, verification_status FROM oauth_apps
+WHERE id = $1 AND deleted_at IS NULL
+FOR SHARE;
+
 -- name: OAuthAppRevokeVerification :exec
+-- Takes a verified app back to rejected. It gets no user tokens until a
+-- maker admin verifies it again (rejected_at).
 UPDATE oauth_apps
 SET verification_status = 'rejected', verification_note = sqlc.arg(note),
-    verified_by = sqlc.narg(reviewer_id), verified_at = NULL,
+    verified_by = sqlc.narg(reviewer_id), verified_at = NULL, rejected_at = sqlc.arg(revoked_at)::timestamptz,
     scopes = array_remove(scopes, 'fraud_review'), updated_at = sqlc.arg(revoked_at)::timestamptz
 WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: OAuthAppSetVerification :one
+-- A maker admin's decision. Rejecting sets rejected_at, so the app gets no
+-- user tokens until a maker admin verifies it, which clears it.
 UPDATE oauth_apps
 SET verification_status = sqlc.arg(status), verification_note = sqlc.arg(note),
     verified_by = sqlc.narg(reviewer_id),
     verified_at = CASE WHEN sqlc.arg(status) = 'verified' THEN sqlc.arg(reviewed_at)::timestamptz ELSE NULL END,
+    rejected_at = CASE WHEN sqlc.arg(status) = 'rejected' THEN sqlc.arg(reviewed_at)::timestamptz ELSE NULL END,
     updated_at = sqlc.arg(reviewed_at)::timestamptz
 WHERE id = sqlc.arg(id) AND deleted_at IS NULL AND verification_status = 'pending'
 RETURNING *;
 
 -- name: OAuthAppRequestVerification :one
+-- Queues the app for review. The note stays: after a rejection it is why,
+-- for the owner and the next maker admin.
 UPDATE oauth_apps
-SET verification_status = 'pending', verification_note = '', verified_by = NULL,
+SET verification_status = 'pending', verified_by = NULL,
     verified_at = NULL, updated_at = sqlc.arg(requested_at)::timestamptz
 WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
   AND verification_status IN ('unverified', 'rejected')
 RETURNING *;
 
--- name: OAuthAppGrantFraudReview :exec
+-- name: OAuthAppGrantFraudReview :execrows
+-- Adds fraud_review to a live verified app. 0 rows: deleted or not verified.
 UPDATE oauth_apps
 SET scopes = CASE WHEN scopes @> ARRAY['fraud_review']::text[] THEN scopes
                   ELSE array_append(scopes, 'fraud_review') END,
     updated_at = sqlc.arg(updated_at)::timestamptz
-WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL AND verification_status = 'verified';
 
 -- name: OAuthAppRevokeFraudReview :exec
 UPDATE oauth_apps
@@ -121,9 +140,14 @@ JOIN app_members m ON m.app_id = a.id AND m.user_id = sqlc.arg(user_id) AND m.ro
 WHERE f.app_id = sqlc.arg(app_id) AND a.deleted_at IS NULL
 ORDER BY f.created_at DESC LIMIT 1;
 
+-- name: FraudApplicationAppID :one
+-- The app an application is for, read without a lock so the app can be
+-- locked before the application.
+SELECT app_id FROM fraud_squad_applications WHERE id = $1;
+
 -- name: FraudApplicationForDecision :one
 -- A pending application, locked until the transaction ends so its decision
--- is made on what was read.
+-- is made on what was read. The caller has locked its app first.
 SELECT * FROM fraud_squad_applications WHERE id = $1 AND status = 'pending' FOR UPDATE;
 
 -- name: FraudApplicationSetDecision :one
@@ -184,12 +208,14 @@ FOR NO KEY UPDATE;
 
 -- name: OAuthAppUpdate :one
 -- A change to what a maker admin verified (name, redirect URIs, homepage)
--- sends the app back to unverified and takes its Fraud Squad scope away.
+-- sends the app back to unverified and takes its Fraud Squad scope away. A
+-- rejection stays (rejected_at), with its note.
 UPDATE oauth_apps
 SET name = sqlc.arg(name), redirect_uris = sqlc.arg(redirect_uris)::text[],
     homepage_url = sqlc.arg(homepage_url), public = sqlc.arg(public),
     scopes = array_remove(scopes, 'fraud_review'),
-    verification_status = 'unverified', verification_note = '', verified_by = NULL, verified_at = NULL,
+    verification_status = 'unverified', verified_by = NULL, verified_at = NULL,
+    verification_note = CASE WHEN rejected_at IS NULL THEN '' ELSE verification_note END,
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 RETURNING *;
@@ -378,7 +404,9 @@ VALUES (sqlc.arg(access_hash), sqlc.narg(refresh_hash), sqlc.arg(app_id), sqlc.n
 RETURNING id;
 
 -- name: OAuthTokenByAccess :one
--- A usable access token: unrevoked, unexpired, of a live app. username and
+-- A usable access token: unrevoked, unexpired, of a live app. A user's
+-- token needs the user unbanned now, and a client-credentials token (no
+-- user) needs its app verified now, whatever was revoked when. username and
 -- role are null for client-credentials tokens.
 SELECT t.id, t.app_id, t.user_id, t.scopes, u.username, u.role
 FROM oauth_tokens t
@@ -386,7 +414,8 @@ JOIN oauth_apps a ON a.id = t.app_id AND a.deleted_at IS NULL
 LEFT JOIN users u ON u.id = t.user_id
 WHERE t.access_hash = sqlc.arg(access_hash) AND t.revoked_at IS NULL
   AND t.expires_at > sqlc.arg(now)::timestamptz
-  AND (t.user_id IS NULL OR u.banned_at IS NULL);
+  AND (t.user_id IS NULL OR u.banned_at IS NULL)
+  AND (t.user_id IS NOT NULL OR a.verification_status = 'verified');
 
 -- name: OAuthGrantsRevokeUser :execrows
 -- Every grant the user gave, for a ban: after an unban the user consents
@@ -403,11 +432,21 @@ UPDATE oauth_codes SET used_at = sqlc.arg(used_at)::timestamptz
 WHERE user_id = sqlc.arg(user_id) AND used_at IS NULL;
 
 -- name: IntegrityReportsForReview :many
+-- The open reports, oldest first, with what a maker admin judges one by:
+-- the submission (project, days, program, status), the plain reason a
+-- failed check gave, and the mismatched minutes its packet lists, as the
+-- review link shows them.
 SELECT r.id, r.submission_id, r.user_id, r.mismatch_minutes, r.finding, r.created_at,
-       s.project, u.username::text AS username, u.slack_id
+       s.project, to_char(s.from_day, 'YYYY-MM-DD') AS from_day, to_char(s.to_day, 'YYYY-MM-DD') AS to_day,
+       s.status AS submission_status, s.error AS failure,
+       (CASE WHEN jsonb_typeof(s.packet->'mismatches') = 'array' THEN s.packet->'mismatches'
+             ELSE '[]'::jsonb END)::jsonb AS mismatches,
+       coalesce(a.name, '')::text AS program,
+       u.username::text AS username, u.slack_id
 FROM integrity_reports r
 JOIN submissions s ON s.id = r.submission_id
 JOIN users u ON u.id = r.user_id
+LEFT JOIN oauth_apps a ON a.id = s.program_app_id
 WHERE r.status = 'open'
 ORDER BY r.created_at, r.id;
 
@@ -437,6 +476,13 @@ SELECT * FROM oauth_tokens WHERE refresh_hash = $1 FOR UPDATE;
 -- name: OAuthTokenRevoke :exec
 UPDATE oauth_tokens SET revoked_at = sqlc.arg(revoked_at)::timestamptz
 WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
+
+-- name: OAuthTokenUserByHash :one
+-- The user of the app's token whose access or refresh token hashes to hash
+-- (null for a client-credentials token), read without a lock so the user
+-- can be locked before the token. No row: unknown or another app's.
+SELECT user_id FROM oauth_tokens
+WHERE app_id = sqlc.arg(app_id) AND (access_hash = sqlc.arg(hash) OR refresh_hash = sqlc.arg(hash));
 
 -- name: OAuthTokenRevokeByHash :one
 -- Revokes the app's token whose access or refresh token hashes to hash.

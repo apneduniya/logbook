@@ -6,7 +6,8 @@
   input, only while saving. A failed save keeps what was typed.
 
   Props:
-  - mode: 'create' (generated program ID and client type too) or 'edit'.
+  - mode: 'create' (program ID and client type too) or 'edit'. The program
+    ID follows the name until it is edited, and again once it is cleared.
   - initial: the starting values (#lib/apps.ts emptyForm() or formOf(app)).
   - submit: the button's word ("Register app", "Save changes").
   - run: called with the checked form; throw to show a message (appError).
@@ -39,7 +40,9 @@
 	// A copy the form edits; the caller's value is only the starting point.
 	// svelte-ignore state_referenced_locally
 	let f = $state<AppForm>(structuredClone($state.snapshot(initial)));
-	// Program IDs are generated from the name and cannot be edited here.
+	// The program ID follows the name until the owner types their own.
+	// svelte-ignore state_referenced_locally
+	let slugEdited = $state(initial.slug !== '' && initial.slug !== slugify(initial.name));
 	let tried = $state(false);
 	let left = $state<Record<string, boolean>>({});
 	let busy = $state(false);
@@ -49,16 +52,22 @@
 
 	const errors = $derived(checkAppForm(f, mode));
 	const show = (key: string) => tried || !!left[key];
-	const nameErr = $derived(show('name') ? (errors.name ?? errors.slug) : undefined);
+	const nameErr = $derived(show('name') ? errors.name : undefined);
 	const slugErr = $derived(slugServer ?? (show('slug') ? errors.slug : undefined));
 	const homeErr = $derived(show('home') ? errors.homepage : undefined);
 	const listErr = $derived(tried ? errors.redirectList : undefined);
 
 	function onName() {
-		if (mode === 'create') {
+		if (mode === 'create' && !slugEdited) {
 			f.slug = slugify(f.name);
 			slugServer = null;
 		}
+	}
+
+	function onSlug() {
+		// Cleared, it follows the name again from the name's next change.
+		slugEdited = f.slug !== '';
+		slugServer = null;
 	}
 
 	async function addRedirect() {
@@ -100,8 +109,10 @@
 			const text = appError(err);
 			if (err instanceof ApiError && err.message === 'slug is taken' && mode === 'create') {
 				slugServer =
-					'This name creates a program ID that is already in use. Choose a different name.';
-				message = 'Choose a different app name.';
+					'Another app has this program ID, or had it before it was deleted. Choose another.';
+				message = 'Choose a different program ID.';
+				await tick();
+				form?.querySelector<HTMLInputElement>(`#${id}-slug`)?.focus();
 			} else {
 				message = text;
 			}
@@ -135,11 +146,27 @@
 
 	{#if mode === 'create'}
 		<div class="row">
-			<span>Program ID</span>
-			<span class="hint" class:err={slugErr}>
-				{slugErr ??
-					'Generated from the app name. This ID is used when participants submit hours and can’t be changed later.'}
-			</span>
+			<label for="{id}-slug">Program ID</label>
+			<div class="grid gap-1.5">
+				<input
+					id="{id}-slug"
+					class="field mono"
+					maxlength="40"
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					bind:value={f.slug}
+					oninput={onSlug}
+					onblur={() => (left.slug = true)}
+					aria-invalid={!!slugErr}
+					aria-describedby="{id}-slug-h"
+					placeholder="stardance"
+				/>
+				<span id="{id}-slug-h" class="hint" class:err={slugErr}>
+					{slugErr ??
+						'Made from the name until you change it: 2 to 40 lowercase letters, digits and dashes. People use it to submit hours, and it can’t change later.'}
+				</span>
+			</div>
 		</div>
 	{/if}
 

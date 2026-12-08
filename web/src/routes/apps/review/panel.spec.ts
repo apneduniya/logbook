@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
 	accountName,
+	APP_CHANGED,
 	appAsk,
 	banAsk,
 	findingSummary,
 	fraudAsk,
 	hasFraudAccess,
+	rejectedBefore,
+	reportSubmission,
 	revokeFraudAsk,
 	revokeVerificationAsk,
 	unbanAsk
@@ -25,6 +28,26 @@ describe('findingSummary', () => {
 		expect(findingSummary({ finding: 'signed_evidence_mismatch', mismatch_minutes: 0 })).toBe(
 			'The evidence sent didn’t match the device’s signed records'
 		);
+	});
+});
+
+describe('reportSubmission', () => {
+	it('says the days, the program and what became of the submission', () => {
+		const line = reportSubmission({
+			from: '2026-11-18',
+			to: '2026-11-20',
+			program: 'Terra',
+			submission_status: 'failed'
+		});
+		expect(line).toMatch(/, UTC days · sent to Terra · failed its check$/);
+		expect(
+			reportSubmission({
+				from: '2026-11-18',
+				to: '2026-11-18',
+				program: '',
+				submission_status: 'withdrawn'
+			})
+		).toMatch(/sent to no program · withdrawn by the submitter$/);
 	});
 });
 
@@ -52,6 +75,20 @@ describe('confirmations', () => {
 	it('says what verifying and rejecting an app do', () => {
 		expect(appAsk('Stardance', 'verified')).toMatch(/^Verify Stardance\? It can then ask/);
 		expect(appAsk('Stardance', 'rejected')).toMatch(/^Reject Stardance\? Every grant and token/);
+	});
+
+	it('says when and why a pending app was rejected before', () => {
+		expect(rejectedBefore('12/8/2026', 'Impersonates Stardance')).toBe(
+			'Rejected 12/8/2026: Impersonates Stardance. Nobody can sign in with it until it is verified.'
+		);
+		expect(rejectedBefore('12/8/2026', '')).toBe(
+			'Rejected 12/8/2026. Nobody can sign in with it until it is verified.'
+		);
+	});
+
+	it('sends the maker admin back to an app that changed under them', () => {
+		expect(APP_CHANGED).toMatch(/changed this app after the panel loaded it/);
+		expect(APP_CHANGED).toMatch(/review them again\.$/);
 	});
 
 	it('counts the people a Fraud Squad approval lets in', () => {

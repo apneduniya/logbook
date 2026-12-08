@@ -28,6 +28,9 @@ type HandlerOptions struct {
 	// AdminPanelSlackIDs may verify OAuth apps and decide separate Fraud
 	// Squad applications.
 	AdminPanelSlackIDs []string
+	// ReviewLinks gives the integrity inbox its review links; nil leaves
+	// them out.
+	ReviewLinks ReviewLinks
 	// Now is the rate limiters' clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -42,6 +45,7 @@ type Handler struct {
 	clientLimiter   *httpapi.RateLimiter
 	trustProxy      bool
 	adminPanelIDs   map[string]struct{}
+	reviewLinks     ReviewLinks
 }
 
 // NewHandler returns a Handler. requireSession must authenticate a browser
@@ -63,6 +67,7 @@ func NewHandler(svc *Service, requireSession, optionalSession, publicLimit httpa
 		clientLimiter:  perMinute(tokenBurst),
 		trustProxy:     opts.TrustProxy,
 		adminPanelIDs:  adminPanelIDSet(opts.AdminPanelSlackIDs),
+		reviewLinks:    opts.ReviewLinks,
 	}
 }
 
@@ -487,11 +492,13 @@ func mapError(err error) error {
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrUserNotBanned.Error())
 	case errors.Is(err, ErrNotVerified):
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrNotVerified.Error())
+	case errors.Is(err, ErrAppChanged):
+		return httpapi.Errorf(http.StatusConflict, err, "the app changed since you loaded it; review it again")
 	case errors.Is(err, ErrNoFraudAccess):
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrNoFraudAccess.Error())
 	case errors.Is(err, ErrOwnDecision):
 		return httpapi.Errorf(http.StatusForbidden, err,
-			"another maker admin must decide: this app, application or roster involves you")
+			"another maker admin must decide: this app, application, roster or report involves you")
 	case errors.Is(err, ErrCannotBanAdmin):
 		return httpapi.Errorf(http.StatusForbidden, err, "%s", ErrCannotBanAdmin.Error())
 	}

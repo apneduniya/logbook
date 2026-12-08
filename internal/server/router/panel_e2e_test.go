@@ -25,8 +25,12 @@ func TestMakerAdminsCantDecideForThemselves(t *testing.T) {
 	s := newServer(t)
 	maker, other := s.maker(), s.secondMaker("grace")
 	decide := func(who *browser, what, id, status string) int {
+		body := `{"status": "` + status + `"}`
+		if what == "oauth-apps" {
+			body = `{"status": "` + status + `", "version": "` + s.appVersion(id) + `"}`
+		}
 		return s.do(request{method: http.MethodPost, target: "/api/v1/review/" + what + "/" + id + "/decision",
-			browser: who, body: `{"status": "` + status + `"}`}).Code
+			browser: who, body: body}).Code
 	}
 
 	// The maker's own app, then an app the maker reviews for.
@@ -105,7 +109,7 @@ func TestOnlyVerifiedAppsArePrograms(t *testing.T) {
 
 	s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps/" + a.ID + "/verification-request", browser: owner}, http.StatusAccepted)
 	s.expect(request{method: http.MethodPost, target: "/api/v1/review/oauth-apps/" + a.ID + "/decision", browser: s.maker(),
-		body: `{"status": "verified"}`}, http.StatusOK)
+		body: `{"status": "verified", "version": "` + s.appVersion(a.ID) + `"}`}, http.StatusOK)
 	if !isProgram() {
 		t.Fatal("a verified public app isn't a program")
 	}
@@ -204,4 +208,37 @@ func TestAdminPanelIsForMakerAdminsOnly(t *testing.T) {
 	if got["verification_status"] != "verified" {
 		t.Fatalf("app after refused calls = %v", got)
 	}
+}
+
+// The maker admin loads the panel and reviews an app; before they click
+// Verify, the owner swaps its name, redirect URIs and homepage and asks
+// again. The decision names the version reviewed, so it is refused and the
+// app waits with what it says now, until a maker admin decides on that
+// (r2-oauth-1).
+func TestMakerAdminDecidesTheAppTheyReviewed(t *testing.T) {
+	s := newServer(t)
+	owner := s.signIn("fiona")
+	a := s.registerUnverifiedApp(owner, "terra")
+	askAgain := request{method: http.MethodPost, target: "/api/v1/me/apps/" + a.ID + "/verification-request", browser: owner}
+	s.expect(askAgain, http.StatusAccepted)
+	reviewed := s.appVersion(a.ID)
+
+	s.expect(request{method: http.MethodPatch, target: "/api/v1/me/apps/" + a.ID, browser: owner,
+		body: `{"name": "Stardance (official)", "redirect_uris": ["https://evil.test/cb"], "homepage_url": "https://evil.test"}`}, http.StatusOK)
+	s.expect(askAgain, http.StatusAccepted)
+	decision := request{method: http.MethodPost, target: "/api/v1/review/oauth-apps/" + a.ID + "/decision", browser: s.maker(),
+		body: `{"status": "verified", "version": "` + reviewed + `"}`}
+	s.expect(decision, http.StatusConflict)
+	got := decode[map[string]any](t, s.expect(request{target: "/api/v1/me/apps/" + a.ID, browser: owner}, http.StatusOK))
+	if got["verification_status"] != "pending" {
+		t.Fatalf("after the refused decision the app is %v, want pending", got["verification_status"])
+	}
+
+	// Reloaded, the panel shows the new details under a new version.
+	now := s.appVersion(a.ID)
+	if now == reviewed {
+		t.Fatal("the version didn't change with the redirect URIs")
+	}
+	decision.body = `{"status": "rejected", "note": "Impersonates Stardance", "version": "` + now + `"}`
+	s.expect(decision, http.StatusOK)
 }

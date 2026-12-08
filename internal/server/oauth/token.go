@@ -110,7 +110,7 @@ func (s *Service) Token(ctx context.Context, c Client, req TokenRequest) (TokenR
 	case "refresh_token":
 		return s.refresh(ctx, app, req)
 	case "client_credentials":
-		return s.clientCredentials(ctx, app, req)
+		return s.clientCredentials(ctx, c, app, req)
 	case "":
 		return TokenResponse{}, tokenErr("invalid_request", "grant_type is required")
 	}
@@ -373,15 +373,26 @@ func lockGrant(ctx context.Context, q *db.Queries, user, appID uuid.UUID) (db.Oa
 	return g, g.RevokedAt == nil, nil
 }
 
+// errClientNotVerified refuses client credentials to an app that isn't
+// verified: an unverified or rejected app isn't a program.
+var errClientNotVerified = tokenErr("unauthorized_client", "a maker admin must verify the app before it can use client_credentials")
+
 // clientCredentials issues the app a token for its own API calls (RFC 6749
 // §4.4). Only confidential apps a maker admin verified, and only the
-// submissions scope: an unverified or rejected app isn't a program.
-func (s *Service) clientCredentials(ctx context.Context, app db.OAuthAppByIDRow, req TokenRequest) (TokenResponse, error) {
+// submissions scope.
+//
+// c was checked against app as read before; the token is issued only after
+// the app is read again under its lock (OAuthAppLockForClientToken) and is
+// still live, verified and has the same secret. A rejection, a revocation
+// of its verification, an edit or a deletion that commits meanwhile is
+// therefore seen, and one that starts meanwhile waits for the token and
+// revokes it with the rest.
+func (s *Service) clientCredentials(ctx context.Context, c Client, app db.OAuthAppByIDRow, req TokenRequest) (TokenResponse, error) {
 	if app.SecretHash == nil {
 		return TokenResponse{}, tokenErr("unauthorized_client", "public clients can't use client_credentials")
 	}
 	if app.VerificationStatus != "verified" {
-		return TokenResponse{}, tokenErr("unauthorized_client", "a maker admin must verify the app before it can use client_credentials")
+		return TokenResponse{}, errClientNotVerified
 	}
 	scopes, ok := parseScopes(req.Scope, []string{ScopeSubmissions}, ScopeSubmissions)
 	if !ok {
@@ -389,11 +400,35 @@ func (s *Service) clientCredentials(ctx context.Context, app db.OAuthAppByIDRow,
 	}
 	access := newSecret(accessPrefix)
 	now := s.now()
-	if _, err := s.st.OAuthTokenInsert(ctx, db.OAuthTokenInsertParams{
-		AccessHash: hash(access), AppID: app.ID, Scopes: scopes, FamilyID: uuid.New(),
-		CreatedAt: now, ExpiresAt: now.Add(ClientTokenTTL),
-	}); err != nil {
-		return TokenResponse{}, fmt.Errorf("storing token: %w", err)
+	var failure *TokenError
+	err := s.st.InTx(ctx, func(q *db.Queries) error {
+		cur, err := q.OAuthAppLockForClientToken(ctx, app.ID)
+		switch {
+		case store.IsNotFound(err):
+			failure = errInvalidClient // deleted since it was read
+			return nil
+		case err != nil:
+			return fmt.Errorf("locking app: %w", err)
+		case cur.SecretHash == nil || subtle.ConstantTimeCompare(hash(c.Secret), cur.SecretHash) != 1:
+			failure = errInvalidClient // the secret was rotated since
+			return nil
+		case cur.VerificationStatus != "verified":
+			failure = errClientNotVerified
+			return nil
+		}
+		if _, err := q.OAuthTokenInsert(ctx, db.OAuthTokenInsertParams{
+			AccessHash: hash(access), AppID: app.ID, Scopes: scopes, FamilyID: uuid.New(),
+			CreatedAt: now, ExpiresAt: now.Add(ClientTokenTTL),
+		}); err != nil {
+			return fmt.Errorf("storing token: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return TokenResponse{}, err
+	}
+	if failure != nil {
+		return TokenResponse{}, failure
 	}
 	return TokenResponse{
 		AccessToken: access, TokenType: "Bearer", ExpiresIn: int64(ClientTokenTTL / time.Second),
@@ -450,6 +485,20 @@ func (s *Service) Revoke(ctx context.Context, c Client, token string) error {
 		return nil
 	}
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		// The token's user is locked before the token, as a ban locks them
+		// before their tokens (the package's lock order).
+		user, err := q.OAuthTokenUserByHash(ctx, db.OAuthTokenUserByHashParams{AppID: app.ID, Hash: hash(token)})
+		if store.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading token: %w", err)
+		}
+		if user.Valid {
+			if err := lockAccount(ctx, q, user.Bytes); err != nil {
+				return err
+			}
+		}
 		row, err := q.OAuthTokenRevokeByHash(ctx, db.OAuthTokenRevokeByHashParams{
 			RevokedAt: s.now(), AppID: app.ID, Hash: hash(token),
 		})

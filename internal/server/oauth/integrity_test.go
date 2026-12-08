@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -29,13 +30,29 @@ type panel struct {
 	// admin has the admin role; panelist has makerSlackID; alice, bob and
 	// carol are ordinary accounts, alice and bob with Slack IDs.
 	admin, panelist, alice, bob, carol uuid.UUID
+	// links are the review links the integrity inbox shows, by submission.
+	links links
+}
+
+// links stands in for the submissions service's review links.
+type links map[uuid.UUID]string
+
+func (l links) ReviewLinks(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	for _, id := range ids {
+		if u, ok := l[id]; ok {
+			out[id] = u
+		}
+	}
+	return out, nil
 }
 
 func newPanel(t *testing.T) *panel {
 	t.Helper()
-	p := &panel{env: newEnv(t), mux: http.NewServeMux()}
-	oauth.NewHandler(p.svc, p.session, optionalSession, httpapitest.NoLimit,
-		oauth.HandlerOptions{Now: p.clock.Now, AdminPanelSlackIDs: []string{makerSlackID}}).Register(p.mux)
+	p := &panel{env: newEnv(t), mux: http.NewServeMux(), links: links{}}
+	oauth.NewHandler(p.svc, p.session, optionalSession, httpapitest.NoLimit, oauth.HandlerOptions{
+		Now: p.clock.Now, AdminPanelSlackIDs: []string{makerSlackID}, ReviewLinks: p.links,
+	}).Register(p.mux)
 	p.admin, p.panelist = p.user("root"), p.user("panelist")
 	p.alice, p.bob, p.carol = p.user("alice"), p.user("bob"), p.user("carol")
 	p.exec(`UPDATE users SET role = 'admin' WHERE id = $1`, p.admin)
@@ -359,5 +376,98 @@ func TestDismissReport(t *testing.T) {
 	p.expect(http.MethodPost, target, p.panelist, `{"note": "again"}`, http.StatusNotFound)
 	if a := seedtest.Audit(t, p.st, p.panelist); len(a) != 1 || a[0].Action != "integrity_report.dismiss" || a[0].SubjectID != p.bob.String() {
 		t.Fatalf("audit = %+v", a)
+	}
+}
+
+// A report about a maker admin's own account is the one signal the other
+// maker admins get about it, so its subject can't dismiss it: another maker
+// admin decides, as for apps and Fraud Squad applications
+// (r2-integrity-self-dismiss).
+func TestMakerAdminCantDismissTheirOwnReport(t *testing.T) {
+	t.Parallel()
+	p := newPanel(t)
+	for _, tc := range []struct {
+		name          string
+		subject, peer uuid.UUID
+	}{
+		{"a configured maker admin", p.panelist, p.admin},
+		{"an account with the admin role", p.admin, p.panelist},
+	} {
+		report := p.report(tc.subject, "signed_evidence_mismatch")
+		target := "/api/v1/review/integrity-reports/" + report.String() + "/dismiss"
+		p.expect(http.MethodPost, target, tc.subject, `{"note": "False positive"}`, http.StatusForbidden)
+		if s := p.reportStatus(report); s != "open" {
+			t.Fatalf("%s: their own dismissal left the report %s", tc.name, s)
+		}
+		p.expect(http.MethodPost, target, tc.peer, `{"note": "Checked: a corrupt disk"}`, http.StatusOK)
+		if s := p.reportStatus(report); s != "dismissed" {
+			t.Fatalf("%s: another maker admin's dismissal left the report %s", tc.name, s)
+		}
+	}
+	if a := seedtest.Audit(t, p.st, p.panelist); len(a) != 1 || a[0].SubjectID != p.admin.String() {
+		t.Fatalf("panelist's audit = %+v, want only the dismissal about the admin", a)
+	}
+}
+
+// submission stores a submission of user's with this status, failure
+// reason and packet, as the re-check leaves it, and returns its id.
+func (e *env) submission(user uuid.UUID, status, failure, packet string) uuid.UUID {
+	e.t.Helper()
+	hash := make([]byte, 32)
+	_, _ = rand.Read(hash)
+	var id uuid.UUID
+	if err := e.st.Pool.QueryRow(context.Background(), `INSERT INTO submissions
+		(user_id, project, from_day, to_day, status, error, packet, token_hash, token_enc, created_at)
+		VALUES ($1, 'terra-bot', '2026-11-18', '2026-11-20', $2, $3, $4::jsonb, $5, '\x00', now()) RETURNING id`,
+		user, status, failure, packet, hash).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// reportOn opens an integrity report about submission sub of user's.
+func (e *env) reportOn(user, sub uuid.UUID, finding string, minutes int) uuid.UUID {
+	e.t.Helper()
+	var id uuid.UUID
+	if err := e.st.Pool.QueryRow(context.Background(), `INSERT INTO integrity_reports
+		(submission_id, user_id, parts_version, mismatch_minutes, finding, created_at)
+		VALUES ($1, $2, 1, $3, $4, now()) RETURNING id`, sub, user, minutes, finding).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// The inbox shows each report with the evidence behind it, so a maker admin
+// can judge it before banning: the submission, the minutes that came out
+// differently (what the device said and what the server got), the reason a
+// failed check gave, and the review link (r2-integrity-panel-no-evidence).
+func TestIntegrityInboxShowsTheEvidence(t *testing.T) {
+	t.Parallel()
+	p := newPanel(t)
+	ready := p.submission(p.carol, "ready", "", `{"mismatches": [
+		{"minute": "2026-11-19T09:15:00Z", "device": {"label": "you", "credited": 60, "cuts": []},
+		 "server": {"label": "idle", "credited": 0, "cuts": ["idle"]}}]}`)
+	failed := p.submission(p.bob, "failed", `The evidence from "laptop" doesn't match its signed records.`, "null")
+	p.links[ready] = "https://web.test/r/AbCdEfGhIjKlMnOpQrStUv"
+	p.reportOn(p.carol, ready, "minute_mismatch", 1)
+	p.reportOn(p.bob, failed, "signed_evidence_mismatch", 0)
+
+	reports := decode[map[string][]oauth.IntegrityReport](t, p.expect(http.MethodGet, "/api/v1/review/integrity-reports", p.panelist, "", http.StatusOK))["reports"]
+	if len(reports) != 2 {
+		t.Fatalf("reports = %+v", reports)
+	}
+	mismatch, signed := reports[0], reports[1]
+	if mismatch.SubmissionID != ready || mismatch.From != "2026-11-18" || mismatch.To != "2026-11-20" ||
+		mismatch.SubmissionStatus != "ready" || mismatch.Failure != "" || len(mismatch.Mismatches) != 1 ||
+		mismatch.ReviewURL == nil || *mismatch.ReviewURL != p.links[ready] {
+		t.Fatalf("minute_mismatch report = %+v", mismatch)
+	}
+	if m := mismatch.Mismatches[0]; m.Device.Credited != 60 || m.Server.Label != "idle" || m.Server.Credited != 0 ||
+		!m.Minute.Equal(time.Date(2026, 11, 19, 9, 15, 0, 0, time.UTC)) {
+		t.Fatalf("mismatched minute = %+v", m)
+	}
+	if signed.SubmissionID != failed || signed.SubmissionStatus != "failed" || !strings.Contains(signed.Failure, `"laptop"`) ||
+		signed.Mismatches == nil || len(signed.Mismatches) != 0 || signed.ReviewURL != nil {
+		t.Fatalf("signed_evidence_mismatch report = %+v", signed)
 	}
 }

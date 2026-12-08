@@ -134,8 +134,15 @@ func (s *Service) ListAPIKeys(ctx context.Context, userID uuid.UUID) ([]APIKey, 
 
 // RevokeAPIKey revokes one of userID's keys. A key that belongs to someone
 // else, or is already revoked, is reported as not found.
+//
+// The user is locked before the key (UserLockAgainstBan): a ban locks the
+// user, then their keys, and this transaction's audit row locks the user
+// too, so taking the key first could deadlock with a ban.
 func (s *Service) RevokeAPIKey(ctx context.Context, userID, keyID uuid.UUID) error {
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		if err := q.UserLockAgainstBan(ctx, userID); err != nil {
+			return fmt.Errorf("locking user: %w", err)
+		}
 		k, err := q.RevokeAPIKey(ctx, db.RevokeAPIKeyParams{ID: keyID, UserID: userID, RevokedAt: s.now()})
 		if store.IsNotFound(err) {
 			return errKeyNotFound

@@ -2,6 +2,7 @@
 // how a report reads, how an account is named, and what each action asks
 // before it acts. Pure, so it is unit-tested; the page makes the calls.
 
+import { dateRange } from '#lib/format.ts';
 import type { IntegrityReport, OAuthAppReview } from '#lib/types.ts';
 
 /** A report's finding in plain words, without the detector's details. */
@@ -11,6 +12,24 @@ export function findingSummary(r: Pick<IntegrityReport, 'finding' | 'mismatch_mi
 		return `${n.toLocaleString('en-US')} counted ${n === 1 ? 'minute' : 'minutes'} came out differently when the server replayed the device’s signed log`;
 	}
 	return 'The evidence sent didn’t match the device’s signed records';
+}
+
+const SUBMISSION_STATUS: Record<IntegrityReport['submission_status'], string> = {
+	ready: 'ready for review',
+	failed: 'failed its check',
+	verifying: 'being checked again after a new part',
+	withdrawn: 'withdrawn by the submitter'
+};
+
+/** A report's submission in one line: its days, program and status now. */
+export function reportSubmission(
+	r: Pick<IntegrityReport, 'from' | 'to' | 'program' | 'submission_status'>
+): string {
+	return [
+		`${dateRange(r.from, r.to)}, UTC days`,
+		r.program ? `sent to ${r.program}` : 'sent to no program',
+		SUBMISSION_STATUS[r.submission_status]
+	].join(' · ');
 }
 
 /** An account as the panel names it: "orpheus", or "orpheus · U0123ABCD45". */
@@ -28,11 +47,26 @@ export function unbanAsk(account: string): string {
 	return `Unban ${account}? They can use Logbook again, but must make new API keys and allow their apps again.`;
 }
 
+/**
+ * What a decision on an app says when the app changed after the panel
+ * loaded it (409): the page has reloaded, so the row shows what it says now.
+ */
+export const APP_CHANGED =
+	'The owner changed this app after the panel loaded it. Its details above are up to date now: review them again.';
+
+/**
+ * What a pending app a maker admin rejected before says: when, why, and
+ * that it stays stopped until it is verified.
+ */
+export function rejectedBefore(day: string, note: string): string {
+	return `Rejected ${day}${note ? `: ${note}` : ''}. Nobody can sign in with it until it is verified.`;
+}
+
 /** What verifying or rejecting an app asks before it acts. */
 export function appAsk(name: string, status: 'verified' | 'rejected'): string {
 	return status === 'verified'
 		? `Verify ${name}? It can then ask people for read access, and take submissions if it is public.`
-		: `Reject ${name}? Every grant and token it holds is revoked.`;
+		: `Reject ${name}? Every grant and token it holds is revoked, and nobody can sign in with it until a maker admin verifies it.`;
 }
 
 /** Whether a verified app has Fraud Squad access that a maker admin can end. */

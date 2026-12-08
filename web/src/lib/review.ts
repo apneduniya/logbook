@@ -20,6 +20,7 @@ import type {
 	Packet,
 	PacketCredit,
 	PacketDay,
+	PacketMismatch,
 	PacketTrust,
 	Review,
 	SubmitterQuery,
@@ -220,6 +221,20 @@ export function maskReviewLinks(text: string): string {
 	);
 }
 
+/**
+ * Mismatched minutes as the review page and the maker Admin panel print
+ * them: the minute, what the device said and what the server got.
+ */
+export function mismatchRows(
+	mismatches: PacketMismatch[] | null | undefined
+): { when: string; device: string; server: string }[] {
+	return (mismatches ?? []).map((m) => ({
+		when: utcRange(m.minute, new Date(Date.parse(m.minute) + 60_000).toISOString()),
+		device: creditText(m.device),
+		server: creditText(m.server)
+	}));
+}
+
 export function packetView(p: Packet): PacketView {
 	const devices = p.devices ?? [];
 	return {
@@ -263,11 +278,7 @@ export function packetView(p: Packet): PacketView {
 			counted: duration(s.counted_seconds),
 			alone: duration(s.agent_alone_seconds)
 		})),
-		mismatches: (p.mismatches ?? []).map((m) => ({
-			when: utcRange(m.minute, new Date(Date.parse(m.minute) + 60_000).toISOString()),
-			device: creditText(m.device),
-			server: creditText(m.server)
-		})),
+		mismatches: mismatchRows(p.mismatches),
 		trust: p.trust ? trustOf(p.trust) : { rows: [], warnings: [] },
 		justification: p.justification
 			? { copy: p.justification, display: maskReviewLinks(p.justification) }
@@ -351,8 +362,15 @@ export function accountQuery(
 	return { query: { slack_id: id }, error: null };
 }
 
-/** A submitter check's answer in words: it says only yes or no. */
-export function submitterAnswer(query: SubmitterQuery, match: boolean): string {
+/**
+ * A submitter check's answer in words: yes, no, or, for a Slack ID the
+ * submitter's account hasn't linked (match null), can't tell, which is no
+ * evidence against the applicant.
+ */
+export function submitterAnswer(query: SubmitterQuery, match: boolean | null): string {
+	if (match === null) {
+		return 'Can’t tell. The account that made this submission hasn’t linked a Slack ID yet, so check its Logbook username instead.';
+	}
 	const who = 'username' in query ? query.username : `The account with Slack ID ${query.slack_id}`;
 	return match ? `Yes. ${who} made this submission.` : `No. ${who} didn’t make this submission.`;
 }

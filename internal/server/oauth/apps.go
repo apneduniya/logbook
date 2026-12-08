@@ -38,6 +38,10 @@ type App struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
 	SecretRotatedAt    *time.Time `json:"secret_rotated_at"`
+	// RejectedAt is when a maker admin last rejected the app or revoked its
+	// verification, null once one verifies it. Until then it gets no user
+	// tokens, whatever its status (availableUserScopes).
+	RejectedAt *time.Time `json:"rejected_at"`
 }
 
 // NewApp is returned when an app is created or its secret rotated: the
@@ -92,7 +96,7 @@ func toApp(a db.OauthApp, role, owner string) App {
 		ID: a.ID, ClientID: a.ID.String(), Name: a.Name, Slug: a.Slug,
 		RedirectURIs: a.RedirectUris, HomepageURL: a.HomepageUrl, Public: a.Public,
 		Scopes: a.Scopes, VerificationStatus: a.VerificationStatus, VerificationNote: a.VerificationNote,
-		Confidential: a.SecretHash != nil, Role: role, OwnerUsername: owner,
+		RejectedAt: a.RejectedAt, Confidential: a.SecretHash != nil, Role: role, OwnerUsername: owner,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, SecretRotatedAt: a.SecretRotatedAt,
 	}
 }
@@ -101,8 +105,9 @@ func memberRowApp(r db.OAuthAppForMemberRow) db.OauthApp {
 	return db.OauthApp{
 		ID: r.ID, OwnerID: r.OwnerID, Name: r.Name, Slug: r.Slug, RedirectUris: r.RedirectUris,
 		HomepageUrl: r.HomepageUrl, Public: r.Public, Scopes: r.Scopes,
-		VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, SecretHash: r.SecretHash,
-		SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, DeletedAt: r.DeletedAt,
+		VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, RejectedAt: r.RejectedAt,
+		SecretHash: r.SecretHash, SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		DeletedAt: r.DeletedAt,
 	}
 }
 
@@ -191,8 +196,8 @@ func (s *Service) ListApps(ctx context.Context, user uuid.UUID) ([]App, error) {
 		out[i] = toApp(db.OauthApp{
 			ID: r.ID, OwnerID: r.OwnerID, Name: r.Name, Slug: r.Slug, RedirectUris: r.RedirectUris,
 			HomepageUrl: r.HomepageUrl, Public: r.Public, Scopes: r.Scopes,
-			VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, SecretHash: r.SecretHash,
-			SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			VerificationStatus: r.VerificationStatus, VerificationNote: r.VerificationNote, RejectedAt: r.RejectedAt,
+			SecretHash: r.SecretHash, SecretRotatedAt: r.SecretRotatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}, r.Role, r.OwnerUsername)
 	}
 	return out, nil
@@ -221,9 +226,14 @@ func memberApp(ctx context.Context, q db.Querier, user, appID uuid.UUID) (db.OAu
 }
 
 // ownedApp is memberApp for writes: ErrNotOwner when user is a reviewer.
-// It locks the app for the rest of the transaction and returns the app as
-// read after taking the lock.
+// It locks user (lockAccount), then the app, for the rest of the
+// transaction, and returns the app as read after taking the locks. The
+// owner comes first because the write may revoke the owner's own grant and
+// tokens and names them in its audit row (the package's lock order).
 func ownedApp(ctx context.Context, q *db.Queries, user, appID uuid.UUID) (db.OAuthAppForMemberRow, error) {
+	if err := lockAccount(ctx, q, user); err != nil {
+		return db.OAuthAppForMemberRow{}, err
+	}
 	r, err := memberApp(ctx, q, user, appID)
 	if err != nil {
 		return r, err
@@ -472,16 +482,25 @@ func (s *Service) AddMember(ctx context.Context, user, appID uuid.UUID, username
 // through the app ends at once. Audited app.member_remove.
 func (s *Service) RemoveMember(ctx context.Context, user, appID uuid.UUID, username string) error {
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		// The member's account is locked before the app, as every account
+		// is (the package's lock order), so it is looked up first; an
+		// unknown one is reported only after the caller's ownership is.
+		target, err := q.GetUserByUsername(ctx, strings.TrimSpace(username))
+		known := err == nil
+		if err != nil && !store.IsNotFound(err) {
+			return fmt.Errorf("finding user: %w", err)
+		}
+		if known {
+			if err := lockAccount(ctx, q, target.ID); err != nil {
+				return err
+			}
+		}
 		app, err := ownedApp(ctx, q, user, appID)
 		if err != nil {
 			return err
 		}
-		target, err := q.GetUserByUsername(ctx, strings.TrimSpace(username))
-		if store.IsNotFound(err) {
+		if !known {
 			return ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("finding user: %w", err)
 		}
 		if target.ID == app.OwnerID {
 			return fmt.Errorf("%w: the owner can't be removed", ErrInvalid)

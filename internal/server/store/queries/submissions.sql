@@ -234,15 +234,23 @@ WHERE id = sqlc.arg(id);
 
 -- name: SubmissionIntegrityReportCreate :exec
 -- One report per submission. A newer packet version reopens a dismissed
--- report; checking the same packet never creates repeat inbox noise.
-INSERT INTO integrity_reports (submission_id, user_id, parts_version, mismatch_minutes, finding, created_at)
+-- report; checking the same packet never creates repeat inbox noise. A
+-- report about an account that is banned already is stored closed
+-- (ban_applied): the inbox holds only reports a maker admin can act on.
+-- The caller read banned under the account's lock (SubmissionSubmitterBanned).
+INSERT INTO integrity_reports (submission_id, user_id, parts_version, mismatch_minutes, finding, created_at,
+                               status, reviewer_note, reviewed_at)
 VALUES (sqlc.arg(submission_id), sqlc.arg(user_id), sqlc.arg(parts_version),
-        sqlc.arg(mismatch_minutes), sqlc.arg(finding), sqlc.arg(created_at)::timestamptz)
+        sqlc.arg(mismatch_minutes), sqlc.arg(finding), sqlc.arg(created_at)::timestamptz,
+        CASE WHEN sqlc.arg(banned)::boolean THEN 'ban_applied' ELSE 'open' END,
+        CASE WHEN sqlc.arg(banned)::boolean THEN 'The account was already banned when this report was opened.' ELSE '' END,
+        CASE WHEN sqlc.arg(banned)::boolean THEN sqlc.arg(created_at)::timestamptz END)
 ON CONFLICT (submission_id) DO UPDATE
 SET parts_version = EXCLUDED.parts_version,
     mismatch_minutes = EXCLUDED.mismatch_minutes,
     finding = EXCLUDED.finding,
-    status = 'open', reviewer_note = '', reviewed_by = NULL, reviewed_at = NULL,
+    status = EXCLUDED.status, reviewer_note = EXCLUDED.reviewer_note, reviewed_by = NULL,
+    reviewed_at = EXCLUDED.reviewed_at,
     created_at = EXCLUDED.created_at
 WHERE integrity_reports.parts_version < EXCLUDED.parts_version;
 
@@ -316,8 +324,14 @@ ORDER BY d.submission_id, d.decided_at DESC, d.id DESC;
 -- name: SubmissionSubmitterBanned :one
 -- Whether a submitter has a Logbook ban, read with the account's row
 -- locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
--- waits for a decision being recorded, or the decision sees the ban.
+-- waits for a decision or an integrity report being recorded, or the
+-- decision or report sees the ban.
 SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE;
+
+-- name: SubmissionsByIDs :many
+-- The submissions with these ids, for the review links of the maker Admin
+-- panel's integrity inbox.
+SELECT * FROM submissions WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: SubmissionSubmitterNames :one
 -- The submitter's username and linked Slack ID ('' when none), for a

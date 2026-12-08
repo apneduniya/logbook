@@ -1,6 +1,7 @@
 package submissions
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -59,3 +60,26 @@ func (s *Service) reviewURL(sub db.Submission) (string, error) {
 }
 
 func (s *Service) link(token string) string { return s.reviewBase + "/r/" + token }
+
+// ReviewLinks returns the review links of the submissions with these ids,
+// for the maker Admin panel's integrity inbox (oauth.ReviewLinks; package
+// oauth checks the caller is a maker admin). Withdrawn and unknown
+// submissions have none.
+func (s *Service) ReviewLinks(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := s.st.SubmissionsByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("reading submissions: %w", err)
+	}
+	out := make(map[uuid.UUID]string, len(rows))
+	for _, r := range rows {
+		if r.Status == StatusWithdrawn {
+			continue
+		}
+		link, err := s.reviewURL(r)
+		if err != nil {
+			return nil, err
+		}
+		out[r.ID] = link
+	}
+	return out, nil
+}

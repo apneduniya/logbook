@@ -418,12 +418,7 @@ func (c *Checker) save(ctx context.Context, sub db.Submission, out outcome) erro
 				return fmt.Errorf("marking submission failed: %w", err)
 			}
 			if out.integrityFinding != "" {
-				if err := q.SubmissionIntegrityReportCreate(ctx, db.SubmissionIntegrityReportCreateParams{
-					SubmissionID: sub.ID, UserID: sub.UserID, PartsVersion: sub.PartsVersion,
-					Finding: out.integrityFinding, CreatedAt: now,
-				}); err != nil {
-					return fmt.Errorf("creating integrity review report: %w", err)
-				}
+				return report(ctx, q, sub, out.integrityFinding, 0, now)
 			}
 			return nil
 		}
@@ -440,15 +435,31 @@ func (c *Checker) save(ctx context.Context, sub db.Submission, out outcome) erro
 			return fmt.Errorf("marking submission ready: %w", err)
 		}
 		if p.Minutes.Mismatch > 0 {
-			if err := q.SubmissionIntegrityReportCreate(ctx, db.SubmissionIntegrityReportCreateParams{
-				SubmissionID: sub.ID, UserID: sub.UserID, PartsVersion: sub.PartsVersion,
-				MismatchMinutes: int32(p.Minutes.Mismatch), Finding: "minute_mismatch", CreatedAt: now, //nolint:gosec // submissions cover fewer than 92 days
-			}); err != nil {
-				return fmt.Errorf("creating integrity review report: %w", err)
-			}
+			return report(ctx, q, sub, "minute_mismatch", int32(p.Minutes.Mismatch), now) //nolint:gosec // submissions cover fewer than 92 days
 		}
 		return nil
 	})
+}
+
+// report records the integrity report about sub's packet version (ADR
+// 0024). The submitter's account is locked first (SubmissionSubmitterBanned),
+// as a ban locks it before it closes the account's open reports: a ban
+// either committed before, and the report is stored closed as ban_applied,
+// or waits for this transaction and then closes the report it opened. So a
+// report about an account that is banned never waits in the inbox, where
+// banning from it could only fail.
+func report(ctx context.Context, q *db.Queries, sub db.Submission, finding string, mismatch int32, now time.Time) error {
+	banned, err := q.SubmissionSubmitterBanned(ctx, sub.UserID)
+	if err != nil {
+		return fmt.Errorf("reading the submitter's Logbook ban: %w", err)
+	}
+	if err := q.SubmissionIntegrityReportCreate(ctx, db.SubmissionIntegrityReportCreateParams{
+		SubmissionID: sub.ID, UserID: sub.UserID, PartsVersion: sub.PartsVersion,
+		MismatchMinutes: mismatch, Finding: finding, CreatedAt: now, Banned: banned,
+	}); err != nil {
+		return fmt.Errorf("creating integrity review report: %w", err)
+	}
+	return nil
 }
 
 // ExpireRaw deletes the stored parts of submissions whose latest decision,

@@ -100,13 +100,16 @@ func (h *Handler) decideOAuthApp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req struct {
-		Status string `json:"status"`
-		Note   string `json:"note"`
+		Status  string `json:"status"`
+		Note    string `json:"note"`
+		Version string `json:"version"`
 	}
 	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if err := h.svc.ReviewOAuthApp(r.Context(), reviewer, id, req.Status, req.Note); err != nil {
+	if err := h.svc.ReviewOAuthApp(r.Context(), reviewer, id, AppDecision{
+		Status: req.Status, Note: req.Note, Version: req.Version,
+	}); err != nil {
 		return mapError(err)
 	}
 	noStore(w)
@@ -203,7 +206,7 @@ func (h *Handler) integrityReports(w http.ResponseWriter, r *http.Request) error
 	if _, err := h.adminPanelUser(r); err != nil {
 		return err
 	}
-	reports, err := h.svc.IntegrityReportQueue(r.Context())
+	reports, err := h.svc.IntegrityReportQueue(r.Context(), h.reviewLinks)
 	if err != nil {
 		return err
 	}
