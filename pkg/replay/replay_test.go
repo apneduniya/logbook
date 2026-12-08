@@ -196,31 +196,47 @@ func TestIsAIHeartbeat(t *testing.T) {
 	}
 }
 
-// The replay of the fixture session at its key, pinned: what the server's
-// re-check computes from these rows.
+// The replay of the fixture session at its key, pinned for each rules
+// version: what the server's re-check computes from these rows.
+// run_v1.golden is what the engine of released v0.2.0 agents (main at
+// 9ba9e3a) computed from them, so -update never rewrites it: a v1 replay
+// that changes would turn those agents' honest minutes into mismatches.
 func TestRunGolden(t *testing.T) {
-	res, err := Run(session(), Key{T: t0, H: 1000}, struggle.RulesVersion, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var b strings.Builder
-	for m := at("11:00"); m.Before(t0); m = m.Add(time.Minute) {
-		for _, c := range Credits(res, m) {
-			fmt.Fprintf(&b, "%s %s %s %d %v\n", m.Format("15:04"), c.Project, c.Label, c.Credited, c.Cuts)
-		}
-	}
-	path := filepath.Join("testdata", "run.golden")
-	if *update {
-		if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.String() != string(want) {
-		t.Fatalf("replay changed:\n got:\n%s\nwant:\n%s", b.String(), want)
+	for _, tt := range []struct {
+		rules, golden string
+		frozen        bool
+	}{
+		{struggle.RulesVersion, "run.golden", false},
+		{struggle.RulesVersionV1, "run_v1.golden", true},
+	} {
+		t.Run(tt.rules, func(t *testing.T) {
+			res, err := Run(session(), Key{T: t0, H: 1000}, tt.rules, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.RulesVersion != tt.rules {
+				t.Fatalf("rules %s replayed as %s", tt.rules, res.RulesVersion)
+			}
+			var b strings.Builder
+			for m := at("11:00"); m.Before(t0); m = m.Add(time.Minute) {
+				for _, c := range Credits(res, m) {
+					fmt.Fprintf(&b, "%s %s %s %d %v\n", m.Format("15:04"), c.Project, c.Label, c.Credited, c.Cuts)
+				}
+			}
+			path := filepath.Join("testdata", tt.golden)
+			if *update && !tt.frozen {
+				if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.String() != string(want) {
+				t.Fatalf("replay changed:\n got:\n%s\nwant:\n%s", b.String(), want)
+			}
+		})
 	}
 	if _, err := Run(session(), Key{T: t0, H: 1000}, "v0", nil); !errors.Is(err, ErrUnknownRules) {
 		t.Fatalf("unknown rules: %v", err)

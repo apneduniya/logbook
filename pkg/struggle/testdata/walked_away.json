@@ -1,5 +1,5 @@
 {
-  "description": "Walked away for 10 minutes with the editor still focused: 3 grace minutes, then idle; idle minutes more than 5 minutes after the last event have no project and are not emitted.",
+  "description": "Walked away for 10 minutes with the editor still focused. v1: 3 grace minutes, then idle (39 min). v2: idle from the first minute without input (36 min). Idle minutes more than 5 minutes after the last event have no project and are not emitted.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

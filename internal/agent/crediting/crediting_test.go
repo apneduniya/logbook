@@ -687,6 +687,13 @@ func TestMinuteRows(t *testing.T) {
 		return struggle.Minute{Minute: at(hhmm), Project: project, Label: label, Credited: secs,
 			Cuts: []string{"z", "a"}, Flags: flags}
 	}
+	// A Codex turn in a from 11:30 to 11:40, so 11:33 is its agent minute.
+	codex := func(hhmm string, kind wire.AIEventKind) wire.AIEvent {
+		return wire.AIEvent{Time: at(hhmm), Harness: wire.HarnessCodex, Kind: kind, SessionID: "x", Project: "a"}
+	}
+	in := struggle.Input{Window: struggle.Window{From: s.from, To: s.to}, DataEnd: s.to, AI: []wire.AIEvent{
+		codex("11:30", wire.AIPromptSubmit), codex("11:33", wire.AIToolStart), codex("11:40", wire.AITurnEnd),
+	}}
 	rows := minuteRows(s, struggle.Result{RulesVersion: "v1", Minutes: []struggle.Minute{
 		m("11:30", "b", struggle.LabelYou, 30),
 		m("11:30", "a", struggle.LabelYou, 30),
@@ -696,13 +703,21 @@ func TestMinuteRows(t *testing.T) {
 		m("11:31", "", struggle.LabelIdle, 0),          // says nothing: dropped
 		m("11:32", "", struggle.LabelIdle, 0, "multi"), // flagged: kept
 		m("11:33", "a", struggle.LabelAgent, 0),        // agent minute with a project: kept
-	}})
+	}}, in)
 	if len(rows) != 4 || rows[0].Project != "a" || rows[0].Credited != 30 || rows[1].Project != "b" ||
 		rows[2].Project != "" || rows[3].Label != "agent" {
 		t.Fatalf("rows = %+v", rows)
 	}
 	if rows[0].Cuts[0] != "a" || rows[0].Digest == rows[1].Digest && rows[0].Credited != rows[1].Credited {
 		t.Fatalf("cuts not sorted or digest wrong: %+v", rows[0])
+	}
+	// Only the agent minute carries a harness, and it is part of the row's
+	// content: a minute whose harness changes is sent again.
+	if rows[0].AIHarness != "" || rows[2].AIHarness != "" || rows[3].AIHarness != string(wire.HarnessCodex) {
+		t.Fatalf("harnesses %q %q %q, want only the agent minute's", rows[0].AIHarness, rows[2].AIHarness, rows[3].AIHarness)
+	}
+	if bare := newRow(rows[3].Minute, "a", "agent", 0, rows[3].Cuts, rows[3].Flags, "v1", ""); bare.Digest == rows[3].Digest {
+		t.Fatal("the digest ignores the harness")
 	}
 	z := removal(rows[0].Minute, rows[0].Project)
 	if z.Credited != 0 || z.Label != "idle" || len(z.Cuts) != 0 || z.Flags == nil || z.Digest == rows[0].Digest {

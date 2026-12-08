@@ -1,0 +1,26 @@
+{
+  "description": "A device with no idle source: the person types in one file without saving for 30 minutes, and the editor plugin sends a heartbeat every 120 to 125 s with the cursor moved, so about every other minute holds one. Under v2 a moving heartbeat makes its minute and the 2 after it present (the plugins' 2-minute cadence): every minute from 10:00 to 10:30 is credited and flagged low_signal (31 min). Without that rule v2 would credit only the minutes holding a heartbeat (15 min). v1's 3-minute grace adds 10:31 (32 min).",
+  "date": "2026-11-20",
+  "window": {
+    "From": "10:00:00",
+    "To": "10:40:00"
+  },
+  "seed": 1,
+  "repos": [
+    {
+      "path": "/home/sam/app",
+      "project": "app"
+    }
+  ],
+  "heartbeats": [
+    {
+      "from": "09:50:00",
+      "to": "10:30:00",
+      "every_min": 120,
+      "every_max": 125,
+      "project": "app",
+      "entity": "/home/sam/app/main.go",
+      "cursor": true
+    }
+  ]
+}

@@ -1,7 +1,10 @@
 package struggle
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +16,7 @@ import (
 	"github.com/apneduniya/logbook/pkg/wire"
 )
 
-var update = flag.Bool("update", false, "rewrite golden files")
+var update = flag.Bool("update", false, "rewrite the rules v2 golden files (never the v1 ones)")
 
 func fixturePaths(t *testing.T) []string {
 	t.Helper()
@@ -27,15 +30,16 @@ func fixturePaths(t *testing.T) []string {
 	return paths
 }
 
-// TestGolden runs every scenario in testdata and compares the result with its
-// .golden file. Run with -update to rewrite them, then review the diff.
+// TestGolden runs every scenario in testdata under the current rules
+// (Compute, rules v2) and compares the result with testdata/v2/<name>.golden.
+// Run with -update to rewrite them, then review the diff.
 func TestGolden(t *testing.T) {
 	for _, path := range fixturePaths(t) {
 		name := strings.TrimSuffix(filepath.Base(path), ".json")
 		t.Run(name, func(t *testing.T) {
 			f := loadFixture(t, path)
-			got := renderResult(ComputeV1(expandFixture(t, f)))
-			golden := strings.TrimSuffix(path, ".json") + ".golden"
+			got := renderResult(Compute(expandFixture(t, f)))
+			golden := filepath.Join("testdata", "v2", name+".golden")
 			if *update {
 				if err := os.WriteFile(golden, []byte(got), 0o600); err != nil {
 					t.Fatal(err)
@@ -52,6 +56,63 @@ func TestGolden(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestGoldenV1 replays every scenario that has a testdata/v1 golden with
+// ComputeV1. Released v0.2.0 agents computed and signed their minutes with
+// rules v1, and the server re-checks those minutes with ComputeV1, so these
+// results must never change: -update doesn't rewrite them, and
+// TestV1GoldensUnchanged pins the files. If this fails, the change broke the
+// replay of released v1 minutes; change the code, not the golden.
+func TestGoldenV1(t *testing.T) {
+	for _, golden := range v1Goldens(t) {
+		name := strings.TrimSuffix(filepath.Base(golden), ".golden")
+		t.Run(name, func(t *testing.T) {
+			got := renderResult(ComputeV1(expandFixture(t, loadFixture(t, filepath.Join("testdata", name+".json")))))
+			want, err := os.ReadFile(golden)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != string(want) {
+				t.Errorf("ComputeV1 no longer gives the released v1 result in %s\n%s", golden, firstDiff(string(want), got))
+			}
+		})
+	}
+}
+
+// v1GoldenDigest is the SHA-256 of testdata/v1 (see v1Digest): the results of
+// the engine released in agent v0.2.0 (main at 9ba9e3a) on the 29 scenarios
+// that existed then. Never change it, or the files.
+const v1GoldenDigest = "b63f5eec246d9fa82f2a0a72d4a33d38eda6746c427f7725ffa6f7697a062be5"
+
+func TestV1GoldensUnchanged(t *testing.T) {
+	if got := v1Digest(t, v1Goldens(t)); got != v1GoldenDigest {
+		t.Fatalf("testdata/v1 changed (digest %s): these are the released v1 results and must stay as they are", got)
+	}
+}
+
+func v1Goldens(t *testing.T) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("testdata", "v1", "*.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths // sorted by name
+}
+
+// v1Digest hashes each file's name and content, in order.
+func v1Digest(t *testing.T, paths []string) string {
+	t.Helper()
+	h := sha256.New()
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Write(fmt.Appendf(nil, "%s\x00%d\x00", filepath.Base(p), len(b)))
+		h.Write(b)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func firstDiff(want, got string) string {

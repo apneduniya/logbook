@@ -1,0 +1,39 @@
+rules v2
+rows 34: you=31 agent=0 idle=3; credited 1860s (31.0 min)
+cuts: idle=3
+flags: low_signal=31
+
+2026-11-20T10:00Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:01Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:02Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:03Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:04Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:05Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:06Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:07Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:08Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:09Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:10Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:11Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:12Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:13Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:14Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:15Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:16Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:17Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:18Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:19Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:20Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:21Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:22Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:23Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:24Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:25Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:26Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:27Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:28Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:29Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:30Z  you   60  app      cuts=- flags=low_signal
+2026-11-20T10:31Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:32Z  idle   0  app      cuts=idle flags=-
+2026-11-20T10:33Z  idle   0  app      cuts=idle flags=-

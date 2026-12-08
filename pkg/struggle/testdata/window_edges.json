@@ -1,5 +1,5 @@
 {
-  "description": "Events before Window.From are context only: a pause that began before the window is still within grace, and a turn that started before it is still open; no minute before 10:00 is emitted.",
+  "description": "Events before Window.From are context only: a turn that started before the window is still open at 10:00, and no minute before 10:00 is emitted. The person pauses from 09:59:20 to 10:02:10. v1 (idle under 60 s, then 3 minutes of grace, both reading input from before the window) credits 10:00 and 10:01 as 'you' (30 min). v2 has no grace, so they are agent_alone (28 min).",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

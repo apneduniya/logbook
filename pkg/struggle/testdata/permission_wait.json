@@ -1,5 +1,5 @@
 {
-  "description": "The agent waits 7 minutes on a permission ask while the person is away: those minutes are idle, not agent; the person answers, then leaves again.",
+  "description": "The agent waits 7 minutes on a permission ask while the person is away: those minutes are idle, not agent; the person answers, then leaves again. v1 credits 3 minutes of grace after each stretch of input (12 min). v2 credits only the minutes with input (5 min); the minutes v1 credited by grace are agent_alone, or idle while the agent waits.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

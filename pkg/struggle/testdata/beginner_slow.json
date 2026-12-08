@@ -1,5 +1,5 @@
 {
-  "description": "A beginner's slow session: long reading pauses (up to 2.5 min), switching between the editor and docs in the browser, few small edits at irregular times. Fairness: every minute is credited.",
+  "description": "A beginner's slow session: pauses of up to 2.5 minutes between inputs, switching between the editor and docs in the browser, and a heartbeat every 40 to 200 s. v1 credits every minute (3-minute grace, and browser time within the active session). v2 credits 41 of 60 minutes: a minute needs input in it, and a browser minute also needs one of the person's own heartbeats in it, so quiet reading minutes are idle.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

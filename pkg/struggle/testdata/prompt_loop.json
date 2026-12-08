@@ -1,5 +1,5 @@
 {
-  "description": "The same prompt (same keyed hash) is sent five times in 30 minutes in one session: the 3rd, 4th and 5th turns are cut as a loop.",
+  "description": "The same prompt (same keyed hash) is sent five times in 30 minutes in one session: the 3rd, 4th and 5th turns are cut as a loop. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

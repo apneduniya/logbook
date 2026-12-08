@@ -1,0 +1,52 @@
+{
+  "description": "The person prompts an agent at 10:00 and watches it work in the terminal until 10:35. Until 10:15 they scroll every 20 to 50 s, so every minute has input; after that they touch the keyboard only every 100 to 170 s. v2 credits a minute of agent work only with input in that same minute: the first 15 minutes are all 'you', 7 later minutes are agent_alone and 2 after the turn are idle (31 of 40 min). v1 credited all 40 minutes, since input always came within 3 minutes.",
+  "date": "2026-11-20",
+  "window": {
+    "From": "10:00:00",
+    "To": "10:40:00"
+  },
+  "seed": 1,
+  "repos": [
+    {
+      "path": "/home/sam/app",
+      "project": "app"
+    }
+  ],
+  "inputs": [
+    {
+      "from": "09:55:00",
+      "to": "10:00:10",
+      "gap_min": 0.2,
+      "gap_max": 1
+    },
+    {
+      "from": "10:00:10",
+      "to": "10:15:00",
+      "gap_min": 20,
+      "gap_max": 50
+    },
+    {
+      "from": "10:15:00",
+      "to": "10:40:00",
+      "gap_min": 100,
+      "gap_max": 170
+    }
+  ],
+  "samples": [
+    {
+      "from": "09:50:00",
+      "to": "10:41:00",
+      "focus": "terminal"
+    }
+  ],
+  "turns": [
+    {
+      "session": "s1",
+      "cwd": "/home/sam/app",
+      "start": "10:00:10",
+      "end": "10:35:00",
+      "chars": 180,
+      "tool_every": 20
+    }
+  ]
+}

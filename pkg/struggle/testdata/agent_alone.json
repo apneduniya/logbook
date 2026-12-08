@@ -1,5 +1,5 @@
 {
-  "description": "The person sends a prompt and walks away while the agent works for 40 minutes: grace, then agent_alone, then idle once the turn ends.",
+  "description": "The person sends a prompt at 10:00:30 and walks away while the agent works until 10:40. v1 (idle under 60 s, then 3 minutes of grace) credits 10:00 to 10:04 (5 min), then agent_alone, then idle once the turn ends. v2 credits only 10:00, the minute with input (1 min); the rest of the turn is agent_alone.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",
