@@ -64,6 +64,8 @@ export interface Summary {
 	}[];
 	languages: Named[];
 	editors: Named[];
+	/** Agent time per AI tool; servers before 2026-12-08 fold it into `editors` instead. */
+	ai_editors?: Named[];
 	operating_systems: Named[];
 	categories: Named[];
 	coding_rhythm: RhythmBucket[];

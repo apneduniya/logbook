@@ -1,6 +1,3 @@
-.react-dashboard-host {
-	min-width: 0;
-}
 .rdash {
 	display: grid;
 	gap: 15px;
@@ -122,6 +119,18 @@
 	color: var(--dash-faint);
 	font-size: 11px;
 }
+.rd-install-lede {
+	max-width: 68ch;
+	margin: 0;
+	color: var(--dash-muted);
+	font-size: 14px;
+	line-height: 1.5;
+}
+.rd-install-wait {
+	margin: 12px 0 0;
+	color: var(--dash-faint);
+	font-size: 13px;
+}
 .rd-grid-2 {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -162,8 +171,11 @@
 	min-height: 0;
 	grid-template-rows: minmax(0, 1fr);
 }
+/* As tall as the panel allows and as wide as it is tall: a short panel gets
+   a smaller circle, not an ellipse. */
 .rd-stacked-pie-panel .rd-pie {
-	width: min(100%, 220px);
+	width: auto;
+	max-width: 100%;
 	height: min(100%, 220px);
 }
 .rd-panel {
@@ -709,7 +721,9 @@
 	white-space: nowrap;
 }
 @media (max-width: 1200px) {
-	.rd-sort-menu label { flex-basis: 145px; }
+	.rd-sort-menu label {
+		flex-basis: 145px;
+	}
 }
 @media (max-width: 850px) {
 	.rd-grid-2 {
@@ -730,8 +744,13 @@
 		align-items: center;
 		justify-content: space-between;
 	}
-	.rd-sort-menu { gap: 10px; padding: 11px; }
-	.rd-sort-menu label { flex-basis: 130px; }
+	.rd-sort-menu {
+		gap: 10px;
+		padding: 11px;
+	}
+	.rd-sort-menu label {
+		flex-basis: 130px;
+	}
 	.rd-grid-3 {
 		grid-template-columns: 1fr;
 	}

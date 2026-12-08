@@ -2,7 +2,6 @@
 	"extends": "$app/tsconfig",
 	"compilerOptions": {
 		"strict": true,
-		"jsx": "react-jsx",
 		"types": ["$app/types", "node"]
 	},
 	"include": ["src", "vite.config.ts", "prettier.config.js", "eslint.config.js"]

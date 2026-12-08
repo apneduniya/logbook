@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { app } from '#lib/app.svelte.ts';
 	import { REPO_URL, RULES_URL } from '#lib/links.ts';
@@ -118,7 +119,7 @@
 				<button class="cta primary" type="button" onclick={() => app.signIn()}>
 					Start tracking <span aria-hidden="true">→</span>
 				</button>
-				<a class="cta secondary" href="/docs">See what Logbook does</a>
+				<a class="cta secondary" href={resolve('/docs')}>See what Logbook does</a>
 			</div>
 			<div class="hero-facts" aria-label="About Logbook">
 				<div><strong>Every minute</strong><span>comes with a reason</span></div>
@@ -129,10 +130,10 @@
 		<figure class="dashboard-preview" aria-labelledby="preview-caption">
 			<img
 				src="/logbook-dashboard-preview.png"
-				alt="Logbook dashboard with total coding time, project durations, language breakdown, editor breakdown, and sort controls."
+				alt="Example Logbook dashboard for a made-up account: total time, project durations, language and editor breakdowns, and sort controls."
 			/>
 			<figcaption id="preview-caption">
-				A Logbook dashboard with project, language, and editor breakdowns.
+				Example: the dashboard of a made-up account, with project, language and editor breakdowns.
 			</figcaption>
 		</figure>
 	</section>
@@ -269,16 +270,13 @@
 	<footer class="foot full-band" aria-label="Footer">
 		<div class="foot-inner">
 			<div class="foot-about">
-				<a class="mark" href="/">LOGBOOK</a>
+				<a class="mark" href={resolve('/')}>LOGBOOK</a>
 				<p>A clear record of coding time, with or without AI.</p>
 			</div>
 			<div class="foot-group">
-				<strong>PRODUCT</strong><a href="/docs">Documentation</a><a href="#features">Features</a><a
-					href={RULES_URL}
-					rel="external"
-				>
-					Counting rules
-				</a>
+				<strong>PRODUCT</strong><a href={resolve('/docs')}>Documentation</a><a href="#features">
+					Features
+				</a><a href={RULES_URL} rel="external"> Counting rules </a>
 			</div>
 			<div class="foot-group">
 				<strong>COMMUNITY</strong><a href={REPO_URL} rel="external">GitHub</a><a
