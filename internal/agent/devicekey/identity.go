@@ -50,6 +50,35 @@ const (
 // until the API key changes.
 var ErrRevoked = errors.New("this device was revoked on the Logbook server; run `logbook login` with a new API key to pair it again")
 
+// ErrNotRegistered means the device has no registration with the server
+// it is configured for yet. The running agent registers it.
+var ErrNotRegistered = errors.New("this device isn't registered with this Logbook server yet")
+
+// Reader reads the key-value state Ensure keeps. *localdb.DB satisfies it.
+type Reader interface {
+	Prefix(ctx context.Context, prefix string) (map[string]string, error)
+}
+
+// Registered returns the id this device registered with server, from the
+// state Ensure keeps, without calling the server. It returns ErrRevoked
+// while the device is revoked, and ErrNotRegistered when it has no id for
+// server (saying which server it has one for, if another).
+func Registered(ctx context.Context, kv Reader, server string) (string, error) {
+	st, err := kv.Prefix(ctx, "device.")
+	if err != nil {
+		return "", fmt.Errorf("reading this device's registration: %w", err)
+	}
+	switch {
+	case st[KeyRevokedKey] != "":
+		return "", ErrRevoked
+	case st[KeyID] == "":
+		return "", ErrNotRegistered
+	case st[KeyServer] != server:
+		return "", fmt.Errorf("%w (it is registered with %s)", ErrNotRegistered, st[KeyServer])
+	}
+	return st[KeyID], nil
+}
+
 // Store is the key-value state Identity needs. *localdb.DB satisfies it.
 type Store interface {
 	Prefix(ctx context.Context, prefix string) (map[string]string, error)

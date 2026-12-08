@@ -394,6 +394,19 @@ type SubmissionDecision struct {
 	DecidedAt       time.Time
 }
 
+type SubmissionGrant struct {
+	TokenHash  []byte
+	UserID     uuid.UUID
+	Action     string
+	Project    string
+	FromDay    pgtype.Date
+	ToDay      pgtype.Date
+	Program    string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	RedeemedAt *time.Time
+}
+
 type SubmissionMinute struct {
 	SubmissionID   uuid.UUID
 	DeviceID       uuid.UUID

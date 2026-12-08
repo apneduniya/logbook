@@ -4,7 +4,9 @@
 // (POST /api/v1/devices/{id}/evidence-days); and for its submission
 // endpoints (ADR 0020): the plan (GET /api/v1/me/submissions/plan) and
 // gzip-compressed uploads (POST /api/v1/submissions and
-// /api/v1/submissions/{id}/parts).
+// /api/v1/submissions/{id}/parts); and for redeeming the grant the web app
+// passes with a browser submission (POST
+// /api/v1/submission-grants/redeem, ADR 0009).
 //
 // It owns the request and response shapes, authentication (the user's API
 // key as a Bearer token), the User-Agent, response size limits, the

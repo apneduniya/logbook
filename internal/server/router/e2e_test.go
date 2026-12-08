@@ -34,6 +34,7 @@ import (
 	"github.com/apneduniya/logbook/internal/server/store/seedtest"
 	"github.com/apneduniya/logbook/internal/server/store/storetest"
 	"github.com/apneduniya/logbook/internal/server/submissions"
+	"github.com/apneduniya/logbook/internal/server/submitgrant"
 )
 
 const (
@@ -102,6 +103,8 @@ func newServer(t *testing.T) *server {
 		Ledger:     ledger.NewService(st),
 		Hackatime:  hackatime.NewService(st, box, htClient, nil, hackatime.ServiceOptions{}),
 		ProgramAPI: programapi.NewService(st, statsSvc, clock),
+		// Grants for submissions the web app starts through the agent.
+		SubmitGrants: submitgrant.NewService(st, clock),
 		// Submissions are only read here; nothing is queued.
 		Submissions: submissions.NewService(st, box, submissions.Options{ReviewBaseURL: webOrigin, Members: oauthSvc, Now: clock}),
 		Admin:       admin.NewService(st, checker, clock),

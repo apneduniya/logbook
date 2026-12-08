@@ -345,6 +345,21 @@ export class Api {
 		return this.#call('DELETE', `/api/v1/me/submissions/${encodeURIComponent(id)}`);
 	}
 
+	/**
+	 * A single-use grant for one step of a submission the page starts through
+	 * the agent on this computer (docs/api/submission-grants.md). The agent
+	 * redeems it with its own API key within five minutes.
+	 */
+	submissionGrant(body: {
+		action: 'preview' | 'confirm';
+		project: string;
+		from: string;
+		to: string;
+		program: string;
+	}): Promise<{ grant: string; expires_at: string }> {
+		return this.#call('POST', '/api/v1/me/submission-grants', body);
+	}
+
 	// Apps, which are also programs (docs/api/programs.md)
 
 	/**

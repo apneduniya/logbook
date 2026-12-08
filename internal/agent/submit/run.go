@@ -122,11 +122,98 @@ func rangeProblem(err error) string {
 	return msg
 }
 
-// Run submits the device's part (ADR 0020 "The bundle"): it fetches the
-// plan, builds the part, prints the summary, asks for confirmation, and
-// uploads the part gzip-compressed, or writes it to req.Preview. With
+// Draft is this device's part built for a request: the exact body an
+// upload sends and what it reveals. Building one uploads nothing and
+// writes no file.
+type Draft struct {
+	// Request is the checked request, its project normalised.
+	Request Request
+	// Body is the uncompressed request body: the JSON of a
+	// submission.Upload, or with AddTo of this device's submission.Part.
+	Body []byte
+	// Summary is what the part lists and reveals.
+	Summary Summary
+}
+
+// Text is the summary shown before anything is uploaded (step 4).
+func (d Draft) Text() string {
+	var b strings.Builder
+	writeSummary(&b, d.Request, d.Summary)
+	return b.String()
+}
+
+// Build runs steps 1 to 4 of ADR 0020 "The bundle" without output: it
+// checks the request, fetches the plan, refuses a range a device hasn't
+// sealed or that holds nothing, and builds the part and its summary. With
 // req.AddTo the plan is the submission's own frozen rows, so the part
 // lists none the server didn't freeze.
+func Build(ctx context.Context, req Request, env Env) (Draft, error) {
+	if env.Now == nil {
+		env.Now = time.Now
+	}
+	if err := req.check(env.Now()); err != nil {
+		return Draft{}, err
+	}
+	return build(ctx, req, env)
+}
+
+// build is Build for a checked request.
+func build(ctx context.Context, req Request, env Env) (Draft, error) {
+	plan, err := env.Server.Plan(ctx, env.Target, serverapi.PlanQuery{
+		Project: req.Project, From: req.From, To: req.To, DeviceID: env.DeviceID, Submission: req.AddTo,
+	})
+	if errors.Is(err, serverapi.ErrRefused) {
+		return Draft{}, fmt.Errorf("the server can't take this range: %w", err)
+	}
+	if req.AddTo != "" && (errors.Is(err, serverapi.ErrNotFound) || errors.Is(err, serverapi.ErrConflict)) {
+		return Draft{}, fmt.Errorf("submission %s: %w", req.AddTo, err)
+	}
+	if err != nil {
+		return Draft{}, fmt.Errorf("asking the server which minutes it holds: %w", err)
+	}
+	if err := sealed(plan, req.To); err != nil {
+		return Draft{}, err
+	}
+	if len(plan.Minutes) == 0 {
+		return Draft{}, fmt.Errorf("%w: the server holds no minutes of %q from %s to %s", ErrNothing, req.Project, req.From, req.To)
+	}
+	var proofs crediting.Proofs
+	if keys := Keys(plan, env.DeviceID); len(keys) > 0 {
+		if proofs, err = env.Prove(ctx, keys); err != nil {
+			return Draft{}, err
+		}
+	}
+	prep, err := Prepare(plan, env.DeviceID, proofs)
+	if err != nil {
+		return Draft{}, err
+	}
+	body, err := encode(req, prep.Part)
+	if err != nil {
+		return Draft{}, err
+	}
+	return Draft{Request: req, Body: body, Summary: prep.Summary}, nil
+}
+
+// Upload sends the draft's body gzip-compressed (step 6): a new
+// submission, or with AddTo this device's part of it. It never retries,
+// so a network failure can't create two submissions.
+func (d Draft) Upload(ctx context.Context, env Env) (serverapi.Submitted, error) {
+	var res serverapi.Submitted
+	var err error
+	if d.Request.AddTo != "" {
+		res, err = env.Server.AddPart(ctx, env.Target, d.Request.AddTo, d.Body)
+	} else {
+		res, err = env.Server.Submit(ctx, env.Target, d.Body)
+	}
+	if err != nil {
+		return serverapi.Submitted{}, fmt.Errorf("uploading: %w", err)
+	}
+	return res, nil
+}
+
+// Run submits the device's part (ADR 0020 "The bundle"): it builds the
+// draft, prints the summary, asks for confirmation, and uploads the part,
+// or writes it to req.Preview.
 func Run(ctx context.Context, req Request, env Env) error {
 	if env.Now == nil {
 		env.Now = time.Now
@@ -137,52 +224,23 @@ func Run(ctx context.Context, req Request, env Env) error {
 	if !req.Yes && req.Preview == "" && !env.Interactive {
 		return ErrNoTTY
 	}
-	plan, err := env.Server.Plan(ctx, env.Target, serverapi.PlanQuery{
-		Project: req.Project, From: req.From, To: req.To, DeviceID: env.DeviceID, Submission: req.AddTo,
-	})
-	if errors.Is(err, serverapi.ErrRefused) {
-		return fmt.Errorf("the server can't take this range: %w", err)
-	}
-	if req.AddTo != "" && (errors.Is(err, serverapi.ErrNotFound) || errors.Is(err, serverapi.ErrConflict)) {
-		return fmt.Errorf("submission %s: %w", req.AddTo, err)
-	}
-	if err != nil {
-		return fmt.Errorf("asking the server which minutes it holds: %w", err)
-	}
-	if err := sealed(plan, req.To); err != nil {
-		return err
-	}
-	if len(plan.Minutes) == 0 {
-		return fmt.Errorf("%w: the server holds no minutes of %q from %s to %s", ErrNothing, req.Project, req.From, req.To)
-	}
-	var proofs crediting.Proofs
-	if keys := Keys(plan, env.DeviceID); len(keys) > 0 {
-		if proofs, err = env.Prove(ctx, keys); err != nil {
-			return err
-		}
-	}
-	prep, err := Prepare(plan, env.DeviceID, proofs)
+	d, err := build(ctx, req, env)
 	if err != nil {
 		return err
 	}
-	if req.AddTo != "" && len(prep.Part.Minutes) == 0 {
-		writeSummary(env.Out, req, prep.Summary)
+	writeSummary(env.Out, d.Request, d.Summary)
+	if d.Request.AddTo != "" && d.Summary.Minutes == 0 {
 		return fmt.Errorf("%w: this device can back none of the submission's minutes", ErrNothing)
 	}
-	body, err := encode(req, prep.Part)
-	if err != nil {
-		return err
-	}
-	writeSummary(env.Out, req, prep.Summary)
 
 	if req.Preview != "" {
 		// A temporary file (0600) renamed over the target: os.WriteFile
 		// keeps an existing file's mode, which may let other local users
 		// read the revealed evidence.
-		if err := atomicfile.Write(req.Preview, body, 0o600); err != nil {
+		if err := atomicfile.Write(req.Preview, d.Body, 0o600); err != nil {
 			return fmt.Errorf("writing the preview: %w", err)
 		}
-		return say(env.Out, "\nWrote the request body (%d bytes of JSON) to %s. Nothing was uploaded.\n", len(body), req.Preview)
+		return say(env.Out, "\nWrote the request body (%d bytes of JSON) to %s. Nothing was uploaded.\n", len(d.Body), req.Preview)
 	}
 	if !req.Yes {
 		ok, err := confirm(env.In, env.Out, env.Target.BaseURL)
@@ -193,16 +251,11 @@ func Run(ctx context.Context, req Request, env Env) error {
 			return ErrCancelled
 		}
 	}
-	var res serverapi.Submitted
-	if req.AddTo != "" {
-		res, err = env.Server.AddPart(ctx, env.Target, req.AddTo, body)
-	} else {
-		res, err = env.Server.Submit(ctx, env.Target, body)
-	}
+	res, err := d.Upload(ctx, env)
 	if err != nil {
-		return fmt.Errorf("uploading: %w", err)
+		return err
 	}
-	return writeResult(env.Out, req, prep.Summary, res)
+	return writeResult(env.Out, d.Request, d.Summary, res)
 }
 
 // sealed refuses a range that an unrevoked device with rows hasn't sealed
@@ -273,9 +326,15 @@ func writeResult(out io.Writer, req Request, s Summary, res serverapi.Submitted)
 	}
 	if req.AddTo == "" && len(s.Others) > 0 {
 		fmt.Fprintf(&b, "Minutes from your other devices show as not yet backed by evidence until each adds its part:\n"+
-			"  logbook submit %s --from %s --to %s --add %s\n", quoteArg(req.Project), req.From, req.To, res.ID)
+			"  %s\n", AddCommand(req, res.ID))
 	}
 	return say(out, "%s", b.String())
+}
+
+// AddCommand is the command another device runs to add its part to
+// submission id, made for req.
+func AddCommand(req Request, id string) string {
+	return fmt.Sprintf("logbook submit %s --from %s --to %s --add %s", quoteArg(req.Project), req.From, req.To, id)
 }
 
 // quoteArg quotes a project name that a shell would split.

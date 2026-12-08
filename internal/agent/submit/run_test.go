@@ -299,3 +299,76 @@ func TestRevokedDeviceDoesntHoldRangeBack(t *testing.T) {
 		t.Fatalf("with the device revoked: %v, %d uploads", err, srv.uploads())
 	}
 }
+
+// Build makes the body --preview writes and the summary Run prints, without
+// writing a file or uploading; building again from the same plan and log
+// gives the same bytes, which the browser flow relies on to upload exactly
+// what it previewed; and Upload sends that body.
+func TestDraftIsTheExactBody(t *testing.T) {
+	f := newFixture(t)
+	srv := &fakeServer{}
+	var out bytes.Buffer
+	req := request()
+	req.Program = "terra"
+	// The system temp directory is dir while Build runs, so a file it
+	// wrote there (as the browser preview once did) would show.
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir)
+	t.Setenv("TEMP", dir)
+	got, err1 := os.Stat(os.TempDir())
+	want, err2 := os.Stat(dir)
+	if err1 != nil || err2 != nil || !os.SameFile(got, want) {
+		t.Fatalf("os.TempDir() = %q, want %q (%v, %v)", os.TempDir(), dir, err1, err2)
+	}
+	d, err := Build(context.Background(), req, env(f, srv, "", false, &out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.uploads() != 0 || out.Len() != 0 {
+		t.Fatalf("Build uploaded %d times or printed %q", srv.uploads(), out.String())
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Fatalf("Build wrote %v (%v)", left, err)
+	}
+
+	toFile := req
+	toFile.Preview = filepath.Join(dir, "preview.json")
+	if err := Run(context.Background(), toFile, env(f, srv, "", false, &out)); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(toFile.Preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(written, d.Body) {
+		t.Fatal("Build's body differs from the one --preview writes")
+	}
+	if !strings.HasPrefix(out.String(), d.Text()) || !strings.Contains(d.Text(), "to program terra") {
+		t.Fatalf("Text() = %q\nRun printed %q", d.Text(), out.String())
+	}
+
+	for range 20 {
+		again, err := Build(context.Background(), req, env(f, srv, "", false, &out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(again.Body, d.Body) || again.Text() != d.Text() {
+			t.Fatal("building the same request twice gave different bodies")
+		}
+	}
+
+	res, err := d.Upload(context.Background(), env(f, srv, "", false, &out))
+	if err != nil || res.ID == "" || len(srv.submitted) != 1 || !bytes.Equal(srv.submitted[0], d.Body) {
+		t.Fatalf("Upload = %+v, %v; uploaded %d bodies", res, err, len(srv.submitted))
+	}
+}
+
+// AddCommand quotes a project name a shell would split.
+func TestAddCommand(t *testing.T) {
+	req := Request{Project: "my app", From: "2026-11-01", To: "2026-11-02"}
+	want := `logbook submit "my app" --from 2026-11-01 --to 2026-11-02 --add c0000000-0000-4000-8000-000000000003`
+	if got := AddCommand(req, "c0000000-0000-4000-8000-000000000003"); got != want {
+		t.Fatalf("AddCommand = %q, want %q", got, want)
+	}
+}

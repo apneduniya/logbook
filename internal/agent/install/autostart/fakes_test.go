@@ -4,20 +4,28 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 )
 
-// fakeRunner records commands. Commands whose joined text starts with a
-// key in fail return that error.
+// fakeRunner records commands and how long each was given (0 without a
+// deadline). Commands whose joined text starts with a key in fail return
+// that error.
 // When fn is set it decides every result instead.
 type fakeRunner struct {
-	calls []string
-	fail  map[string]error
-	fn    func(cmd string) error
+	calls    []string
+	timeouts []time.Duration
+	fail     map[string]error
+	fn       func(cmd string) error
 }
 
-func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+func (f *fakeRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
 	c := strings.Join(append([]string{name}, args...), " ")
 	f.calls = append(f.calls, c)
+	var timeout time.Duration
+	if d, ok := ctx.Deadline(); ok {
+		timeout = time.Until(d)
+	}
+	f.timeouts = append(f.timeouts, timeout)
 	if f.fn != nil {
 		return "", f.fn(c)
 	}

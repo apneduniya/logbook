@@ -128,3 +128,27 @@ func TestLoadDropsRetiredMirror(t *testing.T) {
 		t.Fatalf("mirror = %+v, want none", got.Hackatime)
 	}
 }
+
+func TestWebOrigin(t *testing.T) {
+	tests := []struct{ server, want string }{
+		{"https://api.logbook.boogles.dev", "https://logbook.boogles.dev"},
+		{"https://api.logbook.boogles.dev/", "https://logbook.boogles.dev"},
+		{" https://API.Logbook.example:8443/v1?x=1 ", "https://logbook.example:8443"},
+		{"https://logbook.example", "https://logbook.example"},
+		{"http://localhost:8080", "http://localhost:5173"},
+		{"http://127.0.0.1:8080", "http://127.0.0.1:5173"},
+		{"http://127.0.0.1:9000", "http://127.0.0.1:9000"},
+		{"http://[::1]:8080", "http://[::1]:8080"},
+		{"https://user:secret@api.logbook.example", ""},
+		{"ftp://api.logbook.example", ""},
+		{"https://api.", ""},
+		{"api.logbook.example", ""},
+		{"not a url", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := WebOrigin(tt.server); got != tt.want {
+			t.Errorf("WebOrigin(%q) = %q, want %q", tt.server, got, tt.want)
+		}
+	}
+}

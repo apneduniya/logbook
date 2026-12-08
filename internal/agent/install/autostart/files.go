@@ -3,6 +3,7 @@ package autostart
 import (
 	"bytes"
 	"encoding/xml"
+	"strconv"
 	"strings"
 )
 
@@ -11,6 +12,11 @@ const Label = "dev.boogles.logbook"
 
 // runArg is the daemon subcommand every entry starts.
 const runArg = "run"
+
+// launchdThrottle is the LaunchAgent's ThrottleInterval in seconds:
+// launchd starts the job at most once in that time, so a daemon that keeps
+// crashing can't spin. A restart sooner than that waits out the rest.
+const launchdThrottle = 30
 
 // LaunchdPlist returns the LaunchAgent for binPath. The job starts at
 // login, is restarted only when it exits unsuccessfully (a crash), runs as
@@ -37,7 +43,7 @@ func LaunchdPlist(binPath, logPath string) []byte {
 		<false/>
 	</dict>
 	<key>ThrottleInterval</key>
-	<integer>30</integer>
+	<integer>` + strconv.Itoa(launchdThrottle) + `</integer>
 	<key>ProcessType</key>
 	<string>Background</string>
 	<key>StandardOutPath</key>
