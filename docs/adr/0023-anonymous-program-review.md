@@ -16,12 +16,13 @@ Fraud Squad investigations may need person-level history and broader account inf
 
 - The first program review is about the submitted project: dates, time totals, and the evidence needed to decide.
 - The review link, the program's inbox and the program's one-submission endpoint return no submitter identity and no Hackatime account, link or trust information. Device names become generic labels and operating systems are left out.
-- Hackatime trust refresh, account-link checks and Logbook bans (ADR 0024) stay on the server. They still gate approving and adjusting, and every refusal gets the same generic message.
+- Keep Hackatime trust refresh and account-link checks on the server. They still gate approval or adjustment, but ordinary reviewers receive a generic explanation when the gate blocks a decision.
+- Keep the owner-only Fraud Squad application on the OAuth app page. Owners can enter Slack IDs directly or select eligible app members. Every requested ID must be linked to a current app member. Maker-admin approval is required for the initial roster and every change; a pending request cannot be edited, and an approved roster remains active while an update is pending.
+- Only the approved and individually consented Fraud Squad API may return person-level investigation data. Admin-panel rights do not automatically grant that scope or investigator membership.
+- **Logbook bans** (ADR 0024) gate approving and adjusting on the server too, with the same generic message, so the review stays anonymous about them.
 - **Binding a link to its applicant: the submitter check.** A program's members, on the review link, and the program's own client-credentials token, by submission id, can ask whether a submission was made by a given Logbook username or by the account with a given linked Slack ID. The answer is only match or no match. Each check is audited with what was asked and the answer, and limited to a burst of 120, refilled at 120 an hour, per member and per program app. A program binds a link by asking with an identity it already trusts: the Slack ID from its own Hack Club sign-in, or the Logbook username from the applicant's OAuth connection (`GET /api/v1/authenticated/me`), never a name the applicant typed. The integration guide (docs/integrations/ysws.md) gives the steps.
 - **History.** Once a submission is ready, its review shows the submitter's earlier submissions of the same project to the same program, with their dates, status, counted time and decision, and only a count of the earlier ones to other programs. One program never learns another program's name, dates or decisions, and nobody holding a link learns them either.
 - A program that requires a linked Hackatime account reads it from its applicant's own OAuth connection (`logbook.hackatime_id` and `trust_factor` on `authenticated/me`), not from the review.
-- Keep the owner-only Fraud Squad application on the OAuth app page. Owners can enter Slack IDs directly or select eligible app members. Every requested ID must be linked to a current app member. Maker-admin approval is required for the initial roster and every change; a pending request cannot be edited, and an approved roster remains active while an update is pending.
-- Only the approved and individually consented Fraud Squad API may return person-level investigation data. Admin-panel rights do not automatically grant that scope or investigator membership.
 
 ## Considered
 
@@ -31,9 +32,9 @@ Fraud Squad investigations may need person-level history and broader account inf
 ## Consequences
 
 - A reviewer judges project time and evidence without seeing who submitted or their Hackatime details.
-- A program can bind each pasted link to its applicant, but can't discover who made a submission it has no candidate for, except by guessing, which the rate limit bounds and the audit log shows.
-- The submission service still stores the submitter and trust inputs to enforce ownership, eligibility and audit rules; these stay on the server.
-- This is a breaking change for program integrations: `user` (`username`, `display_name`, `hackatime_id`) and the packet's `trust` are gone from program responses since 8 Dec 2026, and docs/api/submissions.md says so. Integrations move to the submitter check and the applicant's OAuth connection.
-- The anonymity is partial by design: commit links in the packet still name the GitHub repository the submitter chose for the project.
+- The submission service still stores the submitter ID and trust inputs to enforce ownership, eligibility, and audit rules; these remain server-side.
 - Owners can request or update an investigator roster from the app page. Slack IDs are checked against the app's linked members both when submitted and when approved.
 - Fraud Squad remains a separate, narrow, auditable path; it does not give server-admin access.
+- A program can bind each pasted link to its applicant, but can't discover who made a submission it has no candidate for, except by guessing, which the rate limit bounds and the audit log shows.
+- This is a breaking change for program integrations: `user` (`username`, `display_name`, `hackatime_id`) and the packet's `trust` are gone from program responses since 8 Dec 2026, and docs/api/submissions.md says so. Integrations move to the submitter check and the applicant's OAuth connection.
+- The anonymity is partial by design: commit links in the packet still name the GitHub repository the submitter chose for the project.
