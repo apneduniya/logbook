@@ -96,6 +96,7 @@ func run() error {
 			BaseURL:      cfg.HCA.BaseURL,
 			ClientID:     cfg.HCA.ClientID,
 			ClientSecret: cfg.HCA.ClientSecret.Reveal(),
+			NoSlackID:    !cfg.HCASlackID,
 		},
 		SecretKey:          key,
 		SessionTTL:         cfg.SessionTTL,

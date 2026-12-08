@@ -33,6 +33,10 @@ type HCAConfig struct {
 	BaseURL      string // e.g. https://auth.hackclub.com
 	ClientID     string
 	ClientSecret string
+	// NoSlackID makes sign-in ask only for email and name, for an HCA app
+	// that doesn't allow the slack_id scope yet: HCA shows its own error page
+	// for a scope the app doesn't allow, so the browser never comes back.
+	NoSlackID bool
 }
 
 // Options configures a Service. Zero durations take the defaults below.

@@ -14,8 +14,10 @@ import (
 
 // hcaScopes are the account fields sign-in asks for: email, name and the
 // user's Slack ID. See HCA's /docs/api for the scope list. The HCA app must
-// allow slack_id; while it doesn't, sign-in falls back to hcaScopesNoSlack
-// (handler.go, callback).
+// allow slack_id. While it doesn't, run with HCAConfig.NoSlackID, which asks
+// for hcaScopesNoSlack: auth.hackclub.com shows its own error page for a
+// scope the app doesn't allow. An HCA that sends the browser back with
+// invalid_scope instead gets one retry without it (handler.go, callback).
 var (
 	hcaScopes        = []string{"email", "name", "slack_id"}
 	hcaScopesNoSlack = []string{"email", "name"}
@@ -55,6 +57,10 @@ func newHCAClient(cfg HCAConfig, redirectURL string, client *http.Client) *hcaCl
 	if cfg.ClientID == "" {
 		return &hcaClient{http: client}
 	}
+	scopes := hcaScopes
+	if cfg.NoSlackID {
+		scopes = hcaScopesNoSlack
+	}
 	return &hcaClient{
 		oauth: &oauth2.Config{
 			ClientID:     cfg.ClientID,
@@ -66,7 +72,7 @@ func newHCAClient(cfg HCAConfig, redirectURL string, client *http.Client) *hcaCl
 				AuthStyle: oauth2.AuthStyleInParams,
 			},
 			RedirectURL: redirectURL,
-			Scopes:      hcaScopes,
+			Scopes:      scopes,
 		},
 		meURL: base + "/api/v1/me",
 		http:  client,

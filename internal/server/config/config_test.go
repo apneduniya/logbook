@@ -13,6 +13,28 @@ func setBaseEnv(t *testing.T) {
 	t.Setenv("LOGBOOK_WEB_URL", "https://logbook.boogles.dev")
 }
 
+func TestLoadHCASlackID(t *testing.T) {
+	for _, tc := range []struct {
+		env  string // "" leaves the variable unset
+		want bool
+	}{{"", true}, {"true", true}, {"false", false}} {
+		t.Run("LOGBOOK_HCA_SLACK_ID="+tc.env, func(t *testing.T) {
+			setBaseEnv(t)
+			t.Setenv("LOGBOOK_BASE_URL", "https://api.logbook.boogles.dev")
+			if tc.env != "" {
+				t.Setenv("LOGBOOK_HCA_SLACK_ID", tc.env)
+			}
+			c, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.HCASlackID != tc.want {
+				t.Errorf("HCASlackID = %v, want %v", c.HCASlackID, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadDevLogin(t *testing.T) {
 	tests := []struct {
 		name     string

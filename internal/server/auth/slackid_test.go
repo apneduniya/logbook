@@ -6,7 +6,24 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/apneduniya/logbook/internal/server/auth"
 )
+
+// While the HCA app doesn't allow slack_id, the server runs with
+// LOGBOOK_HCA_SLACK_ID=false and leaves the scope out of the request:
+// auth.hackclub.com would stop on its own error page rather than send the
+// browser back, so the invalid_scope retry below would never run.
+func TestSignInWithoutAskingForSlackID(t *testing.T) {
+	e := newEnv(t, func(o *auth.Options) { o.HCA.NoSlackID = true })
+	if got := e.startLogin("").location.Query().Get("scope"); got != "email name" {
+		t.Fatalf("scope = %q, want email name", got)
+	}
+	e.login(fakeIdentity{ID: "ident!noslack", FirstName: "Nora"})
+	if got := e.slackIDOf("ident!noslack"); got != "" {
+		t.Fatalf("Slack ID = %q, want none", got)
+	}
+}
 
 // slackIDOf returns the Slack ID stored for an HCA identity.
 func (e *env) slackIDOf(hcaID string) string {

@@ -34,6 +34,12 @@ type Config struct {
 	HCA       OAuthClient `envPrefix:"LOGBOOK_HCA_"`
 	Hackatime OAuthClient `envPrefix:"LOGBOOK_HACKATIME_"`
 
+	// HCASlackID makes sign-in ask Hack Club Auth for the slack_id scope.
+	// Set it to false while the HCA app doesn't allow that scope:
+	// auth.hackclub.com shows its own error page for a scope the app doesn't
+	// allow, so nobody could sign in.
+	HCASlackID bool `env:"LOGBOOK_HCA_SLACK_ID" envDefault:"true"`
+
 	SessionTTL        time.Duration `env:"LOGBOOK_SESSION_TTL" envDefault:"720h"`
 	ShutdownTimeout   time.Duration `env:"LOGBOOK_SHUTDOWN_TIMEOUT" envDefault:"15s"`
 	DevInsecureCookie bool          `env:"LOGBOOK_DEV_INSECURE_COOKIE" envDefault:"false"`
