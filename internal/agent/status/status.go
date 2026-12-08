@@ -19,8 +19,12 @@ type Snapshot struct {
 	// Capabilities lists what the running agent offers beyond tracking,
 	// such as "browser_submit" (localapi.CapabilityBrowserSubmit). It is
 	// empty when the daemon isn't running.
-	Capabilities []string  `json:"capabilities"`
-	GeneratedAt  time.Time `json:"generated_at"`
+	Capabilities []string `json:"capabilities"`
+	// BrowserSubmitProblem says why the running agent doesn't list
+	// "browser_submit" (BrowserSubmitProblem); "" when it does, or when
+	// the daemon isn't running.
+	BrowserSubmitProblem string    `json:"browser_submit_problem,omitempty"`
+	GeneratedAt          time.Time `json:"generated_at"`
 	// DaemonRunning is false when the CLI built this from the database alone.
 	DaemonRunning bool      `json:"daemon_running"`
 	StartedAt     time.Time `json:"started_at,omitzero"`

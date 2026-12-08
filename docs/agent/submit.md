@@ -66,7 +66,7 @@ The plan call has 3 minutes (`serverapi.PlanTimeout`) and reads at most 256 MiB;
 
 The project page's "Submit these hours" panel can run the same submission through the running agent, without a terminal (ADR 0009, "Browser submissions"; [docs/web.md](../web.md#submissions)). It needs:
 
-- agent v0.3.0 or later (`logbook status` shows `Version: v0.3.0 (can submit hours from the Logbook website)`), on the default local address `127.0.0.1:47231`;
+- agent v0.3.0 or later (`logbook status` shows `Version: v0.3.0 (can submit hours from the Logbook website)`, or says why it can't), on the default local address `127.0.0.1:47231`;
 - the agent signed in to the server whose website it is: the agent takes requests only from the web origin paired with its server URL (`config.WebOrigin`: the API host without its `api.` label);
 - a browser that can reach the agent from an https page. Chrome, Edge and Firefox can, after asking the user for "local network access". Safari can't (it treats `http://127.0.0.1` as mixed content).
 

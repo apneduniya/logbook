@@ -128,9 +128,12 @@ func printStatus(w *strings.Builder, s status.Snapshot, addr, key string) {
 	} else {
 		p("Agent:      not running; start it with `logbook run`")
 	}
-	if slices.Contains(s.Capabilities, localapi.CapabilityBrowserSubmit) {
+	switch {
+	case slices.Contains(s.Capabilities, localapi.CapabilityBrowserSubmit):
 		p("Version:    %s (can submit hours from the Logbook website)", s.Version)
-	} else {
+	case s.DaemonRunning && s.BrowserSubmitProblem != "":
+		p("Version:    %s (can't submit hours from the Logbook website: %s)", s.Version, s.BrowserSubmitProblem)
+	default:
 		p("Version:    %s", s.Version)
 	}
 	signedIn := "no; run `logbook login --key <key>`"
