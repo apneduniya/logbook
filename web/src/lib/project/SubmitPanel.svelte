@@ -272,17 +272,12 @@
 									Your browser may ask to let this site reach apps on this computer.
 								</span>
 							{:else if agent.kind === 'old'}
+								<!-- Also true before agent v0.3.0 is released: it doesn't say reinstalling updates the agent. -->
 								<p class="warn">
-									The Logbook agent on this computer can’t take submissions from this site: it’s
-									older than {MIN_AGENT_VERSION}, or signed in to another Logbook. Run the install
-									command from
-									<a
-										class="link underline underline-offset-2"
-										href="{resolve('/settings')}#install"
-									>
-										Settings
-									</a>
-									again to update it, or use the command above.
+									The Logbook agent on this computer can’t take submissions from this website: that
+									needs agent {MIN_AGENT_VERSION} or later, signed in to this Logbook.
+									<span class="mono">logbook status</span> shows its version and, from {MIN_AGENT_VERSION},
+									what’s missing. Use the command above instead.
 								</p>
 							{:else if agent.kind === 'unreachable'}
 								<p class="warn">
