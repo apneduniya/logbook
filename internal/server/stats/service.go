@@ -69,7 +69,8 @@ type Day struct {
 	Seconds int64  `json:"seconds"`
 	// CreditedSeconds is the agent's credited time (see Summary).
 	CreditedSeconds *int64 `json:"credited_seconds"`
-	AISeconds       int64  `json:"ai_seconds"`
+	// AISeconds is 60 s for every minute any device labelled agent.
+	AISeconds int64 `json:"ai_seconds"`
 }
 
 // ProjectItem is one project's raw time and, for users with a device, its
@@ -79,7 +80,9 @@ type ProjectItem struct {
 	Name            string `json:"name"`
 	Seconds         int64  `json:"seconds"`
 	CreditedSeconds *int64 `json:"credited_seconds"`
-	AISeconds       int64  `json:"ai_seconds"`
+	// AISeconds is 60 s for every minute any device labelled agent for the
+	// project.
+	AISeconds int64 `json:"ai_seconds"`
 }
 
 // RhythmBucket is one weekday/hour cell of the coding-rhythm heatmap.
@@ -120,12 +123,18 @@ type Summary struct {
 	// "you" time (the multi_device flag); they are capped, not added.
 	MultiDeviceMinutes *int64 `json:"multi_device_minutes"`
 
-	Projects         []ProjectItem  `json:"projects"`
-	Languages        []Item         `json:"languages"`
-	Editors          []Item         `json:"editors"`
-	OperatingSystems []Item         `json:"operating_systems"`
-	Categories       []Item         `json:"categories"`
-	CodingRhythm     []RhythmBucket `json:"coding_rhythm"`
+	Projects  []ProjectItem `json:"projects"`
+	Languages []Item        `json:"languages"`
+	// Editors is raw time per editor, like every plain seconds field.
+	Editors []Item `json:"editors"`
+	// AIEditors is agent time per AI tool (the harness the agent saw):
+	// 60 s for every minute any device labelled agent, each minute under
+	// one tool. Empty without a device.
+	AIEditors        []Item `json:"ai_editors"`
+	OperatingSystems []Item `json:"operating_systems"`
+	Categories       []Item `json:"categories"`
+	// CodingRhythm is raw time per local weekday and hour, all 168 of them.
+	CodingRhythm []RhythmBucket `json:"coding_rhythm"`
 	// Days has one entry per local date in the range, zero-filled.
 	Days []Day `json:"days"`
 }
@@ -205,7 +214,7 @@ func (s *Service) Summary(ctx context.Context, userID uuid.UUID, from, to time.T
 func buildSummary(rows []db.StatsBreakdownRow, first, last Date, tz *time.Location) Summary {
 	sum := Summary{
 		Start: first.String(), End: last.String(), Timezone: tz.String(),
-		Projects: []ProjectItem{}, Languages: []Item{}, Editors: []Item{},
+		Projects: []ProjectItem{}, Languages: []Item{}, Editors: []Item{}, AIEditors: []Item{},
 		OperatingSystems: []Item{}, Categories: []Item{},
 	}
 	perDay := map[string]int64{}
@@ -267,7 +276,6 @@ func addCredited(sum *Summary, rows []db.StatsCreditedBreakdownRow) {
 	perDay := map[string]int64{}
 	aiProject := map[string]int64{}
 	aiDay := map[string]int64{}
-	aiEditors := map[string]int64{}
 	for _, r := range rows {
 		switch r.Dimension {
 		case "credited":
@@ -281,7 +289,7 @@ func addCredited(sum *Summary, rows []db.StatsCreditedBreakdownRow) {
 		case "ai_day":
 			aiDay[r.Key] = r.Seconds
 		case "ai_editor":
-			aiEditors[r.Key] = r.Seconds
+			sum.AIEditors = append(sum.AIEditors, Item{Name: r.Key, Seconds: r.Seconds})
 		case "label":
 			switch r.Key {
 			case "you":
@@ -320,20 +328,7 @@ func addCredited(sum *Summary, rows []db.StatsCreditedBreakdownRow) {
 		sum.Days[i].CreditedSeconds = &v
 		sum.Days[i].AISeconds = aiDay[sum.Days[i].Date]
 	}
-	if len(aiEditors) > 0 {
-		editors := make(map[string]int64, len(sum.Editors)+len(aiEditors))
-		for _, item := range sum.Editors {
-			editors[item.Name] += item.Seconds
-		}
-		for name, seconds := range aiEditors {
-			editors[name] += seconds
-		}
-		sum.Editors = sum.Editors[:0]
-		for name, seconds := range editors {
-			sum.Editors = append(sum.Editors, Item{Name: name, Seconds: seconds})
-		}
-		SortItems(sum.Editors)
-	}
+	SortItems(sum.AIEditors)
 }
 
 // sortProjects orders projects by the largest tracked total across raw,

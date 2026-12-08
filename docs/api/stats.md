@@ -13,10 +13,11 @@ live updates. Packages: `internal/server/stats`, `internal/server/projects`,
   - **public** means no auth is needed.
 - **Errors** are `{"error": "message"}`. Any 5xx is `{"error": "internal error"}`.
 - **Times** are RFC 3339 in UTC. **Dates** are `YYYY-MM-DD` local dates in the user's time zone (`timezone` on their profile).
-- **Two kinds of time** (ADR 0014):
-  - **Raw time** comes from editor heartbeats (the Hackatime-equivalent rollup): time on minutes labelled `you`. Every plain `seconds`, `total_seconds`, `all_time_seconds` and `last_7_days_seconds` field is raw time, exactly as before. Agent and idle time appear only under `labels`.
+- **Kinds of time** (ADR 0014):
+  - **Raw time** comes from editor heartbeats (the Hackatime-equivalent rollup): time on minutes labelled `you`. Every plain `seconds`, `total_seconds`, `all_time_seconds` and `last_7_days_seconds` field is raw time, exactly as before. Raw agent and idle time appear only under `labels`.
   - **Credited time** comes from the Logbook agent's struggle engine (`credited_*` fields). For each minute it is the sum over the user's devices and projects, capped at 60 s; when the cap applies, each project gets its share, rounded down.
-  - Every `credited_*` field is `null` when the user has never registered a device ("no evidence"), and a number (possibly `0`) once they have, even if all their devices are revoked.
+  - **Agent time** (`ai_seconds` and `ai_editors`) also comes from the agent: 60 s for every minute that any of the user's devices labelled `agent`. A minute counts once, however many devices report it, and also when another device credited `you` time in it. It is never credited.
+  - Every `credited_*` field is `null` when the user has never registered a device ("no evidence"), and a number (possibly `0`) once they have, even if all their devices are revoked. Agent time is `0` or `[]` without a device.
 - **CORS:** browsers on the web origin (`LOGBOOK_WEB_URL`) may call these endpoints with credentials (ADR 0011; see [auth.md](auth.md#cors)).
 - Every `/me` endpoint reads and writes only the signed-in user's data.
 
@@ -51,23 +52,29 @@ The range can be at most 366 days.
   "projects":   [{ "name": "logbook", "seconds": 10000, "credited_seconds": 8000, "ai_seconds": 1200 }],
   "languages":  [{ "name": "Go", "seconds": 9000 }],
   "editors":    [{ "name": "vscode", "seconds": 12345 }],
-  "operating_systems": [{ "name": "Windows", "seconds": 12345 }],
+  "ai_editors": [{ "name": "claude-code", "seconds": 1200 }],
+  "operating_systems": [{ "name": "linux", "seconds": 12345 }],
   "categories": [{ "name": "coding", "seconds": 12000 }],
-  "coding_rhythm": [{ "weekday": 0, "hour": 14, "seconds": 1200 }],
+  "coding_rhythm": [{ "weekday": 0, "hour": 0, "seconds": 0 },
+                    { "weekday": 0, "hour": 1, "seconds": 600 }],
   "days": [{ "date": "2026-11-14", "seconds": 0, "credited_seconds": 0, "ai_seconds": 0 },
            { "date": "2026-11-15", "seconds": 1800, "credited_seconds": 1500, "ai_seconds": 300 }]
 }
 ```
 
+- `total_seconds`, `labels`, `languages`, `editors`, `operating_systems`, `categories`, `coding_rhythm` and every plain `seconds` are raw time (see Conventions).
+  - `editors` is raw time per editor. Agent time never appears in it, even for an AI tool with an editor's name (`cursor`).
+  - `operating_systems` is raw time per operating system, as each heartbeat's user agent or body named it, in lowercase (`linux`, `macos`, `windows`, ...). Heartbeats with none count under `Unknown`.
+  - `coding_rhythm` is raw time per weekday and hour in the user's time zone. It always has all 168 entries, zeros included, in order from Monday 00:00. `weekday` is 0 for Monday through 6 for Sunday; `hour` is 0 through 23.
 - `credited_seconds` is the agent's credited time in the range (see Conventions).
 - `credited_labels` counts the minutes the agent reported, 60 s each, by label. A minute is counted once, under its strongest label across devices and projects (`you`, then `agent`, then `idle`).
 - `multi_device_minutes` counts minutes in which two or more devices credited `you` time (the `multi_device` flag). They are capped, not added.
-- `projects` includes projects that have credited time but no raw time (`seconds: 0`). Each project has `credited_seconds`.
-- `projects[].ai_seconds` is time labelled `agent` for that project. `days[].ai_seconds` is agent time by local date, counting each agent-labelled minute even if human activity also exists in that minute. Both are zero when there is no agent time.
-- `coding_rhythm` contains the non-zero weekday/hour buckets for keyboard time. `weekday` is 0 for Monday through 6 for Sunday; `hour` is local time from 0 through 23. Omitted weekday/hour pairs have zero time.
-- With `project`, credited time counts only that project, but the 60-second cap is still worked out over every project of the minute.
-- Lists are sorted by `seconds` (largest first), then by name; `projects` breaks ties by `credited_seconds`. They are `[]` when empty.
-- `operating_systems` is grouped from the operating system recorded with each heartbeat and retained in per-minute rollups.
+- Agent time (see Conventions):
+  - `projects[].ai_seconds` counts the minutes labelled `agent` for that project, and `days[].ai_seconds` those on that local date.
+  - `ai_editors` is agent time per AI tool (`claude-code`, `codex`, `gemini-cli`, `opencode`, `cursor` or `copilot`). Each minute counts once, under the tool of the minute's most recently uploaded agent row. Minutes from agents that don't report a tool are left out.
+- `projects` includes projects that have only credited or agent time (`seconds: 0`). Each project has `credited_seconds`.
+- With `project`, credited and agent time count only that project. The 60-second cap on credited time is still worked out over every project of the minute.
+- `projects` is sorted by tracked time, largest first: the larger of `seconds` and `credited_seconds`, plus `ai_seconds`; then by name. The other lists are sorted by `seconds`, largest first, then by name. Lists are `[]` when empty.
 - `days` has one entry for every date in the range, with zeros filled in.
 - A day is a local calendar day, so a DST change day has 23 or 25 hours.
 
@@ -85,7 +92,7 @@ Auth: session. Returns today's summary in the user's time zone, plus their strea
 { "streak": { "current": 4, "longest": 21 } }
 ```
 
-- A day counts towards a streak when it has at least 15 minutes of credited time.
+- A day counts towards a streak when it has at least 15 minutes of raw time.
 - `current` counts back from today. If today hasn't reached 15 minutes yet, it counts back from yesterday, so the streak isn't broken before the day ends.
 - `longest` covers all of the user's history. The server caches each user's qualifying days and re-reads only the days whose minutes changed, so polling this endpoint is cheap.
 
@@ -115,9 +122,14 @@ A project appears once it has tracked time or saved settings.
 }
 ```
 
-- `total_seconds` is all-time raw time at the keyboard. `credited_seconds` is all-time human time credited by the agent (`null` without a device). `ai_seconds` is AI-only time, one minute per agent-labelled minute.
-- On project responses, `hackatime_seconds` and `logbook_seconds` split `total_seconds` by imported Hackatime heartbeats and heartbeats tracked directly by Logbook. They add up to `total_seconds`; duplicate heartbeats count once. The project list includes these fields so the dashboard can combine imported history with time counted by the Logbook agent.
-- A project with AI-only time and no keyboard activity is listed too, with `total_seconds: 0` and its `ai_seconds` set.
+- `total_seconds` is all-time raw time (see Conventions).
+- `hackatime_seconds` and `logbook_seconds` split `total_seconds` minute by minute, and always add up to it:
+  - `hackatime_seconds` is the time in minutes that only heartbeats from the Hackatime import reach into. Each heartbeat reaches back to the latest earlier heartbeat, at most 2 minutes: the span the duration rule credits (see [ingest.md](ingest.md#how-time-is-counted)).
+  - `logbook_seconds` is the rest: minutes that a heartbeat Logbook received itself, from an editor plugin or the agent, reaches into.
+  - A minute Logbook received a heartbeat for counts as Logbook's even when Hackatime's copy of that heartbeat was imported too. So `hackatime_seconds` never includes time Logbook saw itself.
+- `credited_seconds` is all-time human time credited by the agent, capped at 60 s per minute (`null` without a device).
+- `ai_seconds` is 60 s for every minute that any of the user's devices labelled `agent` for this project. A minute counts once, however many devices report it, and also when another device credited `you` time in it. It is `0` without a device.
+- A project with agent time and no raw time is listed too, with `total_seconds: 0` and its `ai_seconds` set.
 - `last_activity` is the end of the last tracked minute of any label, from heartbeats or the agent. It is `null` when the project has settings but no tracked time.
 - `hidden` projects are left out of the public profile entirely, including its totals and languages.
 

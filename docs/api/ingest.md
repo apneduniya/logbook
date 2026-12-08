@@ -146,7 +146,7 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
                     "text": "1 hr 1 min", "total_seconds": 3660},
     "languages": [{"name": "Go", "...": "..."}],
     "machines": [],
-    "operating_systems": [{"name": "Windows", "...": "..."}],
+    "operating_systems": [{"name": "linux", "...": "..."}],
     "projects": [
       {"decimal": "1.00", "digital": "1:00:00", "hours": 1, "minutes": 0, "name": "logbook",
        "percent": 98.36, "seconds": 0, "text": "1 hr", "total_seconds": 3600},
@@ -160,7 +160,8 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
 ```
 
 - Every list is an array, never `null`. Lists are sorted by time, longest first.
-- `machines` and `dependencies` are always empty: rollups don't keep them. `operating_systems` are grouped from each heartbeat's operating system.
+- `machines` and `dependencies` are always empty: rollups don't keep them.
+- `operating_systems` groups the time by each heartbeat's operating system, in lowercase as its user agent or body named it (`linux`, `macos`, `windows`, ...). Heartbeats with none count under `Unknown`.
 - Heartbeats without a project are counted under `Unknown`; an empty language is `Other`, an empty editor `Unknown`.
 - `text` follows WakaTime: `2 hrs 17 mins`, `1 hr`, `49 mins`, `7 secs`; `0 secs` when there's no activity.
 
@@ -168,4 +169,8 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
 
 ## How time is counted
 
-See `internal/server/ingest/rollup/doc.go`. In short: each heartbeat is credited the gap to the user's next heartbeat (across all machines), up to 2 minutes; longer gaps credit nothing. Time is stored per minute, never more than 60 seconds per minute.
+See `internal/server/ingest/rollup/doc.go`. In short:
+
+- Each heartbeat is credited the gap since the user's previous heartbeat (across all machines), at most 2 minutes, placed just before it. A longer break still credits 2 minutes, as in Hackatime.
+- Time is stored per minute and per project, language, editor, operating system and category, never more than 60 seconds per minute. Heartbeats without a project or operating system count under `Unknown`.
+- Each minute also records whether it is imported: whether only heartbeats from the Hackatime import reach into it. A heartbeat reaches back over the span it is credited; heartbeats at the same instant share it. Project responses report imported time as `hackatime_seconds` ([stats.md](stats.md#projects)).

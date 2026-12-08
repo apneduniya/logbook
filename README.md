@@ -62,16 +62,16 @@ LOGBOOK_HACKATIME_CLIENT_ID=<Hackatime OAuth client ID>
 LOGBOOK_HACKATIME_CLIENT_SECRET=<Hackatime OAuth client secret>
 ```
 
-Start the database, API, and web app from the repository root:
+Start the database, API, and web app from the repository root with `make dev-up`, or:
 
 ```sh
-docker compose -f deploy/compose.dev.yml up --build --wait
+docker compose -f deploy/compose.devstack.yml up --build --wait
 ```
 
-Open the web app at [http://localhost:5173](http://localhost:5173). The API is available at [http://localhost:8080](http://localhost:8080). Stop the stack with:
+Open the web app at [http://localhost:5173](http://localhost:5173). The API is available at [http://localhost:8080](http://localhost:8080). Stop the stack with `make dev-down`, or:
 
 ```sh
-docker compose -f deploy/compose.dev.yml down
+docker compose -f deploy/compose.devstack.yml down
 ```
 
 The development database lives in a Docker volume and remains available after the stack stops. For native Go and web development, see the [Makefile](Makefile) and [web development guide](web/README.md).
@@ -104,7 +104,7 @@ Run the web checks with:
 make web-check
 ```
 
-Database-backed tests use PostgreSQL; `make db-up` starts the development database when you need it. After changing SQL queries, regenerate the Go database layer with `make generate`.
+Database-backed tests use PostgreSQL; `make db-up` starts only the development database (`deploy/compose.dev.yml`), with no `deploy/.env` needed. After changing SQL queries, regenerate the Go database layer with `make generate`.
 
 ## Documentation
 

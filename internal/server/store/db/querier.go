@@ -424,14 +424,12 @@ type Querier interface {
 	// heartbeats too.
 	ProgramUserByPublicID(ctx context.Context, publicID int64) (ProgramUserByPublicIDRow, error)
 	ProgramUserByUsername(ctx context.Context, username string) (ProgramUserByUsernameRow, error)
-	// The same source split for every project in one pass, for the dashboard's
-	// project list. Previous heartbeat is global to the user, matching the
-	// per-project query above.
-	ProjectsAllSourceTotals(ctx context.Context, userID uuid.UUID) ([]ProjectsAllSourceTotalsRow, error)
 	// All-time human-credit seconds and agent-only minutes per project, plus the
 	// last minute any device reported for it.
 	ProjectsCreditedTotals(ctx context.Context, arg ProjectsCreditedTotalsParams) ([]ProjectsCreditedTotalsRow, error)
-	// Per (project, language): credited seconds and last activity of any label.
+	// Per (project, language): raw seconds, the part of them in imported minutes
+	// (only heartbeats from the Hackatime import reach into them), and the last
+	// minute of any label.
 	ProjectsMinuteTotals(ctx context.Context, arg ProjectsMinuteTotalsParams) ([]ProjectsMinuteTotalsRow, error)
 	// Creates the settings row with defaults if it doesn't exist yet, so that
 	// ProjectsSettingsGetForUpdate always has a row to lock.
@@ -443,10 +441,6 @@ type Querier interface {
 	ProjectsSettingsList(ctx context.Context, userID uuid.UUID) ([]Project, error)
 	// Partial update: a NULL argument keeps the current (or default) value.
 	ProjectsSettingsUpsert(ctx context.Context, arg ProjectsSettingsUpsertParams) (Project, error)
-	// Compute the imported share of a project's raw activity. The project page
-	// applies this ratio to the minute-capped total so source amounts still add
-	// up exactly when several projects overlap a minute's 60-second cap.
-	ProjectsSourceTotals(ctx context.Context, arg ProjectsSourceTotalsParams) ([]ProjectsSourceTotalsRow, error)
 	PublicPrograms(ctx context.Context) ([]PublicProgramsRow, error)
 	// Adds a level read for the user to hackatime_trust_history: when the newest
 	// row has the same level, its checked_at moves forward; otherwise (a change,

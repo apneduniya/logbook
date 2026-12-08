@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -419,6 +420,10 @@ type statusBar struct {
 		Categories []struct {
 			Name string `json:"name"`
 		} `json:"categories"`
+		OperatingSystems []struct {
+			Name         string  `json:"name"`
+			TotalSeconds float64 `json:"total_seconds"`
+		} `json:"operating_systems"`
 		Range struct {
 			Date     string `json:"date"`
 			Start    string `json:"start"`
@@ -500,6 +505,51 @@ func TestStatusBarToday(t *testing.T) {
 	}
 	if gt, _ := raw.Data["grand_total"].(map[string]any); gt["text"] != "0 secs" || gt["total_seconds"] != 0.0 {
 		t.Fatalf("empty grand_total = %v", gt)
+	}
+}
+
+// The status bar's operating_systems come from each heartbeat's user agent,
+// with "Unknown" when it names none, and only from the caller's own time.
+func TestStatusBarOperatingSystems(t *testing.T) {
+	s := newServer(t)
+	carol := newUser(t, s.st, "UTC")
+	dave := newUser(t, s.st, "UTC")
+	start := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
+	post := func(user uuid.UUID, userAgent string, from, to int) {
+		t.Helper()
+		var parts []string
+		for i := from; i <= to; i++ {
+			parts = append(parts, fmt.Sprintf(`{"entity":"/x/%d","time":%f,"project":"logbook"}`,
+				i, unix(start.Add(time.Duration(i)*30*time.Second))))
+		}
+		rec := s.do(t, http.MethodPost, "/api/v1/users/current/heartbeats.bulk", user, "["+strings.Join(parts, ",")+"]",
+			map[string]string{"User-Agent": userAgent})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("posting: status %d", rec.Code)
+		}
+	}
+	macUserAgent := "wakatime/v1.102.1 (darwin-23.1.0-arm64) go1.23.4 vscode/1.95.3 vscode-wakatime/24.9.1"
+	post(carol, cliUserAgent, 0, 2)  // 09:00 to 09:01, Linux: 60 s
+	post(carol, macUserAgent, 3, 5)  // to 09:02:30, macOS: 90 s
+	post(carol, "Mozilla/5.0", 6, 6) // to 09:03, no OS: 30 s
+	post(dave, "wakatime/v1.102.1 (windows-10.0.22631-x86_64) go1.23.4 vscode/1.95.3 vscode-wakatime/24.9.1", 0, 20)
+
+	rec := s.do(t, http.MethodGet, "/api/v1/users/current/statusbar/today", carol, "", nil)
+	var sb statusBar
+	if err := json.Unmarshal(rec.Body.Bytes(), &sb); err != nil {
+		t.Fatal(err)
+	}
+	type counter struct {
+		name    string
+		seconds float64
+	}
+	var got []counter
+	for _, c := range sb.Data.OperatingSystems {
+		got = append(got, counter{c.Name, c.TotalSeconds})
+	}
+	want := []counter{{"macos", 90}, {"linux", 60}, {"Unknown", 30}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("operating_systems = %+v, want %+v", got, want)
 	}
 }
 

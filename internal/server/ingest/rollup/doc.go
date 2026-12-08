@@ -30,18 +30,34 @@
 // rounded to whole numbers with the largest-remainder method, so the rounded
 // groups of a minute add up to the rounded total and never exceed 60.
 //
-// # Empty project
+// # Empty project and operating system
 //
 // Heartbeats with no project are rolled up under the project name "Unknown",
 // which is how WakaTime and Hackatime display them. Raw heartbeats keep the
-// empty string, and no projects row is created for it.
+// empty string, and no projects row is created for it. A heartbeat's
+// operating system is part of the key the same way: rows are split by it,
+// and heartbeats without one are rolled up under "Unknown".
+//
+// # Imported minutes
+//
+// Each row also says whether its minute is imported: whether only heartbeats
+// from the Hackatime history import reach into it. A heartbeat reaches back
+// over the span since the previous instant, capped at Timeout: the span the
+// duration rule credits. Heartbeats at the same instant share that span,
+// although only the first of them in timeline order is credited it. So when
+// a Hackatime copy of a heartbeat sits at the same instant as the copy
+// Logbook received, the minute counts as Logbook's whichever copy is
+// credited. A minute that any heartbeat Logbook received reaches into is
+// never imported, so dashboards can add imported history to Logbook's own
+// time without counting a minute twice.
 //
 // # Recompute windows
 //
 // Heartbeats arrive out of order (bulk uploads, offline queues, imports), so a
 // batch can change minutes that were already rolled up. A new heartbeat at t
 // changes only its own credit, which lies in [t-Timeout, t), and its
-// successor's credit, which lies in [t, t+Timeout). Windows therefore
+// successor's credit, which lies in [t, t+Timeout); the spans that decide
+// which minutes are imported change in the same places. Windows therefore
 // recomputes the whole minutes covering [t-Timeout, t+Timeout] for every new
 // heartbeat, merging windows that are close together. Recomputing a window
 // needs the heartbeats in ReadRange(window), which adds Timeout on each side,
