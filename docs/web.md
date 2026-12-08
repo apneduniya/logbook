@@ -147,6 +147,15 @@ When `credited_*` is `null` (no device ever registered), nothing is counted yet:
 - Home shows an "Install the agent" panel above the dashboard, with the install command. It waits for the agent's first upload, then the home reloads without it.
 - The streak counts days with 15 minutes at the keyboard, so it shows without a device too.
 
+## Known limits
+
+- **Total time on All Time can count a minute twice:** a minute an agent labelled `agent` from AI events alone, while another editor's heartbeats for it reached Logbook only through the Hackatime import, is both agent-alone and imported time ([stats.md](api/stats.md#projects)).
+- **All Time starts on 1 January 2024 at the earliest,** where the Hackatime import and agent minutes start. Heartbeats dated earlier, which only a backdated upload can make, don't show. An exact start would need the server's date of first activity.
+- **Home keeps three layout bugs from the dashboard it was ported from,** for parity:
+  - Languages and Editors are as tall as Project durations, so on phones the pies are clipped and the legends cut, and on a desktop with few projects "No time in this range." and long legends are hidden. Setting that height only when the columns sit side by side (wider than 850 px), and as a minimum, would fix it.
+  - The timeline's week labels overlap at 390 px.
+  - At 1280 px, "Operating systems" wraps and the Categories legend's duration is clipped.
+
 ## Security (threat-model delta)
 
 - **XSS:** Svelte escapes all text. The one `{@html}` is the editor guide page (`/docs/editors/[slug]`): its Markdown is bundled with the app, never from users or the API, and its HTML goes through DOMPurify first.
