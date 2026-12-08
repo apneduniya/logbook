@@ -91,7 +91,7 @@ What remains is **credited** time. The rules are public, versioned and covered b
 | 3 | Motivating in its own right | Personal dashboard and weekly recap; counts personal projects too |
 | 4 | Passive | Agent starts at login. Editor heartbeats work as with WakaTime. Multi-project switching handled per minute |
 | 5 | Server, accounts, public profiles, projects, git, live dashboard | Go server. Hack Club sign-in. Profiles are public by default. GitHub-linked projects. Live updates over SSE |
-| 6 | Privacy friendly | Only timings and counts leave the device, plus, for a minute an AI agent worked in, which AI tool it was (such as `claude-code`; accepted by the owner on 2026-12-08, ADR 0006). Prompts, code and transcripts stay on the device unless the user submits them |
+| 6 | Privacy friendly | Editor heartbeats (what WakaTime plugins already send), labelled minutes and a daily signed hash leave the device, plus, for a minute an AI agent worked in, which AI tool it was (such as `claude-code`; accepted by the owner on 2026-12-08, ADR 0006). Prompts, code and transcripts never do; submitting adds only the evidence rows the server needs to re-check the hours |
 | 7 | All models and harnesses | A plugin interface, with Claude Code, Codex, Gemini CLI, OpenCode, Cursor and Copilot (VS Code) in V1. Every WakaTime plugin works unchanged |
 | 8 | Windows, Mac and Linux, on low-spec machines | One static Go binary per OS |
 | 9 | Trustworthy | Conservative credited hours. A daily, signed evidence hash chain. Hackatime trust levels carried over |
