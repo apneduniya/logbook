@@ -7,10 +7,10 @@ This guide describes the integration idea: keep the YSWS's own website, intake f
 1. A participant links Hackatime to Logbook once, in their Logbook settings. Logbook imports their history and checks Hackatime trust.
 2. The participant clicks **Connect Logbook** in the YSWS form and consents to the YSWS app's Logbook OAuth request.
 3. The form can show the participant's Logbook projects and time, then save the chosen project and date range with the YSWS application.
-4. For evidence-backed review, the participant submits through the Logbook agent. Logbook verifies the evidence and returns a review link for the YSWS record. The YSWS checks with Logbook that the link is that participant's before it counts it.
+4. For evidence-backed review, the participant submits through the Logbook agent. Logbook verifies the evidence and returns a review link for the YSWS record.
 5. Program reviewers use the submission inbox and review link. Fraud Squad uses its separate, audited admin access when an investigation needs more evidence.
 
-The intended change for a YSWS is small: keep its form and dashboard, point its time-provider integration at Logbook, and add a Logbook consent button plus a project picker. The application must still send the participant through Logbook's supported submission flow to create a verified review packet.
+The intended change for a YSWS is small: keep its form and dashboard, point its time-provider integration at Logbook, and add a Logbook consent button plus a project picker. The application must still send the participant through Logbook's supported submission flow to create a verified review packet. Before it counts a review link a participant attached, the YSWS checks with Logbook that the link is theirs ([below](#bind-a-review-link-to-its-applicant)).
 
 ## Two separate connections
 
