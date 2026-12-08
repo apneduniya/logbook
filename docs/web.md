@@ -137,7 +137,7 @@ These match the API's kinds of time (ADR 0014, [docs/api/stats.md](api/stats.md)
 - **Counted** is credited time from the agent (`credited_*`).
 - **At the keyboard** is raw time from editor heartbeats (`seconds`, `total_seconds`).
 - **Agent alone** and **idle** are the agent's `agent` and `idle` minutes (`credited_labels`).
-- **Imported** is Hackatime history: a project's `hackatime_seconds`, the minutes that only imported heartbeats reach. It never includes a minute Logbook received a heartbeat for.
+- **Imported** is Hackatime history: a project's `hackatime_seconds`, the minutes that only imported heartbeats reach. It never includes a minute Logbook received a heartbeat for, or a minute the agent counted.
 
 **Total time** on Home is counted time plus agent-alone time, each minute once, and on All Time imported time as well. "Today, you've logged" is the same sum for today, without the import. A cut minute keeps its `you` label but counts 0, so these read `credited_seconds`, not the labels. Accepted by the owner on 2026-12-08.
 
@@ -149,7 +149,6 @@ When `credited_*` is `null` (no device ever registered), nothing is counted yet:
 
 ## Known limits
 
-- **Total time on All Time can count a minute twice:** a minute an agent labelled `agent` from AI events alone, while another editor's heartbeats for it reached Logbook only through the Hackatime import, is both agent-alone and imported time ([stats.md](api/stats.md#projects)).
 - **All Time starts on 1 January 2024 at the earliest,** where the Hackatime import and agent minutes start. Heartbeats dated earlier, which only a backdated upload can make, don't show. An exact start would need the server's date of first activity.
 - **Home keeps two layout bugs from the dashboard it was ported from,** for parity:
   - The timeline's week labels overlap at 390 px.

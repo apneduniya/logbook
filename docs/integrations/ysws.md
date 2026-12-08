@@ -91,10 +91,10 @@ Reviews are anonymous: a review link doesn't say who made the submission. So bef
    {"slack_id": "U0123ABCD45"}
    ```
 
-   or `{"username": "orpheus"}`. `{"match": true}` binds the link to the applicant. `{"match": false}` means it isn't theirs: don't count it. A `404` means the submission isn't addressed to your program.
+   or `{"username": "orpheus"}`. `{"match": true}` binds the link to the applicant. `{"match": false}` means it isn't theirs: don't count it. `{"match": null}` means Logbook can't tell: you asked by Slack ID and the submitter's account has no linked Slack ID, so ask again with their Logbook username. A `404` means the submission isn't addressed to your program.
 4. **Keep the binding.** Store the submission id with the applicant's record, so your inbox and later decisions line up with it.
 
-A Slack ID matches only if the applicant's Logbook account has linked it, which happens when they sign in to Logbook through Hack Club Auth. When a Slack ID doesn't match, ask again with the Logbook username from their OAuth connection before you refuse the link.
+A Slack ID matches only if the applicant's Logbook account has linked it, which happens when they sign in to Logbook through Hack Club Auth. When a Slack ID check answers `false` or `null`, ask again with the Logbook username from their OAuth connection before you refuse the link.
 
 The answer is only yes or no; Logbook never tells you who made a submission. Every check is recorded with what was asked, and checks are limited to 120 an hour per app and per reviewer, so check each link once, when it arrives. Reviewers can make the same check by hand on the review page or from a row of the app's inbox (**Check**). A program that requires a linked Hackatime account reads it from the applicant's own connection: `logbook.hackatime_id` and `trust_factor` on `authenticated/me`. The review never shows it. See [the submitter check](../api/submissions.md#the-submitter-check).
 
