@@ -66,6 +66,16 @@ describe('in-app docs pages', () => {
 		}
 	);
 
+	// Fraud Squad investigators can read any account (docs/THREAT-MODEL.md).
+	it('says who else can read your activity', () => {
+		const privacy = sections(DOC_PAGES.configuration.sections).find((s) => s.title === 'Privacy');
+		const said = (privacy?.paragraphs ?? []).join('\n');
+		expect(said).toMatch(/investigators on a Fraud Squad roster that a maker admin approved/);
+		expect(said).toMatch(/server admins/);
+		expect(said).toMatch(/file paths/);
+		expect(said).toMatch(/every read is recorded/);
+	});
+
 	it('says Logbook runs its own bans', () => {
 		expect(text).not.toMatch(/bans (?:remain|stay) in Hackatime/i);
 		expect(text).toMatch(/Logbook runs its own bans/);

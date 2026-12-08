@@ -116,7 +116,8 @@ export const DOC_PAGES: Record<string, DocPage> = {
 				title: 'Privacy',
 				paragraphs: [
 					'The agent sends Logbook your editor heartbeats (time, project, file path, language, editor, branch and computer name), your minutes with their labels and the AI tool that worked in agent minutes, and one signed fingerprint per computer per day. It never records prompt text, the AI’s answers, your code, keystrokes or the screen. More leaves your computer only when you submit hours, and only after you confirm.',
-					'The sidebar shows your Slack profile photo. It loads from Cachet (cachet.dunkirk.sh), a Hack Club community service, by your Slack ID, so Cachet sees your Slack ID and your IP address. Without a Slack ID you get a pixel pattern instead.'
+					'The sidebar shows your Slack profile photo. It loads from Cachet (cachet.dunkirk.sh), a Hack Club community service, by your Slack ID, so Cachet sees your Slack ID and your IP address. Without a Slack ID you get a pixel pattern instead.',
+					'To look into cheating, two groups can read any account’s activity: investigators on a Fraud Squad roster that a maker admin approved, through their organization’s app, and Logbook’s server admins. They see your email, your heartbeats with their file paths, your projects, computers, Hackatime trust history, evidence and submissions. They can’t change anything, and every read is recorded with who read whose data.'
 				],
 				links: [site('Privacy', '/users/privacy/')]
 			}
