@@ -42,7 +42,9 @@ Starts sign-in. The UI navigates the browser here; don't call it with `fetch`.
 |---|---|
 | Auth | none |
 | Query | `next` (optional): a same-origin path such as `/projects?range=week` to land on afterwards. Anything else, including absolute URLs, `//host`, backslashes and control characters, is replaced by `/`. |
-| Response | `302` to `https://auth.hackclub.com/oauth/authorize` with `state`, `code_challenge` (S256) and `scope=email name slack_id`. The HCA app must allow all requested scopes. Sets a 10-minute `logbook_oauth` cookie (`Path=/auth/`, `HttpOnly`) that holds the state, PKCE verifier and `next`, MAC'd with a key derived from the server key. |
+| Response | `302` to `https://auth.hackclub.com/oauth/authorize` with `state`, `code_challenge` (S256) and `scope=email name slack_id`. Sets a 10-minute `logbook_oauth` cookie (`Path=/auth/`, `HttpOnly`) that holds the state, PKCE verifier and `next`, MAC'd with a key derived from the server key. |
+
+The HCA app must allow all three scopes: enabling `slack_id` on it is a deploy step (README). Until it does, HCA refuses the request. When it refuses by sending the browser back with `error=invalid_scope`, the callback starts sign-in once more with `scope=email name` (a new state cookie, the same `next`), so people can still sign in; their account has no Slack ID until the app allows the scope and they sign in again, and the server logs a warning each time. A second refusal is `access_denied`. If HCA shows its own error page instead of sending the browser back, sign-in fails until the scope is allowed.
 | Errors | `503` if HCA isn't configured (`LOGBOOK_HCA_CLIENT_ID` unset). `429` if rate-limited. |
 
 ### `GET /auth/callback`
@@ -59,7 +61,7 @@ HCA redirects here. Not for direct use.
 | `auth_error` | Meaning |
 |---|---|
 | `invalid_state` | Missing, expired (over 10 min), tampered or mismatched state. Ask the user to try again. |
-| `access_denied` | The user declined, or HCA returned an error. |
+| `access_denied` | The user declined, or HCA returned an error (other than a first `invalid_scope`, which retries without `slack_id`, above). |
 | `failed` | Code exchange or identity fetch failed (including a PKCE mismatch). |
 
 Every callback clears the state cookie in the browser. The state itself is not recorded on the server: it is a MAC'd cookie that expires after 10 minutes. A replayed callback fails because HCA codes are single use and bound to the PKCE verifier.
@@ -122,11 +124,11 @@ The signed-in user and the CSRF token. The UI calls this on load to decide wheth
 }
 ```
 
-`slack_id` is returned only in the signed-in user's own session response and is stored on the private account record. If the HCA app has not enabled the `slack_id` scope, this field is an empty string; enable the scope and sign in again to populate it. A Slack ID alone grants no access: maker Admin panel access uses a server-configured list, while Fraud Squad access requires separate app-specific approval and user consent.
+`slack_id` is the Slack ID Hack Club Auth reported at the last sign-in, upper case, or `""` when there is none, or when what HCA reported isn't a Slack member ID (`U` or `W` and 8–12 letters or digits). A Slack ID links to one account only: when HCA reports one another account already holds, the sign-in succeeds without it (`""`) and the server logs a warning, because the Slack ID decides maker-admin access, bans and Fraud Squad rosters and must never move between accounts by itself. It is shown to the account holder (here, and on their own row of an app's member list) and to maker admins in the Admin panel (integrity reports, bans and Fraud Squad applications), never to other users. A Slack ID alone grants no access: maker Admin panel access uses a server-configured list, while Fraud Squad access requires separate app-specific approval and user consent.
 
-`admin_panel_access` is true when the account has the `admin` role or its linked Slack ID is present in `LOGBOOK_ADMIN_PANEL_SLACK_IDS`. It grants access to the maker Admin panel for OAuth app verification and separate Fraud Squad application decisions. Panel access does not add the account to a Fraud Squad member roster or grant it an investigator OAuth scope; each selected investigator must still authorize the approved app.
+`admin_panel_access` is true when the account has the `admin` role or its linked Slack ID is present in `LOGBOOK_ADMIN_PANEL_SLACK_IDS`. It grants access to the maker Admin panel for OAuth app verification and separate Fraud Squad application decisions. Panel access does not add the account to a Fraud Squad member roster or grant it an investigator OAuth scope; each selected investigator must still authorize the approved app. A maker admin can't decide on an app they belong to or an application that involves them ([programs.md](programs.md#oauth-app-verification-and-fraud-squad-requests)).
 
-When `banned` is true, session status and sign-out remain available, but other session-protected endpoints return `403`. The web app sends the signed-in account to `/banned`. API keys and OAuth user tokens are revoked by the admin restriction workflow.
+When `banned` is true, session status and sign-out remain available, but other session-protected endpoints return `403`, and routes where a session is optional (`GET /oauth/authorize`) treat the browser as signed out. The web app sends the signed-in account to `/banned`. The ban revokes the account's API keys, OAuth grants, unused codes and tokens. While it lasts, nothing issues the account a new API key, grant, code or token: each of those reads the ban under a lock the ban also takes, so a request already in flight when the ban is applied can't leave one behind. An unban restores none of them.
 
 ### `DELETE /api/v1/session`
 
@@ -205,7 +207,7 @@ Three kinds of credential reach the API, and each is accepted only by its own mi
 |---|---|---|
 | `logbook_session` cookie (+ `X-CSRF-Token` on writes) | `RequireSession`, `OptionalSession` (web UI routes, `/api/v1/me/*`, consent) | API-key and OAuth routes |
 | API key (UUID) | `RequireAPIKey` (ingest, agent) | session routes, OAuth routes (`RequireScope`) |
-| OAuth access token (`lbo_…`, programs.md) | the program API (`authenticated/*`, `users/{id}/*`, `my/heartbeats`, through `router.ProgramCredentials`); `oauth.RequireScope` / `OptionalScope` (Logbook's own bearer routes) | session routes, API-key routes |
+| OAuth access token (`lbo_…`, programs.md) | the program API (`authenticated/*`, `users/{id}/*`, `my/heartbeats`, through `router.ProgramCredentials`); `oauth.RequireScope` / `OptionalScope` (Logbook's own bearer routes); the admin API, with `fraud_review` only (admin.md) | session routes, API-key routes |
 
 `httpapi.CurrentUser.Via` is `session`, `api_key` or `oauth` accordingly. An OAuth token never matches the API-key format, and session middleware reads only the cookie, so a token sent to the wrong kind of route is `401`. Tests in `internal/server/oauth` (`TestCredentialsDontCross`) pin this with the real middleware, and `internal/server/router` (`TestCredentialsWorkOnlyWhereDocumented`) on the real routes.
 

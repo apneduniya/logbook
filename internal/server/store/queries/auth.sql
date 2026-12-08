@@ -22,6 +22,11 @@ SELECT EXISTS (SELECT 1 FROM users WHERE username = $1);
 -- name: LockUser :exec
 SELECT 1 FROM users WHERE id = $1 FOR UPDATE;
 
+-- name: LockUserBanned :one
+-- LockUser that also says whether a ban is applied, read under the lock: a
+-- ban takes the same lock, so a key created here can't outlive one.
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR UPDATE;
+
 -- name: CreateSession :exec
 INSERT INTO sessions (id_hash, user_id, csrf_token, created_at, expires_at, last_seen_at)
 VALUES ($1, $2, $3, $4, $5, $4);

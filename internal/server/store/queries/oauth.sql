@@ -41,14 +41,34 @@ JOIN users o ON o.id = a.owner_id
 WHERE a.deleted_at IS NULL
 ORDER BY a.created_at DESC, a.id;
 
--- name: OAuthAppReviewQueue :many
+-- name: OAuthAppsForReview :many
+-- Live apps with one verification status, for the maker Admin panel: the
+-- queue ('pending') or the apps whose verification can be revoked
+-- ('verified'), with their Fraud Squad roster.
 SELECT a.id, a.name, a.slug, a.homepage_url, a.redirect_uris, a.scopes,
        a.created_at, a.verification_status, a.verification_note,
-       u.username AS owner_username, u.email AS owner_email
+       u.username AS owner_username, u.email AS owner_email,
+       coalesce((SELECT array_agg(f.slack_id ORDER BY f.slack_id) FROM fraud_squad_members f WHERE f.app_id = a.id),
+                '{}')::text[] AS fraud_slack_ids
 FROM oauth_apps a
 JOIN users u ON u.id = a.owner_id
-WHERE a.deleted_at IS NULL AND a.verification_status = 'pending'
+WHERE a.deleted_at IS NULL AND a.verification_status = sqlc.arg(status)
 ORDER BY a.created_at, a.id;
+
+-- name: OAuthAppLockForReview :one
+-- Locks a live app for a maker admin's revocation until the transaction
+-- ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
+-- token inserts can still check their foreign key).
+SELECT id, verification_status, scopes FROM oauth_apps
+WHERE id = $1 AND deleted_at IS NULL
+FOR NO KEY UPDATE;
+
+-- name: OAuthAppRevokeVerification :exec
+UPDATE oauth_apps
+SET verification_status = 'rejected', verification_note = sqlc.arg(note),
+    verified_by = sqlc.narg(reviewer_id), verified_at = NULL,
+    scopes = array_remove(scopes, 'fraud_review'), updated_at = sqlc.arg(revoked_at)::timestamptz
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: OAuthAppSetVerification :one
 UPDATE oauth_apps
@@ -101,12 +121,26 @@ JOIN app_members m ON m.app_id = a.id AND m.user_id = sqlc.arg(user_id) AND m.ro
 WHERE f.app_id = sqlc.arg(app_id) AND a.deleted_at IS NULL
 ORDER BY f.created_at DESC LIMIT 1;
 
+-- name: FraudApplicationForDecision :one
+-- A pending application, locked until the transaction ends so its decision
+-- is made on what was read.
+SELECT * FROM fraud_squad_applications WHERE id = $1 AND status = 'pending' FOR UPDATE;
+
 -- name: FraudApplicationSetDecision :one
 UPDATE fraud_squad_applications
 SET status = sqlc.arg(status), decision_note = sqlc.arg(note),
     reviewed_by = sqlc.arg(reviewer_id), reviewed_at = sqlc.arg(reviewed_at)
 WHERE id = sqlc.arg(id) AND status = 'pending'
 RETURNING *;
+
+-- name: FraudApplicationsRevokeApproved :exec
+-- Marks the app's approved application revoked once its roster is gone, so
+-- the owner doesn't see access as approved. reviewer_id is null when the
+-- owner's edit of the app ended it.
+UPDATE fraud_squad_applications
+SET status = 'revoked', decision_note = sqlc.arg(note),
+    reviewed_by = sqlc.narg(reviewer_id), reviewed_at = sqlc.arg(revoked_at)
+WHERE app_id = sqlc.arg(app_id) AND status = 'approved';
 
 -- name: FraudMembersDeleteApp :exec
 DELETE FROM fraud_squad_members WHERE app_id = $1;
@@ -118,20 +152,26 @@ ON CONFLICT (app_id, slack_id) DO UPDATE
 SET application_id = EXCLUDED.application_id, added_at = EXCLUDED.added_at;
 
 -- name: FraudMemberAllowed :one
+-- Whether the user may use the app's Fraud Squad access now: their linked
+-- Slack ID is on the app's approved roster and they are still a member of
+-- the app. Checked on every authorize, consent, code exchange, refresh and
+-- admin API request.
 SELECT EXISTS (
     SELECT 1 FROM fraud_squad_members f
-    JOIN users u ON u.id = sqlc.arg(user_id) AND u.slack_id = f.slack_id
+    JOIN users u ON u.id = sqlc.arg(user_id) AND u.slack_id <> '' AND upper(u.slack_id) = f.slack_id
+    JOIN app_members m ON m.app_id = f.app_id AND m.user_id = u.id
     WHERE f.app_id = sqlc.arg(app_id)
 );
 
+-- name: FraudMemberDeleteUser :execrows
+-- Takes the user's linked Slack ID off the app's Fraud Squad roster.
+DELETE FROM fraud_squad_members f
+USING users u
+WHERE f.app_id = sqlc.arg(app_id) AND u.id = sqlc.arg(user_id)
+  AND u.slack_id <> '' AND f.slack_id = upper(u.slack_id);
+
 -- name: FraudMembersForApp :many
 SELECT slack_id, added_at FROM fraud_squad_members WHERE app_id = $1 ORDER BY slack_id;
-
--- name: FraudAPIReadInsert :exec
-INSERT INTO fraud_api_reads (actor_user_id, oauth_app_id, oauth_token_id, method, path, params, subjects, status)
-VALUES (sqlc.arg(actor_user_id), sqlc.arg(oauth_app_id), sqlc.arg(oauth_token_id),
-        sqlc.arg(method), sqlc.arg(path), sqlc.arg(params)::jsonb,
-        sqlc.arg(subjects)::uuid[], sqlc.arg(status));
 
 -- name: OAuthAppLockOwned :one
 -- Locks a live app owned by owner_id against other changes to it for the
@@ -143,12 +183,21 @@ WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 FOR NO KEY UPDATE;
 
 -- name: OAuthAppUpdate :one
+-- A change to what a maker admin verified (name, redirect URIs, homepage)
+-- sends the app back to unverified and takes its Fraud Squad scope away.
 UPDATE oauth_apps
 SET name = sqlc.arg(name), redirect_uris = sqlc.arg(redirect_uris)::text[],
     homepage_url = sqlc.arg(homepage_url), public = sqlc.arg(public),
     scopes = array_remove(scopes, 'fraud_review'),
     verification_status = 'unverified', verification_note = '', verified_by = NULL, verified_at = NULL,
     updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
+RETURNING *;
+
+-- name: OAuthAppSetPublic :one
+-- Changes only whether the app takes submissions. That changes nothing a
+-- maker admin verified, so the app keeps its verification and its access.
+UPDATE oauth_apps SET public = sqlc.arg(public), updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 RETURNING *;
 
@@ -168,8 +217,10 @@ WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
 RETURNING *;
 
 -- name: PublicPrograms :many
+-- The programs people can submit to: live apps their owners made public
+-- and a maker admin verified.
 SELECT slug, name, homepage_url FROM oauth_apps
-WHERE public AND deleted_at IS NULL
+WHERE public AND verification_status = 'verified' AND deleted_at IS NULL
 ORDER BY lower(name), slug;
 
 -- name: AppMemberInsert :execrows
@@ -265,10 +316,18 @@ VALUES (sqlc.arg(code_hash), sqlc.arg(app_id), sqlc.arg(user_id), sqlc.arg(redir
         sqlc.arg(scopes)::text[], sqlc.arg(code_challenge), sqlc.arg(code_challenge_method),
         sqlc.arg(family_id), sqlc.arg(created_at), sqlc.arg(expires_at));
 
--- name: OAuthCodeFamily :one
--- A code's family, read without a lock so the family can be locked before
--- the code.
-SELECT family_id FROM oauth_codes WHERE code_hash = $1;
+-- name: OAuthCodeOwner :one
+-- A code's user and family, read without a lock so the user and the family
+-- can be locked before the code.
+SELECT user_id, family_id FROM oauth_codes WHERE code_hash = $1;
+
+-- name: OAuthUserLockForIssue :one
+-- Locks the user against a ban until the transaction ends, and says whether
+-- one is applied. Every grant, code and token issued for a user takes it
+-- first, before any grant, family, code or token lock: a ban takes the
+-- user FOR UPDATE, so it either waits for the issue to commit and then
+-- revokes what it issued, or commits first and the issue sees the ban.
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE;
 
 -- name: OAuthCodeForUpdate :one
 SELECT * FROM oauth_codes WHERE code_hash = $1 FOR UPDATE;
@@ -289,6 +348,27 @@ WHERE app_id = sqlc.arg(app_id) AND used_at IS NULL;
 -- name: OAuthRequestsDeleteForApp :exec
 DELETE FROM oauth_requests WHERE app_id = $1;
 
+-- name: OAuthRequestsDeleteFraudReview :exec
+-- The app's pending consent requests that ask for fraud_review.
+DELETE FROM oauth_requests WHERE app_id = $1 AND 'fraud_review' = ANY(scopes);
+
+-- name: OAuthGrantsDropFraudReview :exec
+-- Takes fraud_review out of every grant to the app, so a user consents
+-- again before the app gets it back.
+UPDATE oauth_grants
+SET scopes = array_remove(scopes, 'fraud_review'), updated_at = sqlc.arg(updated_at)::timestamptz
+WHERE app_id = sqlc.arg(app_id) AND 'fraud_review' = ANY(scopes);
+
+-- name: OAuthCodesBurnFraudReview :exec
+-- The app's unused codes that carry fraud_review.
+UPDATE oauth_codes SET used_at = sqlc.arg(used_at)::timestamptz
+WHERE app_id = sqlc.arg(app_id) AND used_at IS NULL AND 'fraud_review' = ANY(scopes);
+
+-- name: OAuthTokensRevokeFraudReview :execrows
+-- The app's live tokens that carry fraud_review.
+UPDATE oauth_tokens SET revoked_at = sqlc.arg(revoked_at)::timestamptz
+WHERE app_id = sqlc.arg(app_id) AND revoked_at IS NULL AND 'fraud_review' = ANY(scopes);
+
 -- name: OAuthTokenInsert :one
 INSERT INTO oauth_tokens (access_hash, refresh_hash, app_id, user_id, scopes, family_id,
                           created_at, expires_at, refresh_expires_at)
@@ -307,6 +387,12 @@ LEFT JOIN users u ON u.id = t.user_id
 WHERE t.access_hash = sqlc.arg(access_hash) AND t.revoked_at IS NULL
   AND t.expires_at > sqlc.arg(now)::timestamptz
   AND (t.user_id IS NULL OR u.banned_at IS NULL);
+
+-- name: OAuthGrantsRevokeUser :execrows
+-- Every grant the user gave, for a ban: after an unban the user consents
+-- again before an app gets a code without asking.
+UPDATE oauth_grants SET revoked_at = sqlc.arg(revoked_at)::timestamptz
+WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
 
 -- name: OAuthTokensRevokeUser :execrows
 UPDATE oauth_tokens SET revoked_at = sqlc.arg(revoked_at)::timestamptz

@@ -105,11 +105,15 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, slackID, reas
 		if _, err := q.APIKeysRevokeUser(ctx, db.APIKeysRevokeUserParams{UserID: target.ID, RevokedAt: now}); err != nil {
 			return fmt.Errorf("revoking account API keys: %w", err)
 		}
-		if _, err := q.OAuthTokensRevokeUser(ctx, db.OAuthTokensRevokeUserParams{UserID: pgUUID(target.ID), RevokedAt: now}); err != nil {
-			return fmt.Errorf("revoking account OAuth tokens: %w", err)
+		// Grants, then codes, then tokens: the order RevokeGrant takes them in.
+		if _, err := q.OAuthGrantsRevokeUser(ctx, db.OAuthGrantsRevokeUserParams{UserID: target.ID, RevokedAt: now}); err != nil {
+			return fmt.Errorf("revoking account OAuth grants: %w", err)
 		}
 		if _, err := q.OAuthCodesBurnForUser(ctx, db.OAuthCodesBurnForUserParams{UserID: target.ID, UsedAt: now}); err != nil {
 			return fmt.Errorf("burning account OAuth codes: %w", err)
+		}
+		if _, err := q.OAuthTokensRevokeUser(ctx, db.OAuthTokensRevokeUserParams{UserID: pgUUID(target.ID), RevokedAt: now}); err != nil {
+			return fmt.Errorf("revoking account OAuth tokens: %w", err)
 		}
 		if reportID != uuid.Nil {
 			if _, err := q.IntegrityReportSetBanned(ctx, db.IntegrityReportSetBannedParams{

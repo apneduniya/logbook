@@ -407,6 +407,10 @@ func TestSubmitReviewAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Verified, as a maker admin would: only verified apps take submissions.
+	if _, err := a.st.Pool.Exec(ctx, `UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.oauth.AddMember(ctx, fiona, app.ID, "rita"); err != nil {
 		t.Fatal(err)
 	}

@@ -265,6 +265,8 @@ func (e *env) program(owner uuid.UUID, slug string, public bool, reviewers ...st
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	// Verified, as a maker admin would: only verified apps take submissions.
+	e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, a.ID)
 	for _, r := range reviewers {
 		if _, err := e.oauth.AddMember(ctx, owner, a.ID, r); err != nil {
 			e.t.Fatal(err)

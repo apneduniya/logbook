@@ -53,6 +53,8 @@ type env struct {
 	svc   *oauth.Service
 	mux   *http.ServeMux
 	clock *clock
+	// makerID is the maker admin who verifies the tests' apps (maker).
+	makerID uuid.UUID
 }
 
 func newEnv(t *testing.T) *env {
@@ -169,11 +171,22 @@ func (e *env) createVerifiedAppWith(owner uuid.UUID, body map[string]any) appJSO
 	if _, err := e.svc.RequestOAuthAppVerification(context.Background(), owner, id); err != nil {
 		e.t.Fatalf("request app verification: %v", err)
 	}
-	if err := e.svc.ReviewOAuthApp(context.Background(), owner, id, "verified", ""); err != nil {
+	if err := e.svc.ReviewOAuthApp(context.Background(), e.maker(), id, "verified", ""); err != nil {
 		e.t.Fatalf("verify app: %v", err)
 	}
 	app.VerificationStatus = "verified"
 	return app
+}
+
+// maker returns the maker admin who decides the tests' verifications and
+// applications, a user who is a member of no app. Panel access is the
+// handler's check, so the service takes any user here.
+func (e *env) maker() uuid.UUID {
+	e.t.Helper()
+	if e.makerID == uuid.Nil {
+		e.makerID = e.user("maker")
+	}
+	return e.makerID
 }
 
 func (e *env) createAppWith(owner uuid.UUID, body map[string]any) appJSON {
@@ -339,6 +352,14 @@ func (e *env) count(sql string, args ...any) int {
 		e.t.Fatalf("count %q: %v", sql, err)
 	}
 	return n
+}
+
+// exec runs a statement the helpers don't cover.
+func (e *env) exec(sql string, args ...any) {
+	e.t.Helper()
+	if _, err := e.st.Pool.Exec(context.Background(), sql, args...); err != nil {
+		e.t.Fatalf("%s: %v", sql, err)
+	}
 }
 
 func actions(t *testing.T, st *store.Store, actor uuid.UUID) []string {

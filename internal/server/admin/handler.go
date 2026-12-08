@@ -28,18 +28,20 @@ const (
 // It is the text of Hackatime's token authentication failure.
 const msgUnauthorized = "HTTP Token: Access denied."
 
-// Auditor resolves admin keys and writes the admin.read rows; *Keys
-// implements it.
+// Auditor resolves admin keys and writes the audit of every request: the
+// admin.read rows of an admin key's, the fraud_api_reads and
+// fraud_squad.read rows of a Fraud Squad token's. *Keys implements it.
 type Auditor interface {
 	Authenticate(ctx context.Context, key string) (Admin, error)
 	AuditRead(ctx context.Context, a Admin, subjects []uuid.UUID, rec ReadRecord) error
+	AuditFraudRead(ctx context.Context, a FraudActor, subjects []uuid.UUID, rec ReadRecord) error
 }
 
 // FraudReader accepts approved, named Fraud Squad users for read-only calls.
-// It stays separate from the server-admin key interface.
+// It stays separate from the server-admin key interface; *oauth.Service
+// implements it.
 type FraudReader interface {
 	AuthenticateFraudReview(ctx context.Context, token string) (userID, appID, tokenID uuid.UUID, err error)
-	AuditFraudRead(ctx context.Context, userID, appID, tokenID uuid.UUID, subjects []uuid.UUID, method, path string, params map[string]string, status int) error
 }
 
 // HandlerOptions configures a Handler.
@@ -141,15 +143,15 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	}))
 }
 
-// call is one authenticated admin request.
+// call is one authenticated admin request: with an admin key (admin), or a
+// Fraud Squad OAuth token (fraud).
 type call struct {
-	admin       Admin
-	p           params
-	auth        Auditor
-	fraudReader FraudReader
-	fraudActor  *fraudActor
-	r           *http.Request
-	audited     bool
+	admin   Admin
+	fraud   *FraudActor
+	p       params
+	auth    Auditor
+	r       *http.Request
+	audited bool
 	// status is the error status of a request audited after it failed.
 	status int
 	// subjects are the users the request resolved before it failed, so a
@@ -157,21 +159,17 @@ type call struct {
 	subjects []uuid.UUID
 }
 
-type fraudActor struct {
-	userID, appID, tokenID uuid.UUID
-}
-
-// audit writes the request's admin.read rows: one per user it reads (none
-// means the request read no user). Handlers call it once they know whom
-// they read and before they write anything; the route writes it for them
-// when they fail first.
+// audit writes the request's audit rows (Auditor): about each user it reads
+// (none means the request read no user). Handlers call it once they know
+// whom they read and before they write anything; the route writes it for
+// them when they fail first.
 func (c *call) audit(ctx context.Context, subjects ...uuid.UUID) error {
 	c.audited = true
-	if c.fraudActor != nil {
-		return c.fraudReader.AuditFraudRead(ctx, c.fraudActor.userID, c.fraudActor.appID,
-			c.fraudActor.tokenID, subjects, c.r.Method, c.r.URL.Path, c.p, c.status)
+	rec := ReadRecord{Method: c.r.Method, Path: c.r.URL.Path, Params: c.p, Status: c.status}
+	if c.fraud != nil {
+		return c.auth.AuditFraudRead(ctx, *c.fraud, subjects, rec)
 	}
-	return c.auth.AuditRead(ctx, c.admin, subjects, ReadRecord{Method: c.r.Method, Path: c.r.URL.Path, Params: c.p, Status: c.status})
+	return c.auth.AuditRead(ctx, c.admin, subjects, rec)
 }
 
 // route authenticates an admin key (Bearer), limits it, reads the
@@ -184,7 +182,7 @@ func (h *Handler) route(f func(http.ResponseWriter, *http.Request, *call) error)
 		ctx := r.Context()
 		key, ok := bearer(r)
 		var a Admin
-		var fraud *fraudActor
+		var fraud *FraudActor
 		var err error
 		if ok && strings.HasPrefix(key, "lbo_") {
 			if h.fraud == nil {
@@ -193,7 +191,7 @@ func (h *Handler) route(f func(http.ResponseWriter, *http.Request, *call) error)
 				userID, appID, tokenID, authErr := h.fraud.AuthenticateFraudReview(ctx, key)
 				err = authErr
 				if err == nil {
-					fraud = &fraudActor{userID: userID, appID: appID, tokenID: tokenID}
+					fraud = &FraudActor{UserID: userID, AppID: appID, TokenID: tokenID}
 				}
 			}
 		} else if ok {
@@ -218,13 +216,13 @@ func (h *Handler) route(f func(http.ResponseWriter, *http.Request, *call) error)
 		}
 		lk := "key:" + a.KeyID.String()
 		if fraud != nil {
-			lk = "fraud:" + fraud.userID.String() + ":" + fraud.appID.String()
+			lk = "fraud:" + fraud.UserID.String() + ":" + fraud.AppID.String()
 		}
 		if !h.limiter.Allow(lk) {
 			httpapi.WriteTooManyRequests(w, r, h.limiter.RetryAfter(lk))
 			return
 		}
-		c := &call{admin: a, auth: h.auth, fraudReader: h.fraud, fraudActor: fraud, r: r}
+		c := &call{admin: a, fraud: fraud, auth: h.auth, r: r}
 		if c.p, err = readParams(r); err != nil {
 			c.p = params{}
 			err = paramsError(err)

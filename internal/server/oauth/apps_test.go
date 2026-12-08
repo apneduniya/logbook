@@ -258,7 +258,7 @@ func TestMembers(t *testing.T) {
 		t.Fatalf("removed reviewer reads members = %d", rec.Code)
 	}
 	got := actions(t, e.st, owner)
-	if strings.Join(got, ",") != "app.create,oauth_app.verification_request,oauth_app.verify,app.member_add,app.member_remove" {
+	if strings.Join(got, ",") != "app.create,oauth_app.verification_request,app.member_add,app.member_remove" {
 		t.Fatalf("audit = %v", got)
 	}
 }
@@ -369,5 +369,69 @@ func TestConcurrentUpdatesKeepEachOther(t *testing.T) {
 	got := decode[appJSON](t, rec)
 	if got.Name != "Stardance" || len(got.RedirectURIs) != 1 || got.RedirectURIs[0] != "https://new.test/cb" {
 		t.Fatalf("app = %+v; want both edits", got)
+	}
+}
+
+// Turning submissions on or off changes nothing a maker admin verified, so
+// the app keeps its verification and its users' tokens. Changing its name,
+// redirect URIs or homepage sends it back for verification and ends every
+// token (oauth-d3).
+func TestOnlyVerifiedFieldsResetVerification(t *testing.T) {
+	e := newEnv(t)
+	owner, alice := e.user("owner"), e.user("alice")
+	app := e.createApp(owner, "stardance")
+	tok := e.mustExchange(app, e.codeFor(alice, authParams(app, "profile read")), "")
+	patch := func(body string) appJSON {
+		t.Helper()
+		rec := e.do(http.MethodPatch, "/api/v1/me/apps/"+app.ID, owner, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("patch %s = %d %s", body, rec.Code, rec.Body)
+		}
+		return decode[appJSON](t, rec)
+	}
+
+	for _, public := range []string{`{"public": true}`, `{"public": false}`} {
+		if got := patch(public); got.VerificationStatus != "verified" {
+			t.Fatalf("after %s the app is %s, want verified", public, got.VerificationStatus)
+		}
+		if rec := e.probe("/probe/read", tok.AccessToken); rec.Code != http.StatusOK {
+			t.Fatalf("token after %s = %d, want 200", public, rec.Code)
+		}
+	}
+	for _, change := range []string{`{"name": "Stardance 2"}`, `{"homepage_url": "https://other.test"}`, `{"redirect_uris": ["https://program.test/callback"]}`} {
+		e.mustExchange(app, e.codeFor(alice, authParams(app, "profile")), "")
+		if got := patch(change); got.VerificationStatus != "unverified" {
+			t.Fatalf("after %s the app is %s, want unverified", change, got.VerificationStatus)
+		}
+		if n := e.count(`SELECT count(*) FROM oauth_tokens WHERE app_id = $1 AND revoked_at IS NULL`, app.ID); n != 0 {
+			t.Fatalf("after %s %d tokens are live, want 0", change, n)
+		}
+		e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID)
+	}
+}
+
+// An app registered with read can be granted only profile until a maker
+// admin verifies it (docs-decision-app-verification).
+func TestUnverifiedAppsGetOnlyProfile(t *testing.T) {
+	e := newEnv(t)
+	owner, alice := e.user("owner"), e.user("alice")
+	app := e.createAppWith(owner, map[string]any{
+		"name": "App stardance", "slug": "stardance", "redirect_uris": []string{callback},
+		"scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
+	})
+	if app.VerificationStatus != "unverified" {
+		t.Fatalf("new app is %s, want unverified", app.VerificationStatus)
+	}
+	for _, status := range []string{"unverified", "pending", "rejected"} {
+		e.exec(`UPDATE oauth_apps SET verification_status = $2 WHERE id = $1`, app.ID, status)
+		if loc := e.authorize(alice, authParams(app, "profile read")); loc.Query().Get("error") != "invalid_scope" {
+			t.Fatalf("%s app: authorize for read went to %s, want invalid_scope", status, loc)
+		}
+		e.mustExchange(app, e.codeFor(alice, authParams(app, "profile")), "")
+	}
+	e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID)
+	tok := e.mustExchange(app, e.codeFor(alice, authParams(app, "profile read")), "")
+	if tok.Scope != "profile read" {
+		t.Fatalf("verified app's token scope = %q", tok.Scope)
 	}
 }

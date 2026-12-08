@@ -93,3 +93,40 @@ func TestTokensStayOutOfLogsOnEveryAnswer(t *testing.T) {
 		}
 	}
 }
+
+// The maker Admin panel's routes share the review links' prefix but start
+// with a literal segment, so they are logged as they are. A review link's
+// token is still redacted, and so is the first segment of any path no route
+// matched (oauth-13).
+func TestAdminPanelPathsAreLoggedAsTheyAre(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	mux := http.NewServeMux()
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.Handle("GET /api/v1/review/{token}", ok)
+	mux.Handle("POST /api/v1/review/{token}/decision", ok)
+	mux.Handle("GET /api/v1/review/oauth-apps", ok)
+	mux.Handle("POST /api/v1/review/oauth-apps/{id}/decision", ok)
+	mux.Handle("POST /api/v1/review/users/ban", ok)
+	h := httpapi.Logger(mux)
+
+	const secret = "s3cretT0kenValueXXXXXX"
+	for _, c := range []struct{ method, path, want string }{
+		{http.MethodGet, "/api/v1/review/oauth-apps", "path=/api/v1/review/oauth-apps "},
+		{http.MethodPost, "/api/v1/review/oauth-apps/6f1c/decision", "path=/api/v1/review/oauth-apps/6f1c/decision "},
+		{http.MethodPost, "/api/v1/review/users/ban", "path=/api/v1/review/users/ban "},
+		{http.MethodGet, "/api/v1/review/" + secret, "path=/api/v1/review/{token} "},
+		{http.MethodPost, "/api/v1/review/" + secret + "/decision", "path=/api/v1/review/{token}/decision "},
+		{http.MethodGet, "/api/v1/review/" + secret + "/nothing", "path=/api/v1/review/{token}/nothing "},
+		{http.MethodGet, "/api/v1/review/bans", "path=/api/v1/review/{token} "},
+	} {
+		buf.Reset()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), c.method, c.path, nil))
+		if out := buf.String(); !strings.Contains(out, c.want) || strings.Contains(out, secret) {
+			t.Errorf("%s %s logged as:\n%s", c.method, c.path, out)
+		}
+	}
+}

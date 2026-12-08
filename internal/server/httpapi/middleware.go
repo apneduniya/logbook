@@ -68,10 +68,13 @@ const tokenPathPrefix = "/api/v1/review/" //nolint:gosec // a path prefix, not a
 // after /api/v1/review/ replaced by {token} (matched on the cleaned path,
 // in any case, whether or not a route matched: a CORS preflight, a 404 or
 // a redirect carries the token too), and a path whose route pattern names
-// a {token} logged as that pattern. Every other path is logged as it is.
+// a {token} logged as that pattern. The maker Admin panel's routes, which
+// share the prefix but start with a literal segment (adminPanelRoute), are
+// logged as they are, like every other path.
 func LoggedPath(r *http.Request) string {
 	clean := path.Clean("/" + r.URL.Path)
-	if len(clean) >= len(tokenPathPrefix) && strings.EqualFold(clean[:len(tokenPathPrefix)], tokenPathPrefix) {
+	if len(clean) >= len(tokenPathPrefix) && strings.EqualFold(clean[:len(tokenPathPrefix)], tokenPathPrefix) &&
+		!adminPanelRoute(r.Pattern) {
 		rest := clean[len(tokenPathPrefix):]
 		if _, after, ok := strings.Cut(rest, "/"); ok {
 			return tokenPathPrefix + "{token}/" + after
@@ -85,6 +88,20 @@ func LoggedPath(r *http.Request) string {
 		return r.Pattern
 	}
 	return r.URL.Path
+}
+
+// adminPanelRoute reports whether pattern, the route a request matched, is
+// under /api/v1/review/ with a literal segment there (GET
+// /api/v1/review/oauth-apps, POST /api/v1/review/users/ban): such a path
+// holds no review-link token. A request no route matched has no pattern,
+// and stays redacted.
+func adminPanelRoute(pattern string) bool {
+	_, p, found := strings.Cut(pattern, " ")
+	if !found {
+		p = pattern
+	}
+	rest, ok := strings.CutPrefix(p, tokenPathPrefix)
+	return ok && rest != "" && !strings.HasPrefix(rest, "{") && !strings.Contains(p, "{token}")
 }
 
 // Recover turns panics into 500 responses and logs the stack.

@@ -78,9 +78,13 @@ func (h *Handler) reviewOAuthApps(w http.ResponseWriter, r *http.Request) error 
 	if _, err := h.adminPanelUser(r); err != nil {
 		return err
 	}
-	apps, err := h.svc.OAuthAppReviewQueue(r.Context())
+	status := r.URL.Query().Get("status")
+	if status == "" {
+		status = "pending"
+	}
+	apps, err := h.svc.OAuthAppsForReview(r.Context(), status)
 	if err != nil {
-		return err
+		return mapError(err)
 	}
 	noStore(w)
 	httpapi.WriteJSON(w, http.StatusOK, map[string][]AppReview{"apps": apps})
@@ -108,6 +112,54 @@ func (h *Handler) decideOAuthApp(w http.ResponseWriter, r *http.Request) error {
 	}
 	noStore(w)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": req.Status})
+	return nil
+}
+
+// revocation is the body of a maker admin's revocation: why, shown to the
+// app's owner.
+type revocation struct {
+	Note string `json:"note"`
+}
+
+func (h *Handler) revokeOAuthAppVerification(w http.ResponseWriter, r *http.Request) error {
+	reviewer, err := h.adminPanelUser(r)
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var req revocation
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if err := h.svc.RevokeOAuthAppVerification(r.Context(), reviewer, id, req.Note); err != nil {
+		return mapError(err)
+	}
+	noStore(w)
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "rejected"})
+	return nil
+}
+
+func (h *Handler) revokeFraudAccess(w http.ResponseWriter, r *http.Request) error {
+	reviewer, err := h.adminPanelUser(r)
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var req revocation
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if err := h.svc.RevokeFraudAccess(r.Context(), reviewer, id, req.Note); err != nil {
+		return mapError(err)
+	}
+	noStore(w)
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
 	return nil
 }
 

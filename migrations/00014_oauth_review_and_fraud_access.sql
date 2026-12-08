@@ -31,9 +31,11 @@ CREATE TABLE fraud_squad_applications (
     app_id              uuid NOT NULL REFERENCES oauth_apps (id) ON DELETE CASCADE,
     organization        text NOT NULL CHECK (char_length(organization) BETWEEN 1 AND 120),
     purpose             text NOT NULL CHECK (char_length(purpose) BETWEEN 1 AND 2000),
-    requested_slack_ids text[] NOT NULL CHECK (cardinality(requested_slack_ids) BETWEEN 1 AND 50),
+    -- At most every member of the app: its owner and 50 reviewers.
+    requested_slack_ids text[] NOT NULL CHECK (cardinality(requested_slack_ids) BETWEEN 1 AND 51),
     submitted_by        uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
-    status              text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    -- revoked: approved, then ended by a maker admin or an edit of the app.
+    status              text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'revoked')),
     decision_note       text NOT NULL DEFAULT '',
     reviewed_by         uuid REFERENCES users (id) ON DELETE SET NULL,
     created_at          timestamptz NOT NULL DEFAULT now(),
@@ -55,18 +57,23 @@ CREATE INDEX fraud_squad_members_application_idx ON fraud_squad_members (applica
 
 -- OAuth Fraud Squad API reads are audited separately from server admin-key
 -- reads. The user, app, token, target users, query details and result status
--- remain attributable after a token is revoked.
+-- remain attributable after a token is revoked. Parameters and path are
+-- capped as admin.read rows cap them, and the flags say when anything was
+-- cut. Each read also writes a fraud_squad.read audit_log row per user it
+-- read, pointing here, so user/audit_log lists it.
 CREATE TABLE fraud_api_reads (
-    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    actor_user_id   uuid REFERENCES users (id) ON DELETE SET NULL,
-    oauth_app_id    uuid NOT NULL,
-    oauth_token_id  uuid NOT NULL,
-    method          text NOT NULL,
-    path            text NOT NULL,
-    params          jsonb NOT NULL DEFAULT '{}'::jsonb,
-    subjects        uuid[] NOT NULL DEFAULT '{}'::uuid[],
-    status          integer NOT NULL DEFAULT 0,
-    created_at      timestamptz NOT NULL DEFAULT now()
+    id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    actor_user_id    uuid REFERENCES users (id) ON DELETE SET NULL,
+    oauth_app_id     uuid NOT NULL,
+    oauth_token_id   uuid NOT NULL,
+    method           text NOT NULL,
+    path             text NOT NULL,
+    path_truncated   boolean NOT NULL DEFAULT false,
+    params           jsonb NOT NULL DEFAULT '{}'::jsonb,
+    params_truncated boolean NOT NULL DEFAULT false,
+    subjects         uuid[] NOT NULL DEFAULT '{}'::uuid[],
+    status           integer NOT NULL DEFAULT 0,
+    created_at       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX fraud_api_reads_actor_idx ON fraud_api_reads (actor_user_id, created_at DESC);
 CREATE INDEX fraud_api_reads_app_idx ON fraud_api_reads (oauth_app_id, created_at DESC);

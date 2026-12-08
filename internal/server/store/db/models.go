@@ -103,16 +103,18 @@ type EvidenceDay struct {
 }
 
 type FraudApiRead struct {
-	ID           int64
-	ActorUserID  pgtype.UUID
-	OauthAppID   uuid.UUID
-	OauthTokenID uuid.UUID
-	Method       string
-	Path         string
-	Params       []byte
-	Subjects     []uuid.UUID
-	Status       int32
-	CreatedAt    time.Time
+	ID              int64
+	ActorUserID     pgtype.UUID
+	OauthAppID      uuid.UUID
+	OauthTokenID    uuid.UUID
+	Method          string
+	Path            string
+	PathTruncated   bool
+	Params          []byte
+	ParamsTruncated bool
+	Subjects        []uuid.UUID
+	Status          int32
+	CreatedAt       time.Time
 }
 
 type FraudSquadApplication struct {

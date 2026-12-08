@@ -2,9 +2,7 @@ package oauth
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/apneduniya/logbook/internal/server/store"
 	"github.com/apneduniya/logbook/internal/server/store/db"
@@ -31,7 +28,9 @@ type AppReview struct {
 	VerificationNote   string    `json:"verification_note"`
 	OwnerUsername      string    `json:"owner_username"`
 	OwnerEmail         string    `json:"owner_email"`
-	CreatedAt          time.Time `json:"created_at"`
+	// FraudSlackIDs is the app's approved Fraud Squad roster.
+	FraudSlackIDs []string  `json:"fraud_slack_ids"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // FraudRequest is a program's separate request for Fraud Squad access.
@@ -51,9 +50,18 @@ type FraudRequest struct {
 	ReviewedAt        *time.Time `json:"reviewed_at,omitempty"`
 }
 
-// OAuthAppReviewQueue returns registrations awaiting a decision.
-func (s *Service) OAuthAppReviewQueue(ctx context.Context) ([]AppReview, error) {
-	rows, err := s.st.OAuthAppReviewQueue(ctx)
+// reviewStatuses are the verification statuses the maker Admin panel lists
+// apps by: the queue, and the decided apps whose verification can be
+// revoked or requested again.
+var reviewStatuses = []string{"pending", "verified", "rejected"}
+
+// OAuthAppsForReview lists live apps with one verification status for the
+// maker Admin panel, oldest first.
+func (s *Service) OAuthAppsForReview(ctx context.Context, status string) ([]AppReview, error) {
+	if !slices.Contains(reviewStatuses, status) {
+		return nil, fmt.Errorf("%w: status must be pending, verified or rejected", ErrInvalid)
+	}
+	rows, err := s.st.OAuthAppsForReview(ctx, status)
 	if err != nil {
 		return nil, fmt.Errorf("listing OAuth apps for review: %w", err)
 	}
@@ -63,7 +71,7 @@ func (s *Service) OAuthAppReviewQueue(ctx context.Context) ([]AppReview, error) 
 			ID: r.ID, Name: r.Name, Slug: r.Slug, HomepageURL: r.HomepageUrl,
 			RedirectURIs: r.RedirectUris, Scopes: r.Scopes, VerificationStatus: r.VerificationStatus,
 			VerificationNote: r.VerificationNote, OwnerUsername: r.OwnerUsername,
-			OwnerEmail: r.OwnerEmail, CreatedAt: r.CreatedAt,
+			OwnerEmail: r.OwnerEmail, FraudSlackIDs: r.FraudSlackIds, CreatedAt: r.CreatedAt,
 		}
 	}
 	return out, nil
@@ -97,7 +105,8 @@ func (s *Service) RequestOAuthAppVerification(ctx context.Context, owner, appID 
 	return out, err
 }
 
-// ReviewOAuthApp records a verification decision and who made it.
+// ReviewOAuthApp records a verification decision and who made it. A maker
+// admin can't decide on an app they own or review for (ErrOwnDecision).
 func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID, status, note string) error {
 	status, note, err := reviewDecision(status, note)
 	if err != nil {
@@ -108,6 +117,9 @@ func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID,
 	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		if err := notAMember(ctx, q, reviewer, appID); err != nil {
+			return err
+		}
 		app, err := q.OAuthAppSetVerification(ctx, db.OAuthAppSetVerificationParams{
 			ID: appID, Status: status, Note: note, ReviewerID: pgUUID(reviewer), ReviewedAt: now,
 		})
@@ -118,23 +130,8 @@ func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID,
 			return fmt.Errorf("recording OAuth app verification: %w", err)
 		}
 		if status == "rejected" {
-			if err := q.OAuthGrantsRevokeApp(ctx, db.OAuthGrantsRevokeAppParams{RevokedAt: now, AppID: appID}); err != nil {
-				return fmt.Errorf("revoking grants for rejected OAuth app: %w", err)
-			}
-			if err := q.OAuthRequestsDeleteForApp(ctx, appID); err != nil {
-				return fmt.Errorf("deleting pending requests for rejected OAuth app: %w", err)
-			}
-			if err := q.OAuthCodesBurnForApp(ctx, db.OAuthCodesBurnForAppParams{UsedAt: now, AppID: appID}); err != nil {
-				return fmt.Errorf("burning codes for rejected OAuth app: %w", err)
-			}
-			if _, err := q.OAuthTokensRevokeApp(ctx, db.OAuthTokensRevokeAppParams{RevokedAt: now, AppID: appID}); err != nil {
-				return fmt.Errorf("revoking tokens for rejected OAuth app: %w", err)
-			}
-			if err := q.FraudMembersDeleteApp(ctx, appID); err != nil {
-				return fmt.Errorf("removing Fraud Squad members from rejected OAuth app: %w", err)
-			}
-			if err := q.OAuthAppRevokeFraudReview(ctx, db.OAuthAppRevokeFraudReviewParams{UpdatedAt: now, ID: appID}); err != nil {
-				return fmt.Errorf("removing Fraud Squad scope from rejected OAuth app: %w", err)
+			if _, err := revokeAllAccess(ctx, q, appID, reviewer, note, now); err != nil {
+				return err
 			}
 		}
 		return audit(ctx, q, reviewer, "oauth_app.verify", appID, map[string]any{"status": status, "note": note, "slug": app.Slug})
@@ -168,7 +165,10 @@ func (s *Service) FraudApplication(ctx context.Context, owner, appID uuid.UUID) 
 }
 
 // SubmitFraudApplication creates an application for an app owner. The
-// requested Slack IDs must belong to current app members with linked HCA IDs.
+// Slack IDs are only checked for their form here: checking them against the
+// app's members would tell the owner whose Slack ID is whose (they choose
+// the members). The maker admin's approval checks that each one belongs to
+// a current member.
 func (s *Service) SubmitFraudApplication(ctx context.Context, owner, appID uuid.UUID, organization, purpose string, slackIDs []string) (FraudRequest, error) {
 	organization, err := cleanApplicationText(organization, 120, "organization")
 	if err != nil {
@@ -187,21 +187,6 @@ func (s *Service) SubmitFraudApplication(ctx context.Context, owner, appID uuid.
 	err = s.st.InTx(ctx, func(q *db.Queries) error {
 		if _, err := ownedApp(ctx, q, owner, appID); err != nil {
 			return err
-		}
-		members, err := q.AppMembers(ctx, appID)
-		if err != nil {
-			return fmt.Errorf("checking app members: %w", err)
-		}
-		eligible := make(map[string]bool, len(members))
-		for _, m := range members {
-			if m.SlackID != "" {
-				eligible[m.SlackID] = true
-			}
-		}
-		for _, id := range slackIDs {
-			if !eligible[id] {
-				return fmt.Errorf("%w: choose Slack IDs from this app's members who linked Hack Club Auth", ErrInvalid)
-			}
 		}
 		latest, err := q.FraudApplicationForOwner(ctx, db.FraudApplicationForOwnerParams{UserID: owner, AppID: appID})
 		if err == nil && latest.Status == "pending" {
@@ -247,6 +232,8 @@ func (s *Service) FraudApplicationQueue(ctx context.Context) ([]FraudRequest, er
 
 // ReviewFraudApplication records a staff decision. Approval atomically
 // grants the app's fraud_review scope and replaces its Slack-ID membership.
+// A maker admin can't decide on an application they sent, for an app they
+// belong to, or naming their own Slack ID (ErrOwnDecision).
 func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestID uuid.UUID, status, note string) error {
 	status, note, err := reviewDecision(status, note)
 	if err != nil {
@@ -257,6 +244,26 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		pending, err := q.FraudApplicationForDecision(ctx, requestID)
+		if store.IsNotFound(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("reading Fraud Squad application: %w", err)
+		}
+		if pending.SubmittedBy == reviewer {
+			return ErrOwnDecision
+		}
+		if err := notAMember(ctx, q, reviewer, pending.AppID); err != nil {
+			return err
+		}
+		mine, err := q.UserSlackID(ctx, reviewer)
+		if err != nil {
+			return fmt.Errorf("reading the reviewer's Slack ID: %w", err)
+		}
+		if mine != "" && slices.Contains(pending.RequestedSlackIds, strings.ToUpper(mine)) {
+			return ErrOwnDecision
+		}
 		r, err := q.FraudApplicationSetDecision(ctx, db.FraudApplicationSetDecisionParams{
 			ID: requestID, Status: status, Note: note, ReviewerID: pgUUID(reviewer), ReviewedAt: &now,
 		})
@@ -284,12 +291,12 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 			eligible := make(map[string]bool, len(members))
 			for _, m := range members {
 				if m.SlackID != "" {
-					eligible[m.SlackID] = true
+					eligible[strings.ToUpper(m.SlackID)] = true
 				}
 			}
 			for _, id := range r.RequestedSlackIds {
 				if !eligible[id] {
-					return fmt.Errorf("%w: an applicant Slack ID is no longer a linked app member", ErrInvalid)
+					return fmt.Errorf("%w: Slack ID %s isn't linked to a current member of the app", ErrInvalid, id)
 				}
 			}
 			if err := q.FraudMembersDeleteApp(ctx, app.ID); err != nil {
@@ -312,57 +319,16 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 	})
 }
 
-// AuditFraudRead records one read through a Fraud Squad OAuth token. Values
-// are bounded so search terms and unusually long paths cannot grow the audit
-// table without limit.
-func (s *Service) AuditFraudRead(ctx context.Context, userID, appID, tokenID uuid.UUID, subjects []uuid.UUID, method, path string, params map[string]string, status int) error {
-	if len(method) > 16 {
-		method = method[:16]
+// notAMember is ErrOwnDecision when user owns or reviews for the app.
+func notAMember(ctx context.Context, q db.Querier, user, appID uuid.UUID) error {
+	_, err := q.OAuthAppForMember(ctx, db.OAuthAppForMemberParams{UserID: user, ID: appID})
+	switch {
+	case err == nil:
+		return ErrOwnDecision
+	case store.IsNotFound(err):
+		return nil
 	}
-	path = cutAuditString(path, 1024)
-	params = boundedAuditParams(params)
-	b, err := json.Marshal(params)
-	if err != nil {
-		return fmt.Errorf("encoding Fraud Squad audit parameters: %w", err)
-	}
-	if status < -1<<31 || status > 1<<31-1 {
-		return fmt.Errorf("fraud squad response status %d is outside int32 range", status)
-	}
-	if err := s.st.FraudAPIReadInsert(ctx, db.FraudAPIReadInsertParams{
-		ActorUserID: pgtype.UUID{Bytes: userID, Valid: true}, OauthAppID: appID, OauthTokenID: tokenID,
-		Method: method, Path: path, Params: b, Subjects: subjects, Status: int32(status),
-	}); err != nil {
-		return fmt.Errorf("writing Fraud Squad read audit: %w", err)
-	}
-	return nil
-}
-
-func boundedAuditParams(params map[string]string) map[string]string {
-	const maxBytes = 4096
-	const maxValue = 1024
-	out := make(map[string]string)
-	keys := slices.Sorted(maps.Keys(params))
-	used := 2 // braces
-	for _, key := range keys {
-		value := cutAuditString(params[key], maxValue)
-		pair, err := json.Marshal(map[string]string{key: value})
-		if err != nil || used+len(pair) > maxBytes {
-			continue
-		}
-		used += len(pair)
-		out[key] = value
-	}
-	return out
-}
-
-func cutAuditString(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	for limit > 0 && !utf8.RuneStart(value[limit]) {
-		limit--
-	}
-	return value[:limit]
+	return fmt.Errorf("checking the reviewer's membership: %w", err)
 }
 
 func reviewDecision(status, note string) (string, string, error) {

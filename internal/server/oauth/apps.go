@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,7 +71,9 @@ type AppPatch struct {
 
 // Member is one member of an app.
 type Member struct {
-	Username        string    `json:"username"`
+	Username string `json:"username"`
+	// SlackID is filled only on the caller's own row: nobody, the owner
+	// included, reads another member's Slack ID here.
 	SlackID         string    `json:"slack_id"`
 	Role            string    `json:"role"`
 	AddedAt         time.Time `json:"added_at"`
@@ -239,8 +242,17 @@ func ownedApp(ctx context.Context, q *db.Queries, user, appID uuid.UUID) (db.OAu
 	return memberApp(ctx, q, user, appID)
 }
 
+// editedAppNote is the note on a Fraud Squad application whose access an
+// edit of the app ended.
+const editedAppNote = "The app's details changed, so its Fraud Squad access ended. Apply again."
+
 // UpdateApp changes an app's name, redirect URIs, homepage or public flag.
 // Owner only. Audited app.update.
+//
+// The name, redirect URIs and homepage are what a maker admin verified, so
+// changing any of them sends the app back to unverified and ends all access
+// through it (revokeAllAccess). The public flag only decides whether the
+// app takes submissions, so changing it alone keeps both.
 func (s *Service) UpdateApp(ctx context.Context, user, appID uuid.UUID, p AppPatch) (App, error) {
 	var out App
 	err := s.st.InTx(ctx, func(q *db.Queries) error {
@@ -272,39 +284,32 @@ func (s *Service) UpdateApp(ctx context.Context, user, appID uuid.UUID, p AppPat
 		if p.Public != nil {
 			next.Public = *p.Public
 		}
-		changed := next.Name != cur.Name || next.HomepageUrl != cur.HomepageUrl || next.Public != cur.Public ||
-			len(next.RedirectUris) != len(cur.RedirectUris)
-		if !changed {
-			for i := range next.RedirectUris {
-				if next.RedirectUris[i] != cur.RedirectUris[i] {
-					changed = true
-					break
-				}
-			}
-		}
-		if !changed {
+		verifiedChanged := next.Name != cur.Name || next.HomepageUrl != cur.HomepageUrl ||
+			!slices.Equal(next.RedirectUris, cur.RedirectUris)
+		switch {
+		case !verifiedChanged && next.Public == cur.Public:
 			out = toApp(memberRowApp(cur), RoleOwner, cur.OwnerUsername)
 			return nil
+		case !verifiedChanged:
+			a, err := q.OAuthAppSetPublic(ctx, db.OAuthAppSetPublicParams{
+				Public: next.Public, UpdatedAt: now, ID: appID, OwnerID: user,
+			})
+			if err != nil {
+				return fmt.Errorf("updating app: %w", err)
+			}
+			out = toApp(a, RoleOwner, cur.OwnerUsername)
+			return audit(ctx, q, user, "app.update", a.ID, map[string]any{
+				"name": a.Name, "redirect_uris": a.RedirectUris, "homepage_url": a.HomepageUrl,
+				"public": a.Public, "tokens_revoked": 0,
+			})
 		}
 		a, err := q.OAuthAppUpdate(ctx, next)
 		if err != nil {
 			return fmt.Errorf("updating app: %w", err)
 		}
-		if err := q.FraudMembersDeleteApp(ctx, appID); err != nil {
-			return fmt.Errorf("removing Fraud Squad membership after app edit: %w", err)
-		}
-		if err := q.OAuthRequestsDeleteForApp(ctx, appID); err != nil {
-			return fmt.Errorf("deleting pending requests after app edit: %w", err)
-		}
-		if err := q.OAuthGrantsRevokeApp(ctx, db.OAuthGrantsRevokeAppParams{RevokedAt: now, AppID: appID}); err != nil {
-			return fmt.Errorf("revoking grants after app edit: %w", err)
-		}
-		if err := q.OAuthCodesBurnForApp(ctx, db.OAuthCodesBurnForAppParams{UsedAt: now, AppID: appID}); err != nil {
-			return fmt.Errorf("burning codes after app edit: %w", err)
-		}
-		tokensRevoked, err := q.OAuthTokensRevokeApp(ctx, db.OAuthTokensRevokeAppParams{RevokedAt: now, AppID: appID})
+		tokensRevoked, err := revokeAllAccess(ctx, q, appID, uuid.Nil, editedAppNote, now)
 		if err != nil {
-			return fmt.Errorf("revoking tokens after app edit: %w", err)
+			return err
 		}
 		out = toApp(a, RoleOwner, cur.OwnerUsername)
 		return audit(ctx, q, user, "app.update", a.ID, map[string]any{
@@ -384,10 +389,12 @@ func (s *Service) DeleteApp(ctx context.Context, user, appID uuid.UUID) error {
 	})
 }
 
-// Members lists an app's members, owner first. Any member may read it.
+// Members lists an app's members, owner first. Any member may read it. A
+// member's linked Slack ID is shown to that member only: an owner can add
+// anyone as a reviewer without asking, so showing it to the owner would
+// let anyone map usernames to Slack accounts.
 func (s *Service) Members(ctx context.Context, user, appID uuid.UUID) ([]Member, error) {
-	app, err := memberApp(ctx, s.st, user, appID)
-	if err != nil {
+	if _, err := memberApp(ctx, s.st, user, appID); err != nil {
 		return nil, err
 	}
 	rows, err := s.st.AppMembers(ctx, appID)
@@ -397,7 +404,7 @@ func (s *Service) Members(ctx context.Context, user, appID uuid.UUID) ([]Member,
 	out := make([]Member, len(rows))
 	for i, r := range rows {
 		m := Member{Username: r.Username, Role: r.Role, AddedAt: r.CreatedAt}
-		if app.Role == RoleOwner {
+		if r.UserID == user {
 			m.SlackID = r.SlackID
 		}
 		if r.AddedByUsername.Valid {
@@ -460,7 +467,9 @@ func (s *Service) AddMember(ctx context.Context, user, appID uuid.UUID, username
 }
 
 // RemoveMember removes a reviewer. Owner only; the owner can't be removed.
-// Audited app.member_remove.
+// The reviewer also leaves the app's Fraud Squad roster, and their grant to
+// the app, unused codes and tokens are revoked, so whatever access they had
+// through the app ends at once. Audited app.member_remove.
 func (s *Service) RemoveMember(ctx context.Context, user, appID uuid.UUID, username string) error {
 	return s.st.InTx(ctx, func(q *db.Queries) error {
 		app, err := ownedApp(ctx, q, user, appID)
@@ -483,13 +492,22 @@ func (s *Service) RemoveMember(ctx context.Context, user, appID uuid.UUID, usern
 			}
 			return fmt.Errorf("removing member: %w", err)
 		}
+		rosterRemoved, err := q.FraudMemberDeleteUser(ctx, db.FraudMemberDeleteUserParams{AppID: appID, UserID: target.ID})
+		if err != nil {
+			return fmt.Errorf("removing member from the Fraud Squad roster: %w", err)
+		}
+		_, tokens, err := revokeUserAccess(ctx, q, target.ID, appID, s.now())
+		if err != nil {
+			return err
+		}
 		return audit(ctx, q, user, "app.member_remove", appID, map[string]any{
 			"user_id": target.ID, "username": target.Username,
+			"fraud_roster_removed": rosterRemoved > 0, "tokens_revoked": tokens,
 		})
 	})
 }
 
-// Programs lists the live public apps, by name.
+// Programs lists the live public apps a maker admin verified, by name.
 func (s *Service) Programs(ctx context.Context) ([]Program, error) {
 	rows, err := s.st.PublicPrograms(ctx)
 	if err != nil {

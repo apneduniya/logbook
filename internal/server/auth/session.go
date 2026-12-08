@@ -185,7 +185,9 @@ func (s *Service) RequireSession(next http.Handler) http.Handler {
 
 // OptionalSession attaches the session user when there is one and passes
 // anonymous requests through. On unsafe methods a session without a valid
-// CSRF token is ignored, so the request proceeds as anonymous.
+// CSRF token is ignored, so the request proceeds as anonymous. So is the
+// session of a banned account: GET /oauth/authorize then can't issue it a
+// code from an earlier grant.
 func (s *Service) OptionalSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, sess, found, err := s.loadSession(w, r)
@@ -193,7 +195,7 @@ func (s *Service) OptionalSession(next http.Handler) http.Handler {
 			httpapi.WriteError(w, r, err)
 			return
 		}
-		if found && (isSafeMethod(r.Method) || csrfOK(r, sess)) {
+		if found && !u.Banned && (isSafeMethod(r.Method) || csrfOK(r, sess)) {
 			r = r.WithContext(withSession(httpapi.WithUser(r.Context(), u), sess))
 		}
 		next.ServeHTTP(w, r)

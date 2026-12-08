@@ -61,6 +61,8 @@ type KeyStore interface {
 	AdminAuditCommand(ctx context.Context, arg db.AdminAuditCommandParams) error
 }
 
+var _ KeyStore = (*store.Store)(nil)
+
 // Keys manages the admin role and admin keys, and authenticates keys.
 type Keys struct {
 	st  KeyStore
