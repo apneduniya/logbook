@@ -31,7 +31,7 @@ The release that ships agent v0.3.0 changes the server, the web app and the agen
 
    It recomputes every user's rollups from their stored heartbeats. It is exact, safe while the server runs, and leaves every minute's total as it was. Until it has run, older minutes show the operating system `Unknown` and no imported Hackatime time (`hackatime_seconds` 0).
 
-6. **Deploy the web.** Merging into `main` deploys it within minutes (ADR 0018); `make web-deploy` does the same by hand. Deploy it with the server or right after: the previous web can't send a Fraud Squad application to the new server, and this one's Admin panel needs the new server's routes. Until an agent lists `browser_submit`, the project page offers only the `logbook submit` command, so the web is safe before the agent release.
+6. **Deploy the web.** Merging into `main` deploys it within minutes (ADR 0018); `make web-deploy` does the same by hand. Deploy it with the server or right after, even while step 5 runs: the previous web can't send a Fraud Squad application to the new server, and this one's Admin panel needs the new server's routes. Until an agent lists `browser_submit`, the project page offers only the `logbook submit` command, so the web is safe before the agent release.
 
 7. **Update the docs site.** `docs.logbook.boogles.dev` is built from the `docs/site` branch, which still describes the previous release. The in-app docs link these pages of it:
    - `users/install` and `users/troubleshooting`: v0.2.0's macOS install failure is fixed in v0.3.0;
