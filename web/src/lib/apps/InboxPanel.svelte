@@ -158,6 +158,9 @@
 			<SubmissionListHead actions />
 			{#each rows as s (s.id)}
 				{@const t = token(s)}
+				{#snippet check()}
+					{#if t}<SubmissionSubmitterCheck token={t} autofocus />{/if}
+				{/snippet}
 				<SubmissionRow
 					submission={s}
 					href={href(s)}
@@ -187,9 +190,6 @@
 						{/if}
 					{/snippet}
 				</SubmissionRow>
-				{#snippet check()}
-					{#if t}<SubmissionSubmitterCheck token={t} autofocus />{/if}
-				{/snippet}
 			{/each}
 		</div>
 		{#if more}
