@@ -2,7 +2,6 @@ package oauth
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -255,21 +254,19 @@ func (h *Handler) banUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req struct {
+		Username string     `json:"username"`
 		SlackID  string     `json:"slack_id"`
-		Reason   string     `json:"reason"`
 		ReportID *uuid.UUID `json:"report_id"`
+		Reason   string     `json:"reason"`
 	}
 	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if _, protected := h.adminPanelIDs[strings.ToUpper(strings.TrimSpace(req.SlackID))]; protected {
-		return mapError(ErrCannotBanAdmin)
-	}
-	var reportID uuid.UUID
+	who := BanTarget{Username: req.Username, SlackID: req.SlackID}
 	if req.ReportID != nil {
-		reportID = *req.ReportID
+		who.ReportID = *req.ReportID
 	}
-	account, err := h.svc.BanUser(r.Context(), reviewer, req.SlackID, req.Reason, reportID)
+	account, err := h.svc.BanUser(r.Context(), reviewer, who, req.Reason, h.isAdminPanelSlackID)
 	if err != nil {
 		return mapError(err)
 	}
@@ -284,12 +281,13 @@ func (h *Handler) unbanUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req struct {
-		SlackID string `json:"slack_id"`
+		Username string `json:"username"`
+		SlackID  string `json:"slack_id"`
 	}
 	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if err := h.svc.UnbanUser(r.Context(), reviewer, req.SlackID); err != nil {
+	if err := h.svc.UnbanUser(r.Context(), reviewer, BanTarget{Username: req.Username, SlackID: req.SlackID}); err != nil {
 		return mapError(err)
 	}
 	noStore(w)

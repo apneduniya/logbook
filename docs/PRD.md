@@ -121,7 +121,7 @@ Hardware, opt-in timelapse, journaling, leaderboards, Slack status.
 - **Counting rules.** We need Zach to confirm that hours read from Logbook, and mirrored to Hackatime, count toward the 1,000 projects. Ketan is asking.
 - **Cut rules too harsh or too soft.** Tune them on real sessions; every cut is visible and can be appealed.
 - **Windows on old hardware.** Test there from the moment the agent exists.
-- **Identity and bans.** Rely on Hackatime trust levels until HQ agrees to something else.
+- **Identity and bans.** Hackatime trust levels gate submitting and approving. Logbook also bans accounts for evidence of a modified client, which Hackatime can't see (ADR 0024, accepted by the owner on 2026-12-08); HQ should agree to that before the pilot.
 
 ## Open decisions
 

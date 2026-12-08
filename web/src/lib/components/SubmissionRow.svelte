@@ -5,13 +5,15 @@
   actions on a two-column grid (Copy link, Withdraw): a row without a link
   passes a spacer first, so Withdraw stays in its column. With `href` the whole row opens it (a stretched link; actions
   stay clickable above it). A failed row says why under it when the API
-  gives the reason (the submitter's own list only). Pair with
-  SubmissionListHead, passing the same `actions`.
+  gives the reason (the submitter's own list only). `detail` opens under
+  the row, above its stretched link (the inbox's submitter check). Pair
+  with SubmissionListHead, passing the same `actions`.
 
   Props:
   - submission: #lib/types.ts SubmissionSummary.
   - href: where the row goes (e.g. resolve('/r/[token]', …)), optional.
   - actions: a snippet for the end of the row (Copy link, Withdraw).
+  - detail: a snippet shown under the row while it is set, optional.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -24,8 +26,9 @@
 		submission: SubmissionSummary;
 		href?: string;
 		actions?: Snippet;
+		detail?: Snippet;
 	}
-	let { submission: s, href, actions }: Props = $props();
+	let { submission: s, href, actions, detail }: Props = $props();
 
 	const ready = $derived(s.status === 'ready');
 	const status = $derived(
@@ -49,7 +52,9 @@
 			<span class="name">{s.project}</span>
 		{/if}
 		<span class="lbl dl">
-			{dateRange(s.from, s.to)} · {s.program?.name ?? 'no program'}<span class="sr-only">. {status}.</span>
+			{dateRange(s.from, s.to)} · {s.program?.name ?? 'no program'}<span class="sr-only">
+				. {status}.
+			</span>
 		</span>
 	</div>
 	<div class="ct">
@@ -72,6 +77,9 @@
 	{/if}
 	{#if s.status === 'failed' && s.error}
 		<p class="hint why">{s.error}</p>
+	{/if}
+	{#if detail}
+		<div class="detail">{@render detail()}</div>
 	{/if}
 </div>
 
@@ -169,6 +177,15 @@
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
+	/* Above the stretched link, like the actions, so it can be used. */
+	.detail {
+		position: relative;
+		z-index: 1;
+		grid-column: 2 / -1;
+		min-width: 0;
+		max-width: 560px;
+		padding: 8px 0 6px;
+	}
 	@media (max-width: 640px) {
 		.sr,
 		.sr.acts-col {
@@ -187,9 +204,13 @@
 		.dl {
 			white-space: normal;
 		}
-		/* A failed row's reason reads before its actions. */
+		/* A failed row's reason reads before its actions, and what the
+		   actions open after them. */
 		.acts {
 			order: 1;
+		}
+		.detail {
+			order: 2;
 		}
 	}
 </style>

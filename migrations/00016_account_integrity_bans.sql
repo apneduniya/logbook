@@ -1,7 +1,9 @@
 -- +goose Up
 -- Maker-admin bans apply to a Logbook account, separately from Hackatime
--- trust. Replayed submission mismatches create reviewable reports; they
--- never ban an account automatically.
+-- trust (ADR 0024). Replayed submission mismatches create reviewable
+-- reports; they never ban an account automatically. A recount that fails
+-- on the server's own frozen data is the server's fault, so it is logged
+-- for operators and never becomes a report.
 ALTER TABLE users
     ADD COLUMN banned_at timestamptz,
     ADD COLUMN ban_reason text NOT NULL DEFAULT '',
@@ -20,7 +22,7 @@ CREATE TABLE integrity_reports (
     user_id          uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     parts_version    integer NOT NULL CHECK (parts_version > 0),
     mismatch_minutes integer NOT NULL CHECK (mismatch_minutes >= 0),
-    finding          text NOT NULL CHECK (finding IN ('minute_mismatch', 'recount_mismatch', 'signed_evidence_mismatch')),
+    finding          text NOT NULL CHECK (finding IN ('minute_mismatch', 'signed_evidence_mismatch')),
     status           text NOT NULL DEFAULT 'open'
                      CHECK (status IN ('open', 'dismissed', 'ban_applied')),
     reviewer_note    text NOT NULL DEFAULT '',
@@ -31,6 +33,8 @@ CREATE TABLE integrity_reports (
            (finding <> 'minute_mismatch' AND mismatch_minutes = 0))
 );
 CREATE INDEX integrity_reports_open_idx ON integrity_reports (created_at DESC, id)
+    WHERE status = 'open';
+CREATE INDEX integrity_reports_user_open_idx ON integrity_reports (user_id)
     WHERE status = 'open';
 
 -- +goose Down

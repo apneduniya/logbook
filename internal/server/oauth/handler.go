@@ -118,10 +118,13 @@ func adminPanelIDSet(ids []string) map[string]struct{} {
 }
 
 func (h *Handler) isAdminPanelUser(u httpapi.CurrentUser) bool {
-	if u.Role == "admin" {
-		return true
-	}
-	_, ok := h.adminPanelIDs[strings.ToUpper(strings.TrimSpace(u.SlackID))]
+	return u.Role == "admin" || h.isAdminPanelSlackID(u.SlackID)
+}
+
+// isAdminPanelSlackID reports whether slackID is a configured maker
+// admin's (LOGBOOK_ADMIN_PANEL_SLACK_IDS); "" never is.
+func (h *Handler) isAdminPanelSlackID(slackID string) bool {
+	_, ok := h.adminPanelIDs[strings.ToUpper(strings.TrimSpace(slackID))]
 	return ok
 }
 

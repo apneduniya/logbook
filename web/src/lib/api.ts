@@ -18,6 +18,7 @@ import type {
 	HackatimeLink,
 	InboxQuery,
 	IntegrityReport,
+	BanTarget,
 	BannedAccount,
 	NewApiKey,
 	OAuthAppReview,
@@ -31,6 +32,7 @@ import type {
 	Session,
 	SubmissionDetail,
 	SubmissionSummary,
+	SubmitterQuery,
 	Summary,
 	Today
 } from './types.ts';
@@ -297,14 +299,32 @@ export class Api {
 		return r.decision;
 	}
 
+	/**
+	 * A program member's check of whose submission this is (ADR 0023): true
+	 * when it is the account query names. A 401 doesn't end the app's
+	 * session, so the review link stays open.
+	 */
+	async checkSubmitter(token: string, query: SubmitterQuery): Promise<boolean> {
+		const r = await this.#call<{ match: boolean }>(
+			'POST',
+			`/api/v1/review/${encodeURIComponent(token)}/submitter-check`,
+			query,
+			undefined,
+			true
+		);
+		return r.match;
+	}
+
 	// The submitter's own submissions
 
-	async mySubmissions(signal?: AbortSignal): Promise<SubmissionSummary[]> {
+	/** @param keepSession see #call: a 401 is the caller's to handle. */
+	async mySubmissions(signal?: AbortSignal, keepSession = false): Promise<SubmissionSummary[]> {
 		const r = await this.#call<{ submissions: SubmissionSummary[] }>(
 			'GET',
 			'/api/v1/me/submissions',
 			undefined,
-			signal
+			signal,
+			keepSession
 		);
 		return r.submissions;
 	}
@@ -386,6 +406,17 @@ export class Api {
 		return r.apps;
 	}
 
+	/** Verified apps, whose verification or Fraud Squad access a maker admin can revoke. */
+	async verifiedOAuthApps(signal?: AbortSignal): Promise<OAuthAppReview[]> {
+		const r = await this.#call<{ apps: OAuthAppReview[] }>(
+			'GET',
+			'/api/v1/review/oauth-apps?status=verified',
+			undefined,
+			signal
+		);
+		return r.apps;
+	}
+
 	async reviewFraudApplications(signal?: AbortSignal): Promise<FraudApplication[]> {
 		const r = await this.#call<{ applications: FraudApplication[] }>(
 			'GET',
@@ -416,16 +447,13 @@ export class Api {
 		return r.accounts;
 	}
 
-	banUser(slackId: string, reason: string, reportId?: string): Promise<{ account: BannedAccount }> {
-		return this.#call('POST', '/api/v1/review/users/ban', {
-			slack_id: slackId,
-			reason,
-			report_id: reportId
-		});
+	/** Bans the account target names; its keys, grants, codes and tokens are revoked for good. */
+	banUser(target: BanTarget, reason: string): Promise<{ account: BannedAccount }> {
+		return this.#call('POST', '/api/v1/review/users/ban', { ...target, reason });
 	}
 
-	unbanUser(slackId: string): Promise<void> {
-		return this.#call('POST', '/api/v1/review/users/unban', { slack_id: slackId });
+	unbanUser(target: { username: string } | { slack_id: string }): Promise<void> {
+		return this.#call('POST', '/api/v1/review/users/unban', target);
 	}
 
 	dismissIntegrityReport(id: string, note: string): Promise<void> {
@@ -447,6 +475,28 @@ export class Api {
 			status,
 			note
 		});
+	}
+
+	/**
+	 * Takes a verified app back to rejected: every grant, code and token of
+	 * it stops working, client credentials and Fraud Squad access included.
+	 * The note is shown to its owner.
+	 */
+	revokeOAuthAppVerification(id: string, note: string): Promise<{ status: string }> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/oauth-apps/${encodeURIComponent(id)}/revoke-verification`,
+			{ note }
+		);
+	}
+
+	/** Ends an app's Fraud Squad access; it keeps its verification. The note is shown to its owner. */
+	revokeFraudAccess(id: string, note: string): Promise<{ status: string }> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/oauth-apps/${encodeURIComponent(id)}/revoke-fraud-access`,
+			{ note }
+		);
 	}
 
 	decideFraudApplication(

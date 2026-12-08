@@ -216,9 +216,11 @@ export interface Decision {
 	at: string;
 }
 
-/** An earlier YSWS submission for the same project, without person details. */
+/**
+ * The submitter's earlier submission of the same project to the same
+ * program: no submitter, reviewer, reason or link.
+ */
 export interface PriorSubmission {
-	program: ProgramRef;
 	from: string;
 	to: string;
 	status: SubmissionStatus;
@@ -227,7 +229,11 @@ export interface PriorSubmission {
 		value: DecisionValue;
 		approved_seconds: number | null;
 	} | null;
+	created_at: string;
 }
+
+/** A program's question about a submission: one username or one Slack ID. */
+export type SubmitterQuery = { username: string } | { slack_id: string };
 
 /** Distinct submitted minutes by re-check result. */
 export interface MinuteCounts {
@@ -259,8 +265,10 @@ export interface SubmissionSummary {
 
 export interface SubmissionDetail extends SubmissionSummary {
 	packet: Packet | null;
-	/** Earlier non-withdrawn Logbook submissions for program-facing responses. */
+	/** The program's view of a ready submission only: earlier ones to this program, newest first. */
 	prior_submissions?: PriorSubmission[];
+	/** With prior_submissions: how many earlier ones went to other programs. */
+	prior_submissions_elsewhere?: number;
 }
 
 /** Hackatime trust data on a user's own submission detail; program review omits it. */
@@ -376,8 +384,13 @@ export interface Review {
 	};
 	packet?: Packet | null;
 	decision?: Decision | null;
-	/** Earlier non-withdrawn submissions to any Logbook program for this same project. */
+	/**
+	 * Set once ready, when addressed to a program: the submitter's earlier
+	 * submissions of this project to this program, newest first.
+	 */
 	prior_submissions?: PriorSubmission[];
+	/** With prior_submissions: how many earlier ones went to other programs. */
+	prior_submissions_elsewhere?: number;
 }
 
 /** The body of POST /api/v1/review/{token}/decision. */
@@ -495,9 +508,12 @@ export interface IntegrityReport {
 	slack_id: string;
 	project: string;
 	mismatch_minutes: number;
-	finding: 'minute_mismatch' | 'recount_mismatch' | 'signed_evidence_mismatch';
+	finding: 'minute_mismatch' | 'signed_evidence_mismatch';
 	created_at: string;
 }
+
+/** The account a ban or unban names: one username, Slack ID or (ban only) open report. */
+export type BanTarget = { username: string } | { slack_id: string } | { report_id: string };
 
 export interface BannedAccount {
 	id: string;

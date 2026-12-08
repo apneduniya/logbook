@@ -1,6 +1,6 @@
 # 0020: Submissions, the server re-check and the review link
 
-- Status: accepted
+- Status: accepted; amended by ADR 0023 and ADR 0024, both accepted by the owner on 2026-12-08
 - Date: 2026-11-25
 - Replaces: the "Submission (step 5)" part of ADR 0010 and the bundle note at the end of ADR 0017
 
@@ -48,7 +48,7 @@ A River job verifies each bundle part, then builds the review packet:
 
 Each minute ends up `verified`, `mismatch` (with the server's result next to the device's), or `unbacked` (no evidence part yet, or its block was never sealed). The packet counts each.
 
-A mismatch is a flag for the reviewer, not an automatic rejection: the reviewer decides.
+A mismatch is a flag for the reviewer, not an automatic rejection: the reviewer decides. It also opens an integrity report for Logbook's maker admins, as does a part that doesn't match its signed records (ADR 0024). A cap or packet that doesn't recompute fails the submission but is the server's own inconsistency: it is logged for operators and reports nobody.
 
 ### The review packet
 
@@ -69,12 +69,15 @@ The packet never shows other projects, file paths outside the project, or anythi
 - `https://logbook.boogles.dev/r/<token>`: a 128-bit random token. It's looked up by its SHA-256 hash and also stored AES-256-GCM encrypted (the server key, the submission id as associated data), so the submitter's dashboard can show the link again. Anyone with the link can read the packet, without signing in, so it works in Airtable and in HQ spot checks months later.
 - The submitter sees and copies it from `/submissions`. They can withdraw a submission until a decision is recorded. After that it can't be withdrawn: the program and HQ rely on it.
 - Pages are `noindex` and send `Referrer-Policy: no-referrer`.
+- The link shows no submitter identity (ADR 0023). A program ties a pasted link to its applicant with the submitter check: its members and its own client token ask whether the submission is a given Logbook username's or Slack ID's and hear only yes or no, rate-limited and audited.
+- Once ready, the link shows the submitter's earlier submissions of the same project to the same program, with their decisions, and only a count of those to other programs (ADR 0023).
 
 ### Decisions
 
 - A member of the submission's program (ADR 0021) can **approve**, **adjust** (approved hours, which can only be lower than counted, plus a reason) or **reject** (a reason). The latest decision is shown on the packet with who and when. Every decision goes into `audit_log`.
 - The submitter can never decide on their own submission.
-- The original review design showed masked Hackatime trust on the public review page. This is superseded by [ADR 0023](0023-anonymous-program-review.md): ordinary reviewers receive no submitter identity, Hackatime account/link state, or trust details. The server still refreshes and enforces eligibility before approval or adjustment; its response is generic. Fraud Squad access is separate, approved, and audited.
+- The original review design showed masked Hackatime trust on the public review page, and "Hackatime not linked" so the program could apply its own rule. [ADR 0023](0023-anonymous-program-review.md) replaces that: ordinary reviewers receive no submitter identity, Hackatime account or link state, or trust details. A program that requires a linked Hackatime account reads it from its applicant's own OAuth connection. The server still refreshes and enforces eligibility before approval or adjustment, and its refusal is generic. Fraud Squad access is separate, approved, and audited.
+- Approving or adjusting is also refused while the submitter's Logbook account is banned ([ADR 0024](0024-account-integrity-review-and-bans.md)); rejecting stays allowed.
 - A submission with no program has no decisions. Its link is evidence only.
 
 ### Checking it without us

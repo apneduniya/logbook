@@ -34,25 +34,15 @@ type Decision struct {
 	At time.Time `json:"at"`
 }
 
-// Submitter is retained for internal compatibility. Public reviewer
-// responses intentionally never include it.
-type Submitter struct {
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	// HackatimeID is the linked Hackatime user id, null when not linked.
-	HackatimeID *int64 `json:"hackatime_id"`
-}
-
-// Summary is a submission in a list (docs/api/submissions.md).
+// Summary is a submission in a list (docs/api/submissions.md). It never
+// names the submitter: program reviews are anonymous (ADR 0023).
 type Summary struct {
 	ID      uuid.UUID `json:"id"`
 	Project string    `json:"project"`
 	From    string    `json:"from"`
 	To      string    `json:"to"`
-	// User is never serialized: program reviews are anonymous.
-	User    *Submitter `json:"-"`
-	Program *Program   `json:"program"`
-	Status  string     `json:"status"`
+	Program *Program  `json:"program"`
+	Status  string    `json:"status"`
 	// Error says why a failed submission failed; only the submitter sees it.
 	Error          string            `json:"error,omitempty"`
 	CountedSeconds int64             `json:"counted_seconds"`
@@ -64,11 +54,13 @@ type Summary struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Detail is a submission with its packet, null unless it is ready.
+// Detail is a submission with its packet, null unless it is ready. History
+// is set only in a program's view of a ready submission; the program's
+// handler serializes it.
 type Detail struct {
 	Summary
-	Packet           *submission.Packet `json:"packet"`
-	PriorSubmissions []PriorSubmission  `json:"prior_submissions,omitempty"`
+	Packet  *submission.Packet `json:"packet"`
+	History *History           `json:"-"`
 }
 
 // view says who a summary is for.
@@ -80,7 +72,7 @@ const (
 )
 
 // summaries builds summaries of rows, reading their programs and latest
-// decisions. Program-facing summaries never include submitter identity.
+// decisions.
 func (s *Service) summaries(ctx context.Context, rows []db.Submission, v view) ([]Summary, error) {
 	ids := make([]uuid.UUID, len(rows))
 	var apps []uuid.UUID
@@ -173,10 +165,9 @@ func (s *Service) detail(ctx context.Context, sub db.Submission, v view) (Detail
 		return Detail{}, err
 	}
 	d := Detail{Summary: sums[0]}
-	if v == forProgram && sub.Status == StatusReady && sub.ProgramAppID.Valid {
-		d.PriorSubmissions, err = s.priorProjectSubmissions(ctx, sub)
-		if err != nil {
-			return Detail{}, fmt.Errorf("reading earlier project submissions: %w", err)
+	if v == forProgram {
+		if d.History, err = s.history(ctx, sub); err != nil {
+			return Detail{}, err
 		}
 	}
 	if d.ReviewURL != nil {

@@ -248,7 +248,13 @@ type Querier interface {
 	// identity updates the profile instead of failing.
 	InsertSignInUser(ctx context.Context, arg InsertSignInUserParams) (User, error)
 	IntegrityReportDismiss(ctx context.Context, arg IntegrityReportDismissParams) (IntegrityReportDismissRow, error)
-	IntegrityReportSetBanned(ctx context.Context, arg IntegrityReportSetBannedParams) (IntegrityReportSetBannedRow, error)
+	// The account an open integrity report is about. Not locked: the ban checks
+	// that the report was still open when it closed it (IntegrityReportsCloseForBan).
+	IntegrityReportOpenUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Closes every open report about a banned account, with the ban's reason
+	// as the note, and returns their ids: the inbox holds only reports a maker
+	// admin can act on.
+	IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) ([]uuid.UUID, error)
 	IntegrityReportsForReview(ctx context.Context) ([]IntegrityReportsForReviewRow, error)
 	LastHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
 	ListActiveAPIKeys(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
@@ -623,6 +629,9 @@ type Querier interface {
 	// The user's credited rows of one project with a minute in [from_time,
 	// to_time), every device and label, by (device, minute).
 	SubmissionPlanRows(ctx context.Context, arg SubmissionPlanRowsParams) ([]SubmissionPlanRowsRow, error)
+	// The user's earlier submissions of one project that were addressed to a
+	// program and not withdrawn, newest first: the history a review shows.
+	SubmissionPriorOfProject(ctx context.Context, arg SubmissionPriorOfProjectParams) ([]Submission, error)
 	// Locks a live program app against member changes and deletion, which
 	// take FOR NO KEY UPDATE on it (oauth.ownedApp), until the transaction
 	// ends. Taken after the submission's lock.
@@ -649,9 +658,13 @@ type Querier interface {
 	// objects with device_id, minute (RFC 3339), result, reason and, on a
 	// mismatch, server_label, server_credited and server_cuts.
 	SubmissionSetResults(ctx context.Context, arg SubmissionSetResultsParams) error
-	// What reviewers see of submitters: username, display name and Hackatime
-	// user id (null when not linked).
-	SubmissionSubmitters(ctx context.Context, ids []uuid.UUID) ([]SubmissionSubmittersRow, error)
+	// Whether a submitter has a Logbook ban, read with the account's row
+	// locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
+	// waits for a decision being recorded, or the decision sees the ban.
+	SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error)
+	// The submitter's username and linked Slack ID ('' when none), for a
+	// program's submitter check (ADR 0023). Never served to reviewers.
+	SubmissionSubmitterNames(ctx context.Context, id uuid.UUID) (SubmissionSubmitterNamesRow, error)
 	// One of the user's devices, revoked or not.
 	SubmissionUserDevice(ctx context.Context, arg SubmissionUserDeviceParams) (SubmissionUserDeviceRow, error)
 	SubmissionWithdraw(ctx context.Context, arg SubmissionWithdrawParams) error
@@ -668,9 +681,20 @@ type Querier interface {
 	UpdateHackatimeTrust(ctx context.Context, arg UpdateHackatimeTrustParams) (int64, error)
 	UpdateSignInProfile(ctx context.Context, arg UpdateSignInProfileParams) (User, error)
 	UpsertHackatimeLink(ctx context.Context, arg UpsertHackatimeLinkParams) (HackatimeLink, error)
-	UserBanClear(ctx context.Context, slackID string) (UserBanClearRow, error)
+	UserBanClear(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	UserBanSet(ctx context.Context, arg UserBanSetParams) (UserBanSetRow, error)
-	UserBySlackID(ctx context.Context, slackID string) (UserBySlackIDRow, error)
+	// slack_id is compared in upper case; an account without one has ''.
+	UserIDBySlackID(ctx context.Context, slackID string) (uuid.UUID, error)
+	// Logbook bans (ADR 0024). A maker admin names the account by username, by
+	// linked Slack ID or by an open integrity report. The name is read without
+	// a lock; the account is then locked by id (UserLockForBan) before anything
+	// else is, its reports included.
+	UserIDByUsername(ctx context.Context, username string) (uuid.UUID, error)
+	// An account's ban state, locked until the transaction ends. A ban and an
+	// unban take it first, before the account's keys, grants, codes, tokens or
+	// reports; a decision on the account's submission (SubmissionSubmitterBanned)
+	// and an API key's creation take it too.
+	UserLockForBan(ctx context.Context, id uuid.UUID) (UserLockForBanRow, error)
 	UserSlackID(ctx context.Context, id uuid.UUID) (string, error)
 	UsernameExists(ctx context.Context, username string) (bool, error)
 	UsersListBanned(ctx context.Context) ([]UsersListBannedRow, error)

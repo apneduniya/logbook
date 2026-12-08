@@ -94,7 +94,7 @@ export const DOC_PAGES: Record<string, DocPage> = {
 				title: 'Import Hackatime history',
 				paragraphs: [
 					'Link Hackatime in Settings to import your Hackatime history in the background, the last 30 days first. A project’s page splits its time at the keyboard into time imported from Hackatime and time tracked by Logbook; a heartbeat both have counts once. Imported time is never counted time.',
-					'Imported heartbeats don’t say which program received a past submission. Review pages show only earlier submissions made through Logbook.'
+					'Imported heartbeats don’t say which program received a past submission. Review pages show only earlier submissions made through Logbook: your earlier submissions of the project to the same program, and how many went to other programs.'
 				]
 			},
 			{
@@ -155,7 +155,7 @@ export const DOC_PAGES: Record<string, DocPage> = {
 					{
 						title: 'What the review page gives you',
 						paragraphs: [
-							'One page per submission: the counted hours beside time at the keyboard and what the one-third AI rule would give; whether Logbook’s server recounted every minute from logs the submitter’s computer signed; each cut and flag with its reason; every day minute by minute, with commits and AI sessions; earlier submissions of the same project, with their decisions; a paragraph for Airtable; and, for the program’s reviewers, Approve, Adjust and Reject.',
+							'One page per submission: the counted hours beside time at the keyboard and what the one-third AI rule would give; whether Logbook’s server recounted every minute from logs the submitter’s computer signed; each cut and flag with its reason; every day minute by minute, with commits and AI sessions; the submitter’s earlier submissions of the same project to your program, with their decisions, and how many went to other programs; a paragraph for Airtable; and, for the program’s reviewers, Approve, Adjust and Reject.',
 							'The page doesn’t show who submitted or their Hackatime account. When you decide, Logbook checks on its server that the account can still be credited, for example that it isn’t banned.'
 						]
 					},
@@ -165,6 +165,7 @@ export const DOC_PAGES: Record<string, DocPage> = {
 							'Open the review link. Reading needs no account; deciding needs you to sign in as a reviewer for the program.',
 							'Read the hours, then the cuts and flags.',
 							'Check the evidence line, the days and the AI sessions when something needs a closer look.',
+							'To confirm the submission is your applicant’s, enter their Logbook username or Slack ID under Submitter, or press Check on its row in the inbox. You learn only yes or no, and each check is recorded.',
 							'Approve, adjust or reject.',
 							'Copy the justification into Airtable. Many submissions? Work from your program’s inbox, under My OAuth Apps.'
 						]
@@ -272,13 +273,13 @@ export const DOC_PAGES: Record<string, DocPage> = {
 					{
 						title: 'What imported Hackatime history can show',
 						paragraphs: [
-							'Linking Hackatime imports heartbeats and their project names. They don’t say which program received a past submission. The investigation API reads the full history of submissions made through Logbook; older submissions made elsewhere would have to come from those programs.'
+							'Linking Hackatime imports heartbeats and their project names. They don’t say which program received a past submission. A review page lists the submitter’s earlier Logbook submissions of the project to the same program and only counts those to other programs; the investigation API reads the full history of submissions made through Logbook. Older submissions made elsewhere would have to come from those programs.'
 						]
 					},
 					{
 						title: 'Bans',
 						paragraphs: [
-							'Logbook runs its own bans. When the server’s recount of a submission disagrees with the device, it opens an integrity report in the Admin panel. A report never bans anyone by itself: a maker admin reviews it and can ban the account by its Slack ID, with a reason the person sees. A ban revokes the account’s keys and tokens, and Logbook stops accepting its activity. Hackatime’s own bans still apply too.'
+							'Logbook runs its own bans. When the server’s recount of a submission disagrees with the device, it opens an integrity report in the Admin panel. A report never bans anyone by itself: a maker admin reviews it and can ban the account from the report, or ban any account by its username or Slack ID, with a reason the person sees. A ban revokes the account’s keys and its OAuth grants and tokens, and Logbook stops accepting its activity. Hackatime’s own bans still apply too.'
 						]
 					},
 					{
@@ -305,7 +306,7 @@ export const DOC_PAGES: Record<string, DocPage> = {
 					{
 						title: 'Every call is recorded',
 						paragraphs: [
-							'Fraud Squad OAuth reads are recorded in their own audit trail, with the user, app, token, path, parameters, the users read and the result. Server-admin key reads are audited separately. Both investigation paths are read-only.'
+							'Fraud Squad OAuth reads are recorded in their own audit trail, with the user, app, token, path, parameters, the users read and the result. Server-admin key reads are audited separately. Both investigation paths are read-only. Logbook’s own bans are a separate maker-admin action, recorded in the main audit log.'
 						],
 						links: [site('Privacy', '/users/privacy/')]
 					}

@@ -10,7 +10,7 @@ This guide describes the integration idea: keep the YSWS's own website, intake f
 4. For evidence-backed review, the participant submits through the Logbook agent. Logbook verifies the evidence and returns a review link for the YSWS record.
 5. Program reviewers use the submission inbox and review link. Fraud Squad uses its separate, audited `fraud_review` access when an investigation needs more evidence.
 
-The intended change for a YSWS is small: keep its form and dashboard, point its time-provider integration at Logbook, and add a Logbook consent button plus a project picker. The application must still send the participant through Logbook's supported submission flow to create a verified review packet.
+The intended change for a YSWS is small: keep its form and dashboard, point its time-provider integration at Logbook, and add a Logbook consent button plus a project picker. The application must still send the participant through Logbook's supported submission flow to create a verified review packet. Before it counts a review link a participant attached, the YSWS checks with Logbook that the link is theirs ([below](#bind-a-review-link-to-its-applicant)).
 
 ## Three separate connections
 
@@ -72,13 +72,37 @@ logbook submit <logbook-project> --from YYYY-MM-DD --to YYYY-MM-DD --program <pr
 
 Logbook freezes the selected range, rechecks the evidence on its server, and returns a `review_url`. Participants can find the link under **Submissions**; a YSWS may save that URL beside its own form response and show it in its dashboard. Its backend can use a client-credentials token with `submissions` to list its inbox and read the packet. The review URL and inbox API are described in [Submissions and review](../api/submissions.md).
 
+Before counting a pasted link, bind it to the participant: see the next section.
+
 The form's project picker and OAuth connection do not, by themselves, upload signed device evidence. The local agent bridge is intentionally restricted to Logbook's own website origin; a third-party YSWS form cannot call it directly. The form can collect a project and date range, then direct participants to Logbook's project page to preview and submit. They can attach the returned review link to the YSWS response. A future server-to-server submission API would be needed for a YSWS form to create the evidence-backed packet itself.
+
+## Bind a review link to its applicant
+
+Reviews are anonymous: a review link doesn't say who made the submission. So before a YSWS counts a link that an applicant attached, its backend checks that the submission is that applicant's. Otherwise an applicant could attach a friend's link, or one they saw in a shared tracker, and get credit for someone else's hours.
+
+1. **Take an identity you already trust.** Use the Slack ID from your own Hack Club sign-in, or the Logbook username from the applicant's Logbook OAuth connection (`GET /api/v1/authenticated/me`, field `logbook.username`). Never use a name the applicant typed into your form: someone attaching a friend's link would type the friend's name too.
+2. **Read the link.** Take the token after `/r/` in the pasted URL and call `GET /api/v1/review/{token}`. Check that `submission.program.slug` is your program, and keep `submission.id`. A `404` means the link is wrong; a `410` means it was withdrawn.
+3. **Ask Logbook**, with your app's client-credentials token (scope `submissions`):
+
+   ```http
+   POST /api/v1/submissions/{id}/submitter-check
+   Content-Type: application/json
+
+   {"slack_id": "U0123ABCD45"}
+   ```
+
+   or `{"username": "orpheus"}`. `{"match": true}` binds the link to the applicant. `{"match": false}` means it isn't theirs: don't count it. A `404` means the submission isn't addressed to your program.
+4. **Keep the binding.** Store the submission id with the applicant's record, so your inbox and later decisions line up with it.
+
+A Slack ID matches only if the applicant's Logbook account has linked it, which happens when they sign in to Logbook through Hack Club Auth. When a Slack ID doesn't match, ask again with the Logbook username from their OAuth connection before you refuse the link.
+
+The answer is only yes or no; Logbook never tells you who made a submission. Every check is recorded with what was asked, and checks are limited to 120 an hour per app and per reviewer, so check each link once, when it arrives. Reviewers can make the same check by hand on the review page or from a row of the app's inbox (**Check**). A program that requires a linked Hackatime account reads it from the applicant's own connection: `logbook.hackatime_id` and `trust_factor` on `authenticated/me`. The review never shows it. See [the submitter check](../api/submissions.md#the-submitter-check).
 
 ## Normal review and Fraud Squad review
 
 ### Normal program reviewers
 
-The app owner adds reviewers by Logbook username. Those reviewers see the program's own anonymous submission inbox and the evidence packet linked to each submission addressed to that program. They can approve, adjust the credited hours with a reason, or reject with a reason. The first review shows project/time/evidence, not the submitter's identity or Hackatime account/trust details. App membership does not grant broad access to other users' time or raw investigation data. See [submission review](../api/submissions.md).
+The app owner adds reviewers by Logbook username. Those reviewers see the program's own anonymous submission inbox and the evidence packet linked to each submission addressed to that program. They can approve, adjust the credited hours with a reason, or reject with a reason. The first review shows project/time/evidence, not the submitter's identity or Hackatime account/trust details. It does list the submitter's earlier submissions of the same project to your program, with their decisions, and how many went to other programs. Reviewers can check whether a submission is a given applicant's, yes or no only. App membership does not grant broad access to other users' time or raw investigation data. See [submission review](../api/submissions.md).
 
 ### Apply for Fraud Squad access
 

@@ -43,7 +43,7 @@
 			<h1 id="notice-title">This Logbook account is banned.</h1>
 			<p class="lead">
 				Logbook has restricted this account. Its agent and API keys can no longer send coding
-				activity.
+				activity, and the apps it allowed have lost their access.
 			</p>
 			<div class="reason">
 				<span class="lbl">Reason from the Logbook administrator</span>
@@ -61,7 +61,7 @@
 				{:else}
 					<a class="signout" href={resolve('/')}>Back to Logbook</a>
 				{/if}
-				<span class="lbl">{app.session?.user.slack_id || 'Logbook account'}</span>
+				<span class="lbl">{app.session?.user.username || 'Logbook account'}</span>
 			</div>
 		</div>
 	</div>

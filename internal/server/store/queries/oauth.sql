@@ -418,13 +418,6 @@ SET status = 'dismissed', reviewer_note = sqlc.arg(reviewer_note),
 WHERE id = sqlc.arg(id) AND status = 'open'
 RETURNING id, user_id;
 
--- name: IntegrityReportSetBanned :one
-UPDATE integrity_reports
-SET status = 'ban_applied', reviewer_note = sqlc.arg(reviewer_note),
-    reviewed_by = sqlc.arg(reviewed_by), reviewed_at = sqlc.arg(reviewed_at)::timestamptz
-WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND status = 'open'
-RETURNING id, user_id;
-
 -- name: OAuthTokenOwnerByRefresh :one
 -- The app, user and family of a refresh token, read without a lock so the
 -- grant and the family can be locked before the token.

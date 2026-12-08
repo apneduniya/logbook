@@ -1,116 +1,115 @@
+<!--
+  The maker Admin panel (docs/web.md "/apps/review", ADR 0024): integrity
+  reports, bans, OAuth app verification, verified apps (whose verification
+  or Fraud Squad access can be revoked) and Fraud Squad applications. Every
+  action asks once inline before it acts (ConfirmButton), and a ban, a
+  dismissal and a revocation ask for their reason the same way
+  (ReasonConfirm); a failure shows by the action that made it. While one
+  action of a row asks, the row's other actions step aside.
+-->
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { app } from '#lib/app.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
+	import { accountQuery, type AccountKind } from '#lib/review.ts';
+	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import Panel from '#lib/components/Panel.svelte';
-	import type { FraudApplication, OAuthAppReview } from '#lib/types.ts';
+	import ReasonConfirm from '#lib/components/ReasonConfirm.svelte';
+	import Segmented from '#lib/components/Segmented.svelte';
+	import type { BanTarget } from '#lib/types.ts';
+	import {
+		accountName,
+		appAsk,
+		banAsk,
+		findingSummary,
+		fraudAsk,
+		hasFraudAccess,
+		revokeFraudAsk,
+		revokeVerificationAsk,
+		unbanAsk
+	} from './panel.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-	let busy = $state<string | null>(null);
-	let errorMessage = $state<string | null>(null);
 	let notes = $state<Record<string, string>>({});
-	let reportSlackIDs = $state<Record<string, string>>({});
-	let reportReviewerNotes = $state<Record<string, string>>({});
-	let manualSlackID = $state('');
-	let manualBanReason = $state('');
+	/** The action that is asking, as "<kind>:<id>"; the rest of its row steps aside. */
+	let asking = $state<string | null>(null);
+	let manualKind = $state<AccountKind>('username');
+	let manualAccount = $state('');
 
-	function failure(err: unknown): string {
-		return err instanceof ApiError
-			? err.userMessage
-			: 'That decision could not be saved. Try again.';
+	const KINDS: { value: AccountKind; label: string }[] = [
+		{ value: 'username', label: 'Username' },
+		{ value: 'slack_id', label: 'Slack ID' }
+	];
+	const REASON_HINT = 'Shown to the account holder on their restriction notice.';
+	const OWNER_HINT = 'Shown to the app’s owner.';
+
+	function opened(key: string) {
+		return (open: boolean) => {
+			asking = open ? key : asking === key ? null : asking;
+		};
 	}
 
-	function findingSummary(item: (typeof data.integrityReports)[number]): string {
-		if (item.finding === 'minute_mismatch')
-			return `${item.mismatch_minutes} counted minute${item.mismatch_minutes === 1 ? '' : 's'} differed on server replay`;
-		if (item.finding === 'signed_evidence_mismatch')
-			return 'Signed activity evidence did not pass server verification';
-		return 'Submitted totals did not match the server recount';
+	function shown(key: string, row: string): boolean {
+		return asking === null || asking === key || !asking.endsWith(`:${row}`);
 	}
 
-	async function decideApp(item: OAuthAppReview, status: 'verified' | 'rejected') {
-		busy = item.id;
-		errorMessage = null;
-		try {
-			await app.api.decideOAuthApp(item.id, status, notes[item.id] ?? '');
-			await invalidateAll();
-		} catch (err) {
-			errorMessage = failure(err);
-		} finally {
-			busy = null;
-		}
+	async function ban(target: BanTarget, reason: string) {
+		await app.api.banUser(target, reason);
+		await invalidateAll();
 	}
 
-	async function decideFraud(item: FraudApplication, status: 'approved' | 'rejected') {
-		busy = item.id;
-		errorMessage = null;
-		try {
-			await app.api.decideFraudApplication(item.id, status, notes[item.id] ?? '');
-			await invalidateAll();
-		} catch (err) {
-			errorMessage = failure(err);
-		} finally {
-			busy = null;
-		}
+	async function banManual({ reason }: { reason: string }) {
+		const q = accountQuery(manualKind, manualAccount);
+		if (q.error !== null) throw new ApiError(400, q.error);
+		await ban(q.query, reason);
+		manualAccount = '';
 	}
 
-	async function banAccount(slackID: string, reason: string, reportID?: string) {
-		busy = reportID ? `ban:${reportID}` : 'ban:manual';
-		errorMessage = null;
-		try {
-			await app.api.banUser(slackID, reason, reportID);
-			if (!reportID) {
-				manualSlackID = '';
-				manualBanReason = '';
-			}
-			await invalidateAll();
-		} catch (err) {
-			errorMessage = failure(err);
-		} finally {
-			busy = null;
-		}
+	async function dismiss(id: string, note: string) {
+		await app.api.dismissIntegrityReport(id, note);
+		await invalidateAll();
 	}
 
-	async function dismissReport(id: string) {
-		busy = `dismiss:${id}`;
-		errorMessage = null;
-		try {
-			await app.api.dismissIntegrityReport(id, reportReviewerNotes[id] ?? '');
-			await invalidateAll();
-		} catch (err) {
-			errorMessage = failure(err);
-		} finally {
-			busy = null;
-		}
+	async function unban(username: string) {
+		await app.api.unbanUser({ username });
+		await invalidateAll();
 	}
 
-	async function unbanAccount(slackID: string) {
-		busy = `unban:${slackID}`;
-		errorMessage = null;
-		try {
-			await app.api.unbanUser(slackID);
-			await invalidateAll();
-		} catch (err) {
-			errorMessage = failure(err);
-		} finally {
-			busy = null;
-		}
+	async function decideApp(id: string, status: 'verified' | 'rejected') {
+		await app.api.decideOAuthApp(id, status, notes[id] ?? '');
+		await invalidateAll();
 	}
+
+	async function decideFraud(id: string, status: 'approved' | 'rejected') {
+		await app.api.decideFraudApplication(id, status, notes[id] ?? '');
+		await invalidateAll();
+	}
+
+	async function revokeVerification(id: string, note: string) {
+		await app.api.revokeOAuthAppVerification(id, note);
+		await invalidateAll();
+	}
+
+	async function revokeFraud(id: string, note: string) {
+		await app.api.revokeFraudAccess(id, note);
+		await invalidateAll();
+	}
+
+	const day = (instant: string) => new Date(instant).toLocaleDateString();
 </script>
 
 <svelte:head><title>Admin panel · Logbook</title></svelte:head>
 
 <div class="head">
-	<a class="link lbl" href="/apps">← Apps</a>
+	<a class="link lbl" href={resolve('/apps')}>← Apps</a>
 	<h1 class="px">Admin panel</h1>
 	<p class="hint">
-		Review account integrity reports, manage restrictions, verify OAuth apps, and decide Fraud Squad
-		access.
+		Review account integrity reports, manage bans, verify OAuth apps or take a verification back,
+		and decide Fraud Squad access.
 	</p>
 </div>
-
-{#if errorMessage}<p class="hint err" role="alert">{errorMessage}</p>{/if}
 
 <div class="stack">
 	<Panel title="Integrity inbox" meta={String(data.integrityReports.length)} padded={false}>
@@ -123,66 +122,38 @@
 						<div class="itemhead">
 							<div>
 								<h2>{item.username} · {item.project}</h2>
-								<p class="lbl">Slack ID {item.slack_id || 'not linked'} · {findingSummary(item)}</p>
+								<p class="lbl">
+									{item.slack_id ? `Slack ID ${item.slack_id}` : 'No Slack ID linked'}
+								</p>
 							</div>
-							<time class="lbl" datetime={item.created_at}>
-								{new Date(item.created_at).toLocaleDateString()}
-							</time>
+							<time class="lbl" datetime={item.created_at}>{day(item.created_at)}</time>
 						</div>
+						<p>{findingSummary(item)}.</p>
 						<p class="hint">
-							This is a review flag, not a ban. Confirm the account and decide whether any action is
-							warranted.
+							A review flag, not a finding of misconduct: honest devices can disagree with the
+							server too. Ban only when the evidence shows a modified client.
 						</p>
-						<div class="ban-fields">
-							<label class="grid gap-1.5">
-								<span class="lbl">Slack ID to restrict</span>
-								<input
-									class="field"
-									value={reportSlackIDs[item.id] ?? item.slack_id}
-									oninput={(event) => (reportSlackIDs[item.id] = event.currentTarget.value)}
-									placeholder="U…"
-								/>
-							</label>
-							<label class="grid gap-1.5">
-								<span class="lbl">Reason shown to the account holder</span>
-								<input
-									class="field"
-									maxlength="500"
-									value={notes[`ban:${item.id}`] ?? ''}
-									oninput={(event) => (notes[`ban:${item.id}`] = event.currentTarget.value)}
-									placeholder="Reason for restricting this account"
-								/>
-							</label>
-						</div>
-						<label class="grid gap-1.5">
-							<span class="lbl">Dismissal note</span>
-							<textarea
-								class="field"
-								rows="2"
-								maxlength="500"
-								bind:value={reportReviewerNotes[item.id]}
-								placeholder="Why this report needs no account action"></textarea>
-						</label>
 						<div class="actions">
-							<button
-								class="btn danger"
-								disabled={busy !== null || !(notes[`ban:${item.id}`] ?? '').trim()}
-								onclick={() =>
-									banAccount(
-										reportSlackIDs[item.id] ?? item.slack_id,
-										notes[`ban:${item.id}`] ?? '',
-										item.id
-									)}
-							>
-								{busy === `ban:${item.id}` ? 'Restricting…' : 'Ban by Slack ID'}
-							</button>
-							<button
-								class="btn secondary"
-								disabled={busy !== null || !(reportReviewerNotes[item.id] ?? '').trim()}
-								onclick={() => dismissReport(item.id)}
-							>
-								{busy === `dismiss:${item.id}` ? 'Saving…' : 'Dismiss report'}
-							</button>
+							{#if shown(`ban:${item.id}`, item.id)}
+								<ReasonConfirm
+									label="Ban account"
+									ask={banAsk(item.username)}
+									confirm="Ban"
+									reasonHint={REASON_HINT}
+									run={({ reason }: { reason: string }) => ban({ report_id: item.id }, reason)}
+									onopenchange={opened(`ban:${item.id}`)}
+								/>
+							{/if}
+							{#if shown(`dismiss:${item.id}`, item.id)}
+								<ReasonConfirm
+									label="Dismiss"
+									ask="Dismiss this report? The account stays as it is."
+									confirm="Dismiss"
+									reasonHint="Why no action is needed. Kept in the audit log."
+									run={({ reason }: { reason: string }) => dismiss(item.id, reason)}
+									onopenchange={opened(`dismiss:${item.id}`)}
+								/>
+							{/if}
 						</div>
 					</li>
 				{/each}
@@ -190,55 +161,65 @@
 		{/if}
 	</Panel>
 
-	<Panel title="Ban an account" meta="Slack ID" padded>
+	<Panel title="Ban an account" meta="by username or Slack ID" padded>
 		<p class="hint">
-			Enter the person’s Slack ID and a reason. Bans block sign-in features and tracking; they can
-			be reversed below.
+			A ban restricts the account’s session and revokes its API keys and the access it gave apps
+			(grants, tokens and unused sign-in codes) for good, which stops its agent and those apps. Apps
+			it owns keep working. Unbanning lifts the ban but doesn’t restore what it revoked.
 		</p>
-		<div class="ban-fields manual">
+		<div class="manual">
+			<Segmented
+				options={KINDS}
+				value={manualKind}
+				label="Name the account by"
+				onchange={(v: AccountKind) => (manualKind = v)}
+			/>
 			<label class="grid gap-1.5">
-				<span class="lbl">Slack ID</span>
-				<input class="field" bind:value={manualSlackID} placeholder="U…" autocomplete="off" />
-			</label>
-			<label class="grid gap-1.5">
-				<span class="lbl">Reason</span>
+				<span class="lbl">
+					{manualKind === 'username' ? 'Logbook username' : 'Slack member ID'}
+				</span>
 				<input
 					class="field"
-					bind:value={manualBanReason}
-					maxlength="500"
-					placeholder="Reason shown on the restriction notice"
+					bind:value={manualAccount}
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					placeholder={manualKind === 'username' ? 'orpheus' : 'U0123ABCD45'}
 				/>
 			</label>
-		</div>
-		<div class="actions">
-			<button
-				class="btn danger"
-				disabled={busy !== null || !manualSlackID.trim() || !manualBanReason.trim()}
-				onclick={() => banAccount(manualSlackID, manualBanReason)}
-			>
-				{busy === 'ban:manual' ? 'Restricting…' : 'Ban account'}
-			</button>
+			<ReasonConfirm
+				label="Ban account"
+				ask={banAsk(manualAccount.trim() || 'this account')}
+				confirm="Ban"
+				reasonHint={REASON_HINT}
+				run={banManual}
+			/>
 		</div>
 	</Panel>
 
 	<Panel title="Active bans" meta={String(data.bannedAccounts.length)} padded={false}>
 		{#if data.bannedAccounts.length === 0}
-			<p class="empty hint">No Logbook accounts are currently banned.</p>
+			<p class="empty hint">No Logbook accounts are banned.</p>
 		{:else}
 			<ul class="items">
 				{#each data.bannedAccounts as account (account.id)}
 					<li class="item ban-row">
 						<div>
-							<h2>{account.username} · {account.slack_id}</h2>
+							<h2>{accountName(account)}</h2>
 							<p class="hint">{account.ban_reason}</p>
+							{#if account.banned_at}
+								<p class="lbl">
+									Banned <time datetime={account.banned_at}>{day(account.banned_at)}</time>
+								</p>
+							{/if}
 						</div>
-						<button
-							class="btn secondary"
-							disabled={busy !== null}
-							onclick={() => unbanAccount(account.slack_id)}
-						>
-							{busy === `unban:${account.slack_id}` ? 'Restoring…' : 'Unban'}
-						</button>
+						<ConfirmButton
+							label="Unban"
+							ask={unbanAsk(account.username)}
+							confirm="Unban"
+							name={`Unban ${account.username}`}
+							run={() => unban(account.username)}
+						/>
 					</li>
 				{/each}
 			</ul>
@@ -257,9 +238,7 @@
 								<h2>{item.name}</h2>
 								<p class="lbl">{item.slug} · owned by {item.owner_username} ({item.owner_email})</p>
 							</div>
-							<time class="lbl" datetime={item.created_at}>
-								{new Date(item.created_at).toLocaleDateString()}
-							</time>
+							<time class="lbl" datetime={item.created_at}>{day(item.created_at)}</time>
 						</div>
 						<p class="hint">Requested scopes: {item.scopes.join(', ')}</p>
 						<p class="hint">Homepage: {item.homepage_url || 'none'}</p>
@@ -273,20 +252,73 @@
 							></textarea>
 						</label>
 						<div class="actions">
-							<button
-								class="btn"
-								disabled={busy !== null}
-								onclick={() => decideApp(item, 'verified')}
-							>
-								{busy === item.id ? 'Saving…' : 'Verify app'}
-							</button>
-							<button
-								class="btn secondary"
-								disabled={busy !== null}
-								onclick={() => decideApp(item, 'rejected')}
-							>
-								Reject
-							</button>
+							{#if shown(`verify:${item.id}`, item.id)}
+								<ConfirmButton
+									label="Verify app"
+									ask={appAsk(item.name, 'verified')}
+									confirm="Verify"
+									align="start"
+									run={() => decideApp(item.id, 'verified')}
+									onopenchange={opened(`verify:${item.id}`)}
+								/>
+							{/if}
+							{#if shown(`reject:${item.id}`, item.id)}
+								<ConfirmButton
+									label="Reject"
+									ask={appAsk(item.name, 'rejected')}
+									confirm="Reject"
+									align="start"
+									name={`Reject ${item.name}`}
+									run={() => decideApp(item.id, 'rejected')}
+									onopenchange={opened(`reject:${item.id}`)}
+								/>
+							{/if}
+						</div>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</Panel>
+
+	<Panel title="Verified apps" meta={String(data.verifiedApps.length)} padded={false}>
+		{#if data.verifiedApps.length === 0}
+			<p class="empty hint">No OAuth apps are verified.</p>
+		{:else}
+			<ul class="items">
+				{#each data.verifiedApps as item (item.id)}
+					<li class="item">
+						<div>
+							<h2>{item.name}</h2>
+							<p class="lbl">{item.slug} · owned by {item.owner_username} ({item.owner_email})</p>
+						</div>
+						<p class="hint">Scopes: {item.scopes.join(', ')}</p>
+						{#if item.fraud_slack_ids.length > 0}
+							<div class="ids">
+								<span class="lbl">Fraud Squad roster</span>
+								{#each item.fraud_slack_ids as id (id)}<code>{id}</code>{/each}
+							</div>
+						{/if}
+						<div class="actions">
+							{#if shown(`unverify:${item.id}`, item.id)}
+								<ReasonConfirm
+									label="Revoke verification"
+									ask={revokeVerificationAsk(item.name)}
+									confirm="Revoke"
+									reasonHint={OWNER_HINT}
+									run={({ reason }: { reason: string }) => revokeVerification(item.id, reason)}
+									onopenchange={opened(`unverify:${item.id}`)}
+								/>
+							{/if}
+							{#if hasFraudAccess(item) && shown(`unfraud:${item.id}`, item.id)}
+								<ReasonConfirm
+									label="End Fraud Squad access"
+									ask={revokeFraudAsk(item.name, item.fraud_slack_ids.length)}
+									confirm="End access"
+									reasonHint={OWNER_HINT}
+									run={({ reason }: { reason: string }) => revokeFraud(item.id, reason)}
+									onopenchange={opened(`unfraud:${item.id}`)}
+								/>
+							{/if}
 						</div>
 					</li>
 				{/each}
@@ -312,9 +344,7 @@
 									{item.app_slug} · submitted by {item.applicant_username} ({item.applicant_email})
 								</p>
 							</div>
-							<time class="lbl" datetime={item.created_at}>
-								{new Date(item.created_at).toLocaleDateString()}
-							</time>
+							<time class="lbl" datetime={item.created_at}>{day(item.created_at)}</time>
 						</div>
 						<p class="purpose">{item.purpose}</p>
 						<div class="ids">
@@ -327,20 +357,27 @@
 							></textarea>
 						</label>
 						<div class="actions">
-							<button
-								class="btn"
-								disabled={busy !== null}
-								onclick={() => decideFraud(item, 'approved')}
-							>
-								{busy === item.id ? 'Saving…' : 'Approve and enable access'}
-							</button>
-							<button
-								class="btn secondary"
-								disabled={busy !== null}
-								onclick={() => decideFraud(item, 'rejected')}
-							>
-								Reject
-							</button>
+							{#if shown(`approve:${item.id}`, item.id)}
+								<ConfirmButton
+									label="Approve and enable access"
+									ask={fraudAsk(item.organization, item.slack_ids.length, 'approved')}
+									confirm="Approve"
+									align="start"
+									run={() => decideFraud(item.id, 'approved')}
+									onopenchange={opened(`approve:${item.id}`)}
+								/>
+							{/if}
+							{#if shown(`refuse:${item.id}`, item.id)}
+								<ConfirmButton
+									label="Reject"
+									ask={fraudAsk(item.organization, item.slack_ids.length, 'rejected')}
+									confirm="Reject"
+									align="start"
+									name={`Reject ${item.organization}’s application`}
+									run={() => decideFraud(item.id, 'rejected')}
+									onopenchange={opened(`refuse:${item.id}`)}
+								/>
+							{/if}
 						</div>
 					</li>
 				{/each}
@@ -409,44 +446,30 @@
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: start;
 		gap: 10px;
 	}
-	.btn.secondary {
-		color: var(--color-ink-2);
-		background: transparent;
-		border-color: var(--color-rule);
+	/* An action asking for its reason takes the row's width. */
+	.actions > :global(form) {
+		flex: 1 1 100%;
 	}
-	.ban-fields {
+	.manual {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 12px;
+		justify-items: start;
+		margin-top: 16px;
 	}
-	.ban-fields.manual {
-		margin: 16px 0;
+	.manual label {
+		width: min(100%, 360px);
 	}
 	.ban-row {
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
 	}
-	.btn.danger {
-		background: #b4233a;
-		border-color: #b4233a;
-		color: #fff;
-	}
-	.btn.danger:hover {
-		background: #921a2d;
-	}
-	.err {
-		color: var(--color-ink);
-		padding-bottom: 10px;
-	}
 	@media (max-width: 640px) {
 		.itemhead,
 		.ban-row {
 			display: grid;
-		}
-		.ban-fields {
-			grid-template-columns: 1fr;
 		}
 	}
 </style>

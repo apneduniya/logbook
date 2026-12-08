@@ -22,11 +22,15 @@ export const load: PageLoad = async ({ params, parent, depends }) => {
 		loadFailed(err);
 	}
 
+	// A 401 here is handled in place (keepSession): an ended session never
+	// sends anyone away from the link.
 	const username = app.user?.username ?? null;
 	let isSubmitter = false;
 	if (username !== null) {
 		try {
-			isSubmitter = (await app.api.mySubmissions()).some((s) => s.id === review.submission.id);
+			isSubmitter = (await app.api.mySubmissions(undefined, true)).some(
+				(s) => s.id === review.submission.id
+			);
 		} catch {
 			// Keep the review link readable if this browser's session has ended.
 		}

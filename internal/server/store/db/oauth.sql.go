@@ -490,40 +490,6 @@ func (q *Queries) IntegrityReportDismiss(ctx context.Context, arg IntegrityRepor
 	return i, err
 }
 
-const integrityReportSetBanned = `-- name: IntegrityReportSetBanned :one
-UPDATE integrity_reports
-SET status = 'ban_applied', reviewer_note = $1,
-    reviewed_by = $2, reviewed_at = $3::timestamptz
-WHERE id = $4 AND user_id = $5 AND status = 'open'
-RETURNING id, user_id
-`
-
-type IntegrityReportSetBannedParams struct {
-	ReviewerNote string
-	ReviewedBy   pgtype.UUID
-	ReviewedAt   time.Time
-	ID           uuid.UUID
-	UserID       uuid.UUID
-}
-
-type IntegrityReportSetBannedRow struct {
-	ID     uuid.UUID
-	UserID uuid.UUID
-}
-
-func (q *Queries) IntegrityReportSetBanned(ctx context.Context, arg IntegrityReportSetBannedParams) (IntegrityReportSetBannedRow, error) {
-	row := q.db.QueryRow(ctx, integrityReportSetBanned,
-		arg.ReviewerNote,
-		arg.ReviewedBy,
-		arg.ReviewedAt,
-		arg.ID,
-		arg.UserID,
-	)
-	var i IntegrityReportSetBannedRow
-	err := row.Scan(&i.ID, &i.UserID)
-	return i, err
-}
-
 const integrityReportsForReview = `-- name: IntegrityReportsForReview :many
 SELECT r.id, r.submission_id, r.user_id, r.mismatch_minutes, r.finding, r.created_at,
        s.project, u.username::text AS username, u.slack_id

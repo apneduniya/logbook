@@ -262,6 +262,17 @@ WHERE id = sqlc.arg(id);
 -- name: SubmissionsOfUser :many
 SELECT * FROM submissions WHERE user_id = $1 ORDER BY created_at DESC, id;
 
+-- name: SubmissionPriorOfProject :many
+-- The user's earlier submissions of one project that were addressed to a
+-- program and not withdrawn, newest first: the history a review shows.
+SELECT * FROM submissions
+WHERE user_id = sqlc.arg(user_id)
+  AND project = sqlc.arg(project)
+  AND program_app_id IS NOT NULL
+  AND status <> 'withdrawn'
+  AND created_at < sqlc.arg(before)::timestamptz
+ORDER BY created_at DESC, id;
+
 -- name: SubmissionOfUser :one
 SELECT * FROM submissions WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 
@@ -302,13 +313,19 @@ LEFT JOIN users u ON u.id = d.decided_by
 WHERE d.submission_id = ANY(sqlc.arg(ids)::uuid[])
 ORDER BY d.submission_id, d.decided_at DESC, d.id DESC;
 
--- name: SubmissionSubmitters :many
--- What reviewers see of submitters: username, display name and Hackatime
--- user id (null when not linked).
-SELECT u.id, u.username::text AS username, u.display_name, h.hackatime_user_id
-FROM users u
-LEFT JOIN hackatime_links h ON h.user_id = u.id
-WHERE u.id = ANY(sqlc.arg(ids)::uuid[]);
+-- name: SubmissionSubmitterBanned :one
+-- Whether a submitter has a Logbook ban, read with the account's row
+-- locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
+-- waits for a decision being recorded, or the decision sees the ban.
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE;
+
+-- name: SubmissionSubmitterNames :one
+-- The submitter's username and linked Slack ID ('' when none), for a
+-- program's submitter check (ADR 0023). Never served to reviewers.
+SELECT u.username::text AS username, u.slack_id
+FROM submissions s
+JOIN users u ON u.id = s.user_id
+WHERE s.id = $1;
 
 -- name: SubmissionDecisionInsert :one
 INSERT INTO submission_decisions (submission_id, value, approved_seconds, reason, decided_by, decided_at)
