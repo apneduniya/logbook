@@ -15,8 +15,16 @@ import (
 
 // Snapshot is the agent's health at one moment.
 type Snapshot struct {
-	Version     string    `json:"version"`
-	GeneratedAt time.Time `json:"generated_at"`
+	Version string `json:"version"`
+	// Capabilities lists what the running agent offers beyond tracking,
+	// such as "browser_submit" (localapi.CapabilityBrowserSubmit). It is
+	// empty when the daemon isn't running.
+	Capabilities []string `json:"capabilities"`
+	// BrowserSubmitProblem says why the running agent doesn't list
+	// "browser_submit" (BrowserSubmitProblem); "" when it does, or when
+	// the daemon isn't running.
+	BrowserSubmitProblem string    `json:"browser_submit_problem,omitempty"`
+	GeneratedAt          time.Time `json:"generated_at"`
 	// DaemonRunning is false when the CLI built this from the database alone.
 	DaemonRunning bool      `json:"daemon_running"`
 	StartedAt     time.Time `json:"started_at,omitzero"`
@@ -90,7 +98,7 @@ type Input struct {
 // Collect builds a Snapshot from the database and config.
 func Collect(ctx context.Context, in Input) (Snapshot, error) {
 	s := Snapshot{
-		Version: in.Version, GeneratedAt: in.Now.UTC(),
+		Version: in.Version, Capabilities: []string{}, GeneratedAt: in.Now.UTC(),
 		ServerURL: in.Config.ServerURL, SignedIn: in.Config.APIKey != "",
 	}
 	if upload.MirrorEnabled(in.Config) {

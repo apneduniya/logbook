@@ -77,8 +77,14 @@ func harnessInstallers() []install.HarnessInstaller {
 // such as trusting new hooks inside Codex.
 func printHarnessNotes(w io.Writer) {
 	for _, h := range harness.All() {
+		if !h.Detect() {
+			continue
+		}
+		if h.Name() == "codex" {
+			_, _ = fmt.Fprintln(w, "note (codex): open Codex Settings > Hooks (or run /hooks in the CLI), review and trust Logbook's hooks, then start a fresh Codex session. Installed only means the hook config exists; Codex sends no events until it trusts the hooks.")
+		}
 		n, ok := h.(harness.Noter)
-		if !ok || !h.Detect() {
+		if !ok {
 			continue
 		}
 		for _, note := range n.Notes() {
@@ -138,7 +144,7 @@ func runInstall(ctx context.Context, args []string) error {
 		return err
 	}
 	printHarnessNotes(os.Stdout)
-	fmt.Printf("\nDone. Logbook is tracking. Status page: http://%s/\n", cfg.LocalAddr)
+	fmt.Printf("\nDone. Logbook is installed. Check the status page to confirm each editor and AI integration is sending activity: http://%s/\n", cfg.LocalAddr)
 	fmt.Println("Restart your editors so their WakaTime plugins pick up the new settings.")
 	fmt.Print(pathHint(runtime.GOOS, svc.BinaryPath(), os.Getenv("PATH")))
 	return nil

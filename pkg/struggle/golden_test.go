@@ -1,7 +1,10 @@
 package struggle
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +16,10 @@ import (
 	"github.com/apneduniya/logbook/pkg/wire"
 )
 
-var update = flag.Bool("update", false, "rewrite golden files")
+var (
+	update  = flag.Bool("update", false, "rewrite the current rules version's golden files, unless it has shipped")
+	release = flag.Bool("release", false, "check that the current rules version has shipped, its golden files frozen (release builds)")
+)
 
 func fixturePaths(t *testing.T) []string {
 	t.Helper()
@@ -27,16 +33,20 @@ func fixturePaths(t *testing.T) []string {
 	return paths
 }
 
-// TestGolden runs every scenario in testdata and compares the result with its
-// .golden file. Run with -update to rewrite them, then review the diff.
+// TestGolden runs every scenario in testdata under the current rules
+// (Compute) and compares the result with testdata/<RulesVersion>/<name>.golden.
+// Run with -update to rewrite them, then review the diff. Once the current
+// version has shipped, its files are frozen: -update leaves them as they
+// are, and a change to its results is a new rules version.
 func TestGolden(t *testing.T) {
+	frozen := Shipped(RulesVersion)
 	for _, path := range fixturePaths(t) {
 		name := strings.TrimSuffix(filepath.Base(path), ".json")
 		t.Run(name, func(t *testing.T) {
 			f := loadFixture(t, path)
 			got := renderResult(Compute(expandFixture(t, f)))
-			golden := strings.TrimSuffix(path, ".json") + ".golden"
-			if *update {
+			golden := filepath.Join("testdata", RulesVersion, name+".golden")
+			if *update && !frozen {
 				if err := os.WriteFile(golden, []byte(got), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -44,14 +54,131 @@ func TestGolden(t *testing.T) {
 			}
 			want, err := os.ReadFile(golden)
 			if err != nil {
-				t.Fatalf("%v (run go test ./pkg/struggle -update)", err)
+				t.Fatalf("%v (%s)", err, acceptHint(frozen))
 			}
 			if got != string(want) {
-				t.Errorf("%s: result differs from %s (run with -update and review the diff)\n%s",
-					f.Description, golden, firstDiff(string(want), got))
+				t.Errorf("%s: result differs from %s (%s)\n%s",
+					f.Description, golden, acceptHint(frozen), firstDiff(string(want), got))
 			}
 		})
 	}
+}
+
+// acceptHint says how to accept a changed result of the current rules.
+func acceptHint(frozen bool) string {
+	if frozen {
+		return "rules " + RulesVersion + " has shipped and its golden files are frozen: a new result, or a new scenario, " +
+			"needs a new rules version"
+	}
+	return "run go test ./pkg/struggle -update and review the diff"
+}
+
+// TestGoldenShipped replays every scenario that has a golden under a shipped
+// rules version with that version's engine. Released agents computed and
+// signed their minutes with it, and the server re-checks those minutes with
+// the same engine, so these results must never change: -update doesn't
+// rewrite them, and TestShippedGoldensUnchanged pins the files. If this
+// fails, the change broke the replay of released minutes; change the code,
+// not the golden.
+func TestGoldenShipped(t *testing.T) {
+	for _, v := range ShippedRulesVersions() {
+		compute, ok := Engine(v)
+		if !ok {
+			t.Fatalf("no engine for shipped rules %s", v)
+		}
+		for _, golden := range goldens(t, v) {
+			name := strings.TrimSuffix(filepath.Base(golden), ".golden")
+			t.Run(v+"/"+name, func(t *testing.T) {
+				got := renderResult(compute(expandFixture(t, loadFixture(t, filepath.Join("testdata", name+".json")))))
+				want, err := os.ReadFile(golden)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != string(want) {
+					t.Errorf("the engine no longer gives the released rules %s result in %s\n%s", v, golden, firstDiff(string(want), got))
+				}
+			})
+		}
+	}
+}
+
+// shippedGoldenDigests pins testdata/<version> of every shipped rules version
+// by its SHA-256 (see goldenDigest): the results of the engine that agents
+// released with that version run. Never change an entry, or the files it
+// pins; the release commit that ships a version adds its entry.
+//   - v1: agent v0.2.0 (main at 9ba9e3a), on the 29 scenarios that existed
+//     then.
+var shippedGoldenDigests = map[string]string{
+	RulesVersionV1: "b63f5eec246d9fa82f2a0a72d4a33d38eda6746c427f7725ffa6f7697a062be5",
+}
+
+// TestShippedGoldensUnchanged checks every shipped version's golden files
+// against their digest. A shipped version without a digest fails too, and
+// so does a digest of a version that hasn't shipped: freezing a version is
+// one commit, with its digests here, in pkg/replay and in pkg/submission.
+func TestShippedGoldensUnchanged(t *testing.T) {
+	for _, v := range ShippedRulesVersions() {
+		want, ok := shippedGoldenDigests[v]
+		paths := goldens(t, v)
+		switch {
+		case !ok:
+			t.Errorf("rules %s has shipped, but testdata/%s has no digest in shippedGoldenDigests", v, v)
+		case len(paths) == 0:
+			t.Errorf("rules %s has shipped, but testdata/%s holds no golden", v, v)
+		default:
+			if got := goldenDigest(t, paths); got != want {
+				t.Errorf("testdata/%s changed (digest %s): rules %s has shipped, so these results must stay as they are", v, got, v)
+			}
+		}
+	}
+	for v := range shippedGoldenDigests {
+		if !Shipped(v) {
+			t.Errorf("testdata/%s has a digest, but rules %s isn't in ShippedRulesVersions", v, v)
+		}
+	}
+}
+
+// TestReleaseRulesVersionShipped runs in the release workflow (-release). A
+// release's agent computes and signs minutes with RulesVersion, so that
+// version must be shipped, its golden files frozen, before the release is
+// tagged (docs/deploy.md, step 8). Without -release it is skipped: until
+// then the current version may still change.
+func TestReleaseRulesVersionShipped(t *testing.T) {
+	if !*release {
+		t.Skip("checked only for a release (-release)")
+	}
+	if !Shipped(RulesVersion) {
+		t.Fatalf("this release computes with rules %s, which isn't in ShippedRulesVersions: freeze it first (docs/deploy.md, step 8)",
+			RulesVersion)
+	}
+	if _, ok := shippedGoldenDigests[RulesVersion]; !ok {
+		t.Fatalf("rules %s has no digest of its golden files (docs/deploy.md, step 8)", RulesVersion)
+	}
+}
+
+// goldens returns the golden files of rules version v, sorted by name.
+func goldens(t *testing.T, v string) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("testdata", v, "*.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths // sorted by name
+}
+
+// goldenDigest hashes each file's name and content, in order.
+func goldenDigest(t *testing.T, paths []string) string {
+	t.Helper()
+	h := sha256.New()
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Write(fmt.Appendf(nil, "%s\x00%d\x00", filepath.Base(p), len(b)))
+		h.Write(b)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func firstDiff(want, got string) string {

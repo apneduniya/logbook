@@ -28,6 +28,9 @@ type oauthState struct {
 	Verifier string `json:"v"`
 	Next     string `json:"n"`
 	Expires  int64  `json:"e"` // unix seconds
+	// NoSlack is set on the second try of a sign-in HCA refused because
+	// its app doesn't allow the slack_id scope: that try asks without it.
+	NoSlack bool `json:"ns,omitempty"`
 }
 
 func randomToken(n int) string {

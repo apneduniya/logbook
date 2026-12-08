@@ -1,5 +1,5 @@
 {
-  "description": "A desktop where idle time works but the focused app can't be read (focus unknown or empty): an hour of keyboard and mouse use with no editor or AI activity earns nothing.",
+  "description": "A desktop where idle time works but the focused app can't be read (focus unknown or empty): an hour of keyboard and mouse use with no editor or AI activity earns nothing, under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

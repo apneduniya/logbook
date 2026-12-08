@@ -40,11 +40,13 @@ const (
 )
 
 // Scopes (ADR 0021). profile and read are granted by users; submissions
-// only to an app's own client-credentials token.
+// only to an app's own client-credentials token. fraud_review is granted
+// only after staff approve a separate application, and only to named Slack IDs.
 const (
 	ScopeProfile     = "profile"
 	ScopeRead        = "read"
 	ScopeSubmissions = "submissions"
+	ScopeFraudReview = "fraud_review"
 )
 
 // Token prefixes, so a leaked value says what it is.
@@ -75,6 +77,27 @@ var (
 	ErrNoSecret = errors.New("public clients have no secret")
 	// ErrUserNotFound: no user has the username.
 	ErrUserNotFound = errors.New("user not found")
+	// ErrOwnDecision: a maker admin tried to decide on an app they belong
+	// to, an application they sent, a roster naming their Slack ID, or an
+	// integrity report about their own account.
+	ErrOwnDecision = errors.New("maker admins can't decide on their own apps, rosters or accounts")
+	// ErrNotVerified: the app's verification can't be revoked; it isn't verified.
+	ErrNotVerified = errors.New("the app isn't verified")
+	// ErrAppChanged: a maker admin's decision names a version of the app it
+	// no longer has.
+	ErrAppChanged = errors.New("the app changed since you loaded it")
+	// ErrNoFraudAccess: the app has no Fraud Squad access to revoke.
+	ErrNoFraudAccess = errors.New("the app has no Fraud Squad access")
+	// ErrNotFraudMember: the user's Slack ID is not in this app's approved
+	// Fraud Squad membership.
+	ErrNotFraudMember = errors.New("not an approved Fraud Squad member")
+	// ErrFraudApplicationPending prevents duplicate requests for one app.
+	ErrFraudApplicationPending = errors.New("a Fraud Squad application is already pending")
+	// ErrVerificationRequestUnavailable: the app has no new verification request to submit.
+	ErrVerificationRequestUnavailable = errors.New("verification cannot be requested in the current state")
+	ErrUserAlreadyBanned              = errors.New("user is already banned")
+	ErrUserNotBanned                  = errors.New("user is not banned")
+	ErrCannotBanAdmin                 = errors.New("admin accounts cannot be banned here")
 )
 
 // Store is the database access the service needs. *store.Store satisfies it.

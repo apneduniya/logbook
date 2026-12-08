@@ -1,0 +1,42 @@
+{
+  "description": "The person codes in a browser-based editor whose WakaTime extension sends a heartbeat every 30 to 50 s, then from 10:15 reads docs in the same browser with no heartbeat; the browser has focus throughout and input never stops. v2 credits a browser minute only with one of the person's own signals in it: 10:00 to 10:14 count (15 min) and the reading minutes are idle. v1 credited the reading too, within the 15-minute active session (30 min).",
+  "date": "2026-11-20",
+  "window": {
+    "From": "10:00:00",
+    "To": "10:30:00"
+  },
+  "seed": 1,
+  "repos": [
+    {
+      "path": "/home/sam/app",
+      "project": "app"
+    }
+  ],
+  "inputs": [
+    {
+      "from": "09:50:00",
+      "to": "10:31:00",
+      "gap_min": 0.3,
+      "gap_max": 4
+    }
+  ],
+  "samples": [
+    {
+      "from": "09:50:00",
+      "to": "10:32:00",
+      "focus": "browser"
+    }
+  ],
+  "heartbeats": [
+    {
+      "from": "09:50:00",
+      "to": "10:15:00",
+      "every_min": 30,
+      "every_max": 50,
+      "project": "app",
+      "entity": "/home/sam/app/main.go",
+      "write_every": 3,
+      "cursor": true
+    }
+  ]
+}

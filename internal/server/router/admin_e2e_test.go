@@ -14,9 +14,11 @@ import (
 
 // TestAdminAPIRefusesEveryOtherCredential sends the admin API every
 // credential the server issues, on the real handler: only an admin key of
-// an admin reads anything. An admin's own session, user API key and OAuth
-// token are refused like anyone's, and so are a revoked key and the key of
-// a demoted admin (ADR 0022).
+// an admin reads anything here (a Fraud Squad token is tested in
+// fraudsquad_e2e_test.go). An admin's own session, user API key and OAuth
+// tokens are refused like anyone's (an OAuth token without fraud_review
+// with 403), and so are a revoked key and the key of a demoted admin (ADR
+// 0022).
 func TestAdminAPIRefusesEveryOtherCredential(t *testing.T) {
 	s := newServer(t)
 	ctx := context.Background()
@@ -64,8 +66,16 @@ func TestAdminAPIRefusesEveryOtherCredential(t *testing.T) {
 	for name, rq := range refused {
 		t.Run(name, func(t *testing.T) {
 			rec := s.do(rq)
-			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "Access denied") {
-				t.Fatalf("= %d %s, want 401", rec.Code, rec.Body)
+			wantStatus := http.StatusUnauthorized
+			wantBody := "Access denied"
+			if name == "OAuth access token" || name == "client-credentials token" {
+				// These are valid OAuth tokens, but neither carries the admin-only
+				// fraud_review scope required by the admin API.
+				wantStatus = http.StatusForbidden
+				wantBody = "access token lacks the fraud_review scope"
+			}
+			if rec.Code != wantStatus || !strings.Contains(rec.Body.String(), wantBody) {
+				t.Fatalf("= %d %s, want %d containing %q", rec.Code, rec.Body, wantStatus, wantBody)
 			}
 		})
 	}

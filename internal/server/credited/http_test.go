@@ -69,6 +69,7 @@ type item struct {
 	Minute     string   `json:"minute"`
 	Project    string   `json:"project"`
 	Label      string   `json:"label"`
+	AIHarness  string   `json:"ai_harness,omitempty"`
 	Credited   int      `json:"credited"`
 	Cuts       []string `json:"cuts,omitempty"`
 	Flags      []string `json:"flags,omitempty"`
@@ -728,6 +729,86 @@ func TestUploadKeysAreScopedToTheDevice(t *testing.T) {
 	}
 	if got := fmt.Sprint(e.keys(aliceDevice)); got != "[11:50 secret 11:51/1]" {
 		t.Fatalf("alice's rows = %s", got)
+	}
+}
+
+// An agent minute may carry the harness that worked in it. The server
+// stores it, returns it with a final minute's rows, and treats a changed
+// harness like any other change; it refuses one on another label, or a
+// name it doesn't know, item by item, and so does the table's CHECK.
+func TestUploadStoresAIHarness(t *testing.T) {
+	e := newEnv(t)
+	u := seedtest.User(t, e.st, "alice", "UTC", true)
+	d := seedtest.Device(t, e.st, u, "laptop")
+	agent := func(minute, harness string) item {
+		return item{Minute: minute, Project: "app", Label: "agent", AIHarness: harness, Cuts: []string{"agent_alone"}}
+	}
+	harnesses := func() string {
+		rows, err := e.st.Pool.Query(context.Background(),
+			`SELECT minute, label, ai_harness FROM credited_minutes WHERE device_id = $1 ORDER BY minute, project`, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var m time.Time
+			var label, harness string
+			if err := rows.Scan(&m, &label, &harness); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fmt.Sprintf("%s %s %q", m.UTC().Format("15:04"), label, harness))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(out, ", ")
+	}
+
+	credited := you(at(11, 53), "app", 60)
+	credited.AIHarness = "codex"
+	code, res := e.upload(u, d, agent(at(11, 50), "claude-code"), agent(at(11, 51), ""), credited, agent(at(11, 54), "aider"))
+	if code != http.StatusOK || res.Accepted != 2 || fmt.Sprint(rejectedIndexes(res)) != "[2 3]" {
+		t.Fatalf("status %d, %+v", code, res)
+	}
+	for _, r := range res.Rejected {
+		if !strings.Contains(r.Error, "ai_harness") || r.Stored != nil {
+			t.Errorf("rejected[%d] = %+v, want the ai_harness error", r.Index, r)
+		}
+	}
+	if got, want := harnesses(), `11:50 agent "claude-code", 11:51 agent ""`; got != want {
+		t.Fatalf("stored %s, want %s", got, want)
+	}
+
+	// While the minute is open, a new harness rewrites it.
+	if code, res := e.upload(u, d, agent(at(11, 51), "codex")); code != 200 || res.Accepted != 1 {
+		t.Fatalf("rewrite: %d %+v", code, res)
+	}
+	if got, want := harnesses(), `11:50 agent "claude-code", 11:51 agent "codex"`; got != want {
+		t.Fatalf("after the rewrite %s, want %s", got, want)
+	}
+
+	// Once final, another harness is refused and the stored row, harness
+	// included, comes back; the exact row is still a repeat.
+	e.clock.Advance(30 * time.Minute)
+	code, res = e.upload(u, d, agent(at(11, 50), "codex"))
+	want := `[{"project":"app","label":"agent","ai_harness":"claude-code","credited":0,"cuts":["agent_alone"],"flags":[],` +
+		`"computed_at":"2026-11-20T11:51:00Z","snapshot":1}]`
+	if code != http.StatusOK || len(res.Rejected) != 1 || string(res.Rejected[0].Stored) != want {
+		t.Fatalf("status %d, %+v, want the stored row %s", code, res, want)
+	}
+	if code, res := e.upload(u, d, agent(at(11, 50), "claude-code")); code != 200 || res.Accepted != 1 || len(res.Rejected) != 0 {
+		t.Fatalf("repeat: %d %+v", code, res)
+	}
+
+	// The table holds the same rule as the API.
+	for _, bad := range []string{
+		`UPDATE credited_minutes SET label = 'you', credited = 60 WHERE device_id = $1 AND ai_harness <> ''`,
+		`UPDATE credited_minutes SET ai_harness = 'aider' WHERE device_id = $1`,
+	} {
+		if _, err := e.st.Pool.Exec(context.Background(), bad, d); err == nil || !strings.Contains(err.Error(), "check") {
+			t.Errorf("%s: %v, want a CHECK violation", bad, err)
+		}
 	}
 }
 

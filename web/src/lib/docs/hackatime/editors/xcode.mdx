@@ -1,0 +1,56 @@
+---
+title: Xcode
+sidebar: { icon: "/images/editor-icons/xcode-32.webp" }
+---
+![Xcode](../../public/images/editor-icons/xcode-128.png)
+
+Follow these steps to start tracking your coding time in Xcode with Logbook.
+
+## Step 1: Sign in to Logbook
+
+Sign in to [Logbook](/) with your Hack Club account.
+
+## Step 2: Install the Logbook agent
+
+Open [Settings → Install keys](/settings#install) in Logbook, press **Get my install command** and run the command on this computer: in a terminal on macOS and Linux, or in PowerShell on Windows. The installer starts the Logbook agent and points `~/.wakatime.cfg` at it, so WakaTime plugins send your time to the agent.
+
+## Step 3: Install the Xcode plugin
+
+Run this command in your terminal to install the Hack Club xcode-hackatime plugin:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hackclub/xcode-hackatime/main/install.sh | bash
+```
+
+This installs `xcode-hackatime`, a background agent that tracks your Xcode coding time (file, line, cursor position, and saves) using `~/.wakatime.cfg`, which the Logbook installer set up in Step 2. The plugin was made for Hackatime and works with Logbook through the agent. It's super lightweight and uses ~6MB of RAM, so you don't have to worry about battery/RAM usage!
+
+## Step 4: Grant Accessibility permission
+
+To track things like what line you're on, we use macOS's Accessibility APIs!
+
+This means that macOS will ask you to allow xcode-hackatime to use them: **System Settings -> Privacy & Security -> Accessibility -> enable `xcode-hackatime`**. You'll probably see a window like this to help you through it:
+
+![Screenshot of "One step to start tracking Xcode" window](./images/xcode-onboarding.png)
+
+That's it - the agent starts at login and follows Xcode automatically!
+
+## Troubleshooting
+
+<Accordion>
+  <AccordionItem title="Not seeing your time?">
+    Check that the Logbook agent is running: its status page at http://127.0.0.1:47231 should open.
+  </AccordionItem>
+  <AccordionItem title="Something not working?">
+    Run `~/.wakatime/xcode-hackatime doctor` - it checks every part of the tracking chain and prints a fix for anything broken.
+  </AccordionItem>
+  <AccordionItem title="Previously used the WakaTime Mac app?">
+    xcode-hackatime turns off its Xcode tracking automatically so your time is not double-counted (you'll get a notification when that happens).
+  </AccordionItem>
+  <AccordionItem title="Still stuck?">
+    Read Logbook's [troubleshooting guide](https://docs.logbook.boogles.dev/users/troubleshooting/), or open an issue on [Logbook's GitHub](https://github.com/apneduniya/logbook/issues). Don't paste your Logbook key or install command there.
+  </AccordionItem>
+</Accordion>
+
+## Next steps
+
+Once the agent is running, your time appears on your [Logbook dashboard](/) within a few minutes. Happy coding!

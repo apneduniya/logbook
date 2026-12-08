@@ -1,5 +1,5 @@
 {
-  "description": "Credited 'you' time in a Claude Code session is far above the active time Claude Code itself measured (user + cli about 7 min vs ~60 min credited), as when hook events are fabricated: flagged otel_mismatch.",
+  "description": "Credited 'you' time in a Claude Code session is far above the active time Claude Code itself measured (user + cli about 7 min vs ~60 min credited), as when hook events are fabricated: flagged otel_mismatch. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

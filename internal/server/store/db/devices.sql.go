@@ -35,7 +35,7 @@ func (q *Queries) CreditedMinutesDelete(ctx context.Context, arg CreditedMinutes
 }
 
 const creditedMinutesForDevice = `-- name: CreditedMinutesForDevice :many
-SELECT minute, project, label, credited, cuts, flags, rules_version, updated_at,
+SELECT minute, project, label, ai_harness, credited, cuts, flags, rules_version, updated_at,
        computed_at, snapshot
 FROM credited_minutes
 WHERE device_id = $1
@@ -52,6 +52,7 @@ type CreditedMinutesForDeviceRow struct {
 	Minute       time.Time
 	Project      string
 	Label        string
+	AiHarness    string
 	Credited     int16
 	Cuts         []string
 	Flags        []string
@@ -78,6 +79,7 @@ func (q *Queries) CreditedMinutesForDevice(ctx context.Context, arg CreditedMinu
 			&i.Minute,
 			&i.Project,
 			&i.Label,
+			&i.AiHarness,
 			&i.Credited,
 			&i.Cuts,
 			&i.Flags,
@@ -99,15 +101,15 @@ func (q *Queries) CreditedMinutesForDevice(ctx context.Context, arg CreditedMinu
 const creditedMinutesUpsert = `-- name: CreditedMinutesUpsert :exec
 INSERT INTO credited_minutes (
     device_id, user_id, minute, project, label, credited, cuts, flags, rules_version, updated_at,
-    computed_at, snapshot
+    computed_at, snapshot, ai_harness
 )
 SELECT $1::uuid, $2::uuid, r.minute, r.project, r.label,
        r.credited, coalesce(r.cuts, '{}'), coalesce(r.flags, '{}'),
        $3::text, $4::timestamptz,
-       r.computed_at, r.snapshot
+       r.computed_at, r.snapshot, coalesce(r.ai_harness, '')
 FROM jsonb_to_recordset($5::jsonb) AS r(
     minute timestamptz, project text, label text, credited smallint, cuts text[], flags text[],
-    computed_at timestamptz, snapshot bigint
+    computed_at timestamptz, snapshot bigint, ai_harness text
 )
 ON CONFLICT (device_id, minute, project) DO UPDATE SET
     label         = EXCLUDED.label,
@@ -117,13 +119,14 @@ ON CONFLICT (device_id, minute, project) DO UPDATE SET
     rules_version = EXCLUDED.rules_version,
     updated_at    = EXCLUDED.updated_at,
     computed_at   = EXCLUDED.computed_at,
-    snapshot      = EXCLUDED.snapshot
+    snapshot      = EXCLUDED.snapshot,
+    ai_harness    = EXCLUDED.ai_harness
 WHERE (credited_minutes.label, credited_minutes.credited, credited_minutes.cuts,
        credited_minutes.flags, credited_minutes.rules_version,
-       credited_minutes.computed_at, credited_minutes.snapshot)
+       credited_minutes.computed_at, credited_minutes.snapshot, credited_minutes.ai_harness)
       IS DISTINCT FROM
       (EXCLUDED.label, EXCLUDED.credited, EXCLUDED.cuts, EXCLUDED.flags, EXCLUDED.rules_version,
-       EXCLUDED.computed_at, EXCLUDED.snapshot)
+       EXCLUDED.computed_at, EXCLUDED.snapshot, EXCLUDED.ai_harness)
 `
 
 type CreditedMinutesUpsertParams struct {

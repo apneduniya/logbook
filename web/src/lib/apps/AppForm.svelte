@@ -6,7 +6,8 @@
   input, only while saving. A failed save keeps what was typed.
 
   Props:
-  - mode: 'create' (slug and client type too) or 'edit'.
+  - mode: 'create' (program ID and client type too) or 'edit'. The program
+    ID follows the name until it is edited, and again once it is cleared.
   - initial: the starting values (#lib/apps.ts emptyForm() or formOf(app)).
   - submit: the button's word ("Register app", "Save changes").
   - run: called with the checked form; throw to show a message (appError).
@@ -39,9 +40,9 @@
 	// A copy the form edits; the caller's value is only the starting point.
 	// svelte-ignore state_referenced_locally
 	let f = $state<AppForm>(structuredClone($state.snapshot(initial)));
-	// The slug follows the name until it is typed in by hand (create only).
+	// The program ID follows the name until the owner types their own.
 	// svelte-ignore state_referenced_locally
-	let slugTyped = $state(mode === 'edit');
+	let slugEdited = $state(initial.slug !== '' && initial.slug !== slugify(initial.name));
 	let tried = $state(false);
 	let left = $state<Record<string, boolean>>({});
 	let busy = $state(false);
@@ -57,7 +58,16 @@
 	const listErr = $derived(tried ? errors.redirectList : undefined);
 
 	function onName() {
-		if (!slugTyped) f.slug = slugify(f.name);
+		if (mode === 'create' && !slugEdited) {
+			f.slug = slugify(f.name);
+			slugServer = null;
+		}
+	}
+
+	function onSlug() {
+		// Cleared, it follows the name again from the name's next change.
+		slugEdited = f.slug !== '';
+		slugServer = null;
 	}
 
 	async function addRedirect() {
@@ -98,8 +108,11 @@
 		} catch (err) {
 			const text = appError(err);
 			if (err instanceof ApiError && err.message === 'slug is taken' && mode === 'create') {
-				slugServer = text;
-				message = 'Pick another slug.';
+				slugServer =
+					'Another app has this program ID, or had it before it was deleted. Choose another.';
+				message = 'Choose a different program ID.';
+				await tick();
+				form?.querySelector<HTMLInputElement>(`#${id}-slug`)?.focus();
 			} else {
 				message = text;
 			}
@@ -133,35 +146,57 @@
 
 	{#if mode === 'create'}
 		<div class="row">
-			<label for="{id}-slug">Slug</label>
+			<label for="{id}-slug">Program ID</label>
 			<div class="grid gap-1.5">
 				<input
 					id="{id}-slug"
 					class="field mono"
 					maxlength="40"
 					autocomplete="off"
+					autocapitalize="off"
 					spellcheck="false"
-					autocapitalize="none"
 					bind:value={f.slug}
-					oninput={() => {
-						slugTyped = true;
-						slugServer = null;
-					}}
+					oninput={onSlug}
 					onblur={() => (left.slug = true)}
 					aria-invalid={!!slugErr}
 					aria-describedby="{id}-slug-h"
 					placeholder="stardance"
 				/>
 				<span id="{id}-slug-h" class="hint" class:err={slugErr}>
-					{#if slugErr}{slugErr}{:else}
-						What people type to send you hours:
-						<code class="mono">logbook submit … --program {f.slug.trim() || 'slug'}</code>. It can’t
-						change later.
-					{/if}
+					{slugErr ??
+						'Made from the name until you change it: 2 to 40 lowercase letters, digits and dashes. People use it to submit hours, and it can’t change later.'}
 				</span>
 			</div>
 		</div>
 	{/if}
+
+	<div class="row">
+		<span>OAuth access</span>
+		<div class="grid gap-2.5" role="group" aria-label="OAuth scopes">
+			<div class="hint">
+				<code>profile</code> is always requested so the app can identify the signed-in account.
+			</div>
+			<label class="check top">
+				<input
+					type="checkbox"
+					disabled={mode === 'edit'}
+					checked={f.scopes.includes('read')}
+					onchange={(e) => {
+						f.scopes = e.currentTarget.checked ? ['profile', 'read'] : ['profile'];
+					}}
+				/>
+				<span>
+					<code>read</code>
+					<span class="hint block">Read the coding activity the person grants this app.</span>
+				</span>
+			</label>
+			<span class="hint">
+				{mode === 'edit'
+					? 'Scopes are fixed at registration. Fraud Squad access has a separate application and staff approval.'
+					: 'Fraud Squad access has a separate application and staff approval.'}
+			</span>
+		</div>
+	</div>
 
 	<div class="row">
 		<label for="{id}-home">Homepage <span class="lbl">optional</span></label>
@@ -240,8 +275,8 @@
 				<input type="checkbox" bind:checked={f.listed} /> Take submissions
 			</label>
 			<span class="hint">
-				Lists the app as a program, so people can send it their hours and you can review them here.
-				Sign-in works either way.
+				Lists the app as a program, so people can send it their hours and you can review them here,
+				once a maker admin verifies the app. Sign-in works either way.
 			</span>
 		</div>
 	</div>
@@ -274,6 +309,12 @@
 	<div class="row">
 		<span></span>
 		<div class="grid gap-2">
+			{#if mode === 'edit'}
+				<span class="hint">
+					Changing the name, homepage or redirect URIs sends the app back for verification and signs
+					everyone out of it, Fraud Squad access included. Taking submissions on or off doesn’t.
+				</span>
+			{/if}
 			<div class="flex flex-wrap items-center gap-4">
 				<button class="btn" type="submit" disabled={busy}>
 					{busy ? 'Saving…' : submit}

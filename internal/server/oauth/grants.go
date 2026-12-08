@@ -44,25 +44,55 @@ func (s *Service) Grants(ctx context.Context, user uuid.UUID) ([]Grant, error) {
 // no active grant. Audited oauth.revoke.
 func (s *Service) RevokeGrant(ctx context.Context, user, appID uuid.UUID) error {
 	return s.st.InTx(ctx, func(q *db.Queries) error {
-		now := s.now()
-		// Grant first (which waits for a refresh in flight: it holds the
-		// grant FOR SHARE), then codes (which waits for an exchange in
-		// flight), then tokens, so a token issued by either is revoked too.
-		if _, err := q.OAuthGrantRevoke(ctx, db.OAuthGrantRevokeParams{RevokedAt: now, UserID: user, AppID: appID}); err != nil {
-			if store.IsNotFound(err) {
-				return ErrNotFound
-			}
-			return fmt.Errorf("revoking grant: %w", err)
+		if err := lockAccount(ctx, q, user); err != nil {
+			return err
 		}
-		if err := q.OAuthCodesBurnForGrant(ctx, db.OAuthCodesBurnForGrantParams{UsedAt: now, UserID: user, AppID: appID}); err != nil {
-			return fmt.Errorf("burning codes: %w", err)
-		}
-		n, err := q.OAuthTokensRevokeGrant(ctx, db.OAuthTokensRevokeGrantParams{RevokedAt: now, UserID: pgUUID(user), AppID: appID})
+		granted, n, err := revokeUserAccess(ctx, q, user, appID, s.now())
 		if err != nil {
-			return fmt.Errorf("revoking tokens: %w", err)
+			return err
+		}
+		if !granted {
+			return ErrNotFound
 		}
 		return audit(ctx, q, user, "oauth.revoke", appID, map[string]any{
 			"reason": "user_revoke", "tokens_revoked": n,
 		})
 	})
+}
+
+// lockAccount locks user against a ban until the transaction ends
+// (UserLockAgainstBan), for a transaction that revokes some of the user's
+// grants, codes or tokens, before it touches any of them (the package's
+// lock order).
+func lockAccount(ctx context.Context, q *db.Queries, user uuid.UUID) error {
+	if err := q.UserLockAgainstBan(ctx, user); err != nil {
+		return fmt.Errorf("locking user: %w", err)
+	}
+	return nil
+}
+
+// revokeUserAccess revokes user's grant to the app, burns their unused codes
+// and revokes their tokens. granted is false when there was no active grant;
+// tokens is how many tokens it revoked. The caller has locked user
+// (lockAccount).
+//
+// Grant first (which waits for a refresh in flight: it holds the grant FOR
+// SHARE), then codes (which waits for an exchange in flight), then tokens,
+// so a token issued by either is revoked too.
+func revokeUserAccess(ctx context.Context, q *db.Queries, user, appID uuid.UUID, now time.Time) (granted bool, tokens int64, err error) {
+	_, err = q.OAuthGrantRevoke(ctx, db.OAuthGrantRevokeParams{RevokedAt: now, UserID: user, AppID: appID})
+	switch {
+	case err == nil:
+		granted = true
+	case !store.IsNotFound(err):
+		return false, 0, fmt.Errorf("revoking grant: %w", err)
+	}
+	if err := q.OAuthCodesBurnForGrant(ctx, db.OAuthCodesBurnForGrantParams{UsedAt: now, UserID: user, AppID: appID}); err != nil {
+		return false, 0, fmt.Errorf("burning codes: %w", err)
+	}
+	tokens, err = q.OAuthTokensRevokeGrant(ctx, db.OAuthTokensRevokeGrantParams{RevokedAt: now, UserID: pgUUID(user), AppID: appID})
+	if err != nil {
+		return false, 0, fmt.Errorf("revoking tokens: %w", err)
+	}
+	return granted, tokens, nil
 }

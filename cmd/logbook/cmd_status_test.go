@@ -42,3 +42,26 @@ func TestStatusShowsKeyFingerprint(t *testing.T) {
 		t.Fatalf("output:\n%s", b.String())
 	}
 }
+
+// status prints the agent's version, and whether the running agent takes
+// submissions from the website (the web app reads the same capability).
+func TestStatusShowsVersionAndCapabilities(t *testing.T) {
+	for _, tt := range []struct {
+		snap status.Snapshot
+		want string
+	}{
+		{status.Snapshot{Version: "v0.3.0", DaemonRunning: true, Capabilities: []string{"browser_submit"}},
+			"Version:    v0.3.0 (can submit hours from the Logbook website)\n"},
+		// The project page sends people here when it can't reach the agent.
+		{status.Snapshot{Version: "v0.3.0", DaemonRunning: true, Capabilities: []string{},
+			BrowserSubmitProblem: "it listens on 127.0.0.1:47300, and the website calls only 127.0.0.1:47231"},
+			"Version:    v0.3.0 (can't submit hours from the Logbook website: it listens on 127.0.0.1:47300, and the website calls only 127.0.0.1:47231)\n"},
+		{status.Snapshot{Version: "v0.3.0", Capabilities: []string{}}, "Version:    v0.3.0\n"},
+	} {
+		var b strings.Builder
+		printStatus(&b, tt.snap, "127.0.0.1:1", "")
+		if !strings.Contains(b.String(), tt.want) {
+			t.Errorf("output:\n%s\nwant %q", b.String(), tt.want)
+		}
+	}
+}

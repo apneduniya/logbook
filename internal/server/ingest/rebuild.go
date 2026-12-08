@@ -17,9 +17,11 @@ import (
 const rebuildSpan = 7 * 24 * time.Hour
 
 // RebuildUser recomputes all of a user's rollup rows from their stored
-// heartbeats. Use it after the duration rule changes. It is idempotent and
-// safe to run while ingest continues: each span runs under the user's ingest
-// lock, so a concurrent batch either lands before or after it.
+// heartbeats. Use it after the duration rule changes, or after a migration
+// adds a rollup attribute that old rows only have a default for (00011's
+// operating system and imported flag). It is idempotent and safe to run
+// while ingest continues: each span runs under the user's ingest lock, so a
+// concurrent batch either lands before or after it.
 func (s *Service) RebuildUser(ctx context.Context, userID uuid.UUID) error {
 	var first, last time.Time
 	empty := false

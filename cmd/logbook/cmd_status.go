@@ -10,12 +10,14 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/apneduniya/logbook/internal/agent/config"
 	"github.com/apneduniya/logbook/internal/agent/crediting"
 	"github.com/apneduniya/logbook/internal/agent/devicekey"
+	"github.com/apneduniya/logbook/internal/agent/localapi"
 	"github.com/apneduniya/logbook/internal/agent/localdb"
 	"github.com/apneduniya/logbook/internal/agent/status"
 	"github.com/apneduniya/logbook/internal/agent/version"
@@ -126,6 +128,14 @@ func printStatus(w *strings.Builder, s status.Snapshot, addr, key string) {
 	} else {
 		p("Agent:      not running; start it with `logbook run`")
 	}
+	switch {
+	case slices.Contains(s.Capabilities, localapi.CapabilityBrowserSubmit):
+		p("Version:    %s (can submit hours from the Logbook website)", s.Version)
+	case s.DaemonRunning && s.BrowserSubmitProblem != "":
+		p("Version:    %s (can't submit hours from the Logbook website: %s)", s.Version, s.BrowserSubmitProblem)
+	default:
+		p("Version:    %s", s.Version)
+	}
 	signedIn := "no; run `logbook login --key <key>`"
 	if s.SignedIn {
 		signedIn = "yes"
@@ -151,6 +161,14 @@ func printStatus(w *strings.Builder, s status.Snapshot, addr, key string) {
 	}
 	for _, h := range s.Hooks {
 		p("AI hooks:   %s %s", h.Name, h.State)
+	}
+	if s.Today.AIEvents == 0 {
+		for _, h := range s.Hooks {
+			if h.Name == "codex" && h.State == "installed" {
+				p("AI tracking: no AI hook events arrived today. In Codex, review and trust Logbook's hooks in Settings > Hooks (or `/hooks` in the CLI), then start a fresh session.")
+				break
+			}
+		}
 	}
 }
 

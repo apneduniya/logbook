@@ -18,9 +18,11 @@ import (
 	"github.com/apneduniya/logbook/internal/agent/localdb"
 	"github.com/apneduniya/logbook/internal/agent/localkey"
 	"github.com/apneduniya/logbook/internal/agent/otlp"
+	"github.com/apneduniya/logbook/internal/agent/serverapi"
 	"github.com/apneduniya/logbook/internal/agent/status"
 	"github.com/apneduniya/logbook/internal/agent/statuspage"
 	"github.com/apneduniya/logbook/internal/agent/upload"
+	"github.com/apneduniya/logbook/internal/agent/websubmit"
 	"github.com/apneduniya/logbook/pkg/wire"
 )
 
@@ -87,6 +89,9 @@ type Options struct {
 	settingsEvery     time.Duration
 	creditingInterval time.Duration
 	noCrediting       bool
+	// websiteAddr is the address the Logbook website calls
+	// (config.DefaultLocalAddr).
+	websiteAddr string
 }
 
 // Job is periodic work cmd/ wires into the daemon.
@@ -153,25 +158,45 @@ func Run(ctx context.Context, o Options) error {
 	drained := make(chan struct{})
 	credit := newCrediting(o, db, client, set, repos, drained)
 	started := time.Now()
+	website := o.websiteAddr
+	if website == "" {
+		website = config.DefaultLocalAddr
+	}
+	listening := ln.Addr().String()
 	snapshot := func(ctx context.Context) (status.Snapshot, error) {
+		cfg := set.Get()
 		s, err := status.Collect(ctx, status.Input{
-			Store: db, Config: set.Get(), DataDir: o.DataDir, Version: o.Version,
+			Store: db, Config: cfg, DataDir: o.DataDir, Version: o.Version,
 			Harnesses: o.Harnesses, Now: time.Now(),
 		})
 		if err != nil {
 			return status.Snapshot{}, err
 		}
 		s.DaemonRunning, s.StartedAt = true, started.UTC()
+		// The website offers submitting from a project page only to an
+		// agent that lists browser_submit, so list it only when the
+		// website can really use this one; otherwise say why not.
+		if problem := status.BrowserSubmitProblem(listening, website, cfg); problem != "" {
+			s.BrowserSubmitProblem = problem
+		} else {
+			s.Capabilities = []string{localapi.CapabilityBrowserSubmit}
+		}
 		s.Logbook.Worker.NextAttempt = workers[0].State().NextAttempt
 		s.Hackatime.Worker.NextAttempt = workers[1].State().NextAttempt
 		s.Crediting.Minutes.NextAttempt = credit.NextAttempt()
 		return s, nil
 	}
 	activeTime := otlp.New(otlp.Options{Store: db, Token: otlpToken(set.Get), Logger: log})
+	// Submissions the web app starts (ADR 0009): each step redeems the
+	// page's grant first.
+	web := websubmit.New(websubmit.Options{
+		Settings: set.Get, Server: serverapi.New(NewSubmitHTTPClient(), o.UserAgent), Log: db,
+	})
 	api := localapi.New(localapi.Options{
 		Settings: set.Get, Store: db, Status: snapshot, Page: page, Client: client,
 		UserAgent: o.UserAgent, Logger: log, MirrorEnabled: upload.MirrorEnabled,
-		OTLP: activeTime.Handler(),
+		Submitter: web,
+		OTLP:      activeTime.Handler(),
 		OnEnqueue: func() {
 			for _, w := range workers {
 				w.Kick()
@@ -371,6 +396,19 @@ func NewHTTPClient() *http.Client {
 			ForceAttemptHTTP2:     true,
 		},
 	}
+}
+
+// NewSubmitHTTPClient is NewHTTPClient with room for submissions: the
+// serverapi calls set their own deadlines (PlanTimeout, UploadTimeout),
+// and the server may take a while to check a large body before it
+// answers.
+func NewSubmitHTTPClient() *http.Client {
+	c := NewHTTPClient()
+	c.Timeout = serverapi.UploadTimeout
+	if t, ok := c.Transport.(*http.Transport); ok {
+		t.ResponseHeaderTimeout = 5 * time.Minute
+	}
+	return c
 }
 
 // maxRedirects matches net/http's default limit.

@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import { app } from '#lib/app.svelte.ts';
 	import { ago, duration } from '#lib/format.ts';
 	import Panel from '#lib/components/Panel.svelte';
-	import ProjectListHead from '#lib/components/ProjectListHead.svelte';
 	import ProjectRow from '#lib/components/ProjectRow.svelte';
+	import { projectHref, projectName } from '#lib/project/name.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -17,7 +16,7 @@
 	const shown = $derived.by(() => {
 		const q = query.trim().toLowerCase();
 		return data.projects.filter(
-			(p) => (showArchived || !p.archived) && (!q || p.name.toLowerCase().includes(q))
+			(p) => (showArchived || !p.archived) && (!q || projectName(p.name).toLowerCase().includes(q))
 		);
 	});
 	const now = $derived(new Date(app.now));
@@ -50,27 +49,31 @@
 			</label>
 		{/if}
 	</div>
-	<ProjectListHead counting={data.projects.some((p) => p.credited_seconds !== null)} />
-	{#each shown as p (p.name)}
-		<ProjectRow
-			href={resolve('/projects/[name]', { name: encodeURIComponent(p.name) })}
-			name={p.name}
-			note={note(p)}
-			keyboard={duration(p.total_seconds)}
-			counted={p.credited_seconds === null ? '—' : duration(p.credited_seconds)}
-			live={!!p.last_activity && app.now - Date.parse(p.last_activity) < LIVE_MS}
-		/>
-	{:else}
-		<p class="mute px-4 py-[18px]">
-			{data.projects.length === 0
-				? 'No projects yet. A project appears once your editor or the agent records time in it.'
-				: 'No project matches.'}
-		</p>
-	{/each}
+	<div class="project-cards">
+		{#each shown as p (p.name)}
+			<ProjectRow
+				href={projectHref(p.name) ?? undefined}
+				name={projectName(p.name)}
+				note={note(p)}
+				keyboard={duration(p.total_seconds)}
+				counted={p.credited_seconds === null
+					? '—'
+					: duration(p.credited_seconds + (p.ai_seconds ?? 0))}
+				live={!!p.last_activity && app.now - Date.parse(p.last_activity) < LIVE_MS}
+			/>
+		{:else}
+			<p class="mute empty-state">
+				{data.projects.length === 0
+					? 'No projects yet. A project appears once your editor or the agent records time in it.'
+					: 'No project matches.'}
+			</p>
+		{/each}
+	</div>
 	<p class="px-3.5 py-3">
 		<span class="lbl">{shown.length} of {data.projects.length}.</span>
 		<span class="hint">
-			Counted is the time the agent credited to you; keyboard is raw editor time.
+			Tracked combines human time credited by the agent and AI-only time; keyboard is raw editor
+			time.
 		</span>
 	</p>
 </Panel>
@@ -84,7 +87,29 @@
 		padding: 12px 14px;
 		border-bottom: 1px solid var(--color-rule);
 	}
+	.project-cards {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		align-items: stretch;
+		gap: 12px;
+		padding: 14px;
+	}
+	.empty-state {
+		grid-column: 1 / -1;
+		padding: 5px 2px;
+	}
 	input[type='checkbox'] {
 		accent-color: var(--color-ink);
+	}
+	@media (max-width: 1050px) {
+		.project-cards {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	@media (max-width: 640px) {
+		.project-cards {
+			grid-template-columns: 1fr;
+			padding: 10px;
+		}
 	}
 </style>

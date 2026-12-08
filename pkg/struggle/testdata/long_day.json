@@ -1,5 +1,5 @@
 {
-  "description": "13 hours of continuous work in one local day (UTC+05:30): minutes after the 12th credited hour are flagged long_day.",
+  "description": "13 hours of continuous work in one local day (UTC+05:30): minutes after the 12th credited hour are flagged long_day. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "2026-11-19T18:30:00Z",

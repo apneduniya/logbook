@@ -26,6 +26,8 @@ export interface AppForm {
 	listed: boolean;
 	/** Has a client secret (the API's `confidential`). Fixed after create. */
 	confidential: boolean;
+	/** User-grantable OAuth scopes. profile is required; read is optional. */
+	scopes: ('profile' | 'read')[];
 }
 
 /** What to fix, per field. Redirect errors line up with the form's fields. */
@@ -45,7 +47,10 @@ export function emptyForm(): AppForm {
 		homepage: '',
 		redirects: [''],
 		listed: true,
-		confidential: true
+		confidential: true,
+		// Start with the least-privilege scope shown by the OAuth provider:
+		// owners can opt in to activity access with `read` when they need it.
+		scopes: ['profile']
 	};
 }
 
@@ -57,7 +62,8 @@ export function formOf(a: App): AppForm {
 		homepage: a.homepage_url,
 		redirects: a.redirect_uris.length ? [...a.redirect_uris] : [''],
 		listed: a.public,
-		confidential: a.confidential
+		confidential: a.confidential,
+		scopes: a.scopes.includes('read') ? ['profile', 'read'] : ['profile']
 	};
 }
 
@@ -159,6 +165,7 @@ export function toCreate(f: AppForm): AppCreate {
 		slug: f.slug.trim(),
 		redirect_uris: redirectList(f),
 		public: f.listed,
+		scopes: f.scopes,
 		confidential: f.confidential
 	};
 	const home = f.homepage.trim();

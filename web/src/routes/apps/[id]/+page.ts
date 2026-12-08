@@ -13,7 +13,8 @@ export const load: PageLoad = async ({ params, depends, url, parent }) => {
 	depends(APPS);
 	try {
 		const [a, members] = await Promise.all([app.api.app(params.id), app.api.appMembers(params.id)]);
-		return { app: a, members };
+		const fraudApplication = a.role === 'owner' ? await app.api.fraudApplication(params.id) : null;
+		return { app: a, members, fraudApplication };
 	} catch (err) {
 		if (err instanceof ApiError && (err.status === 404 || err.status === 400)) {
 			error(404, 'There’s no app here, or you aren’t one of its members.');

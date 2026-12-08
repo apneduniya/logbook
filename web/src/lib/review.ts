@@ -20,8 +20,10 @@ import type {
 	Packet,
 	PacketCredit,
 	PacketDay,
+	PacketMismatch,
 	PacketTrust,
 	Review,
+	SubmitterQuery,
 	TimeRange,
 	TrustLevel
 } from './types.ts';
@@ -94,27 +96,17 @@ export interface PacketView {
 }
 
 /**
- * The SUBMISSION block: who, what, when, under which rules. Each fact once:
- * the version is in the panel's head, and Hackatime only when there is an
- * account to name (TRUST says the rest).
+ * The SUBMISSION block: project context and dates, without submitter identity
+ * or Hackatime account details.
  */
 export function submissionMeta(review: Review): MetaRow[] {
 	const s = review.submission;
 	const p = review.packet ?? null;
-	const { display_name: name, username } = s.user;
-	const who =
-		name && name.toLowerCase() !== username.toLowerCase()
-			? `${name} (${username})`
-			: name || username;
-	const rows: MetaRow[] = [{ k: 'Submitter', v: who }];
-	if (s.user.hackatime_id !== null) {
-		rows.push({ k: 'Hackatime', v: `user ${s.user.hackatime_id}`, mono: true });
-	}
-	rows.push(
+	const rows: MetaRow[] = [
 		{ k: 'Dates', v: `${dateRange(s.from, s.to)}, UTC days`, mono: true },
 		{ k: 'Program', v: s.program ? s.program.name : 'none' },
 		{ k: 'Submitted', v: utcStamp(s.created_at), mono: true }
-	);
+	];
 	if (p) {
 		rows.push({ k: 'Rules', v: p.rules_version, mono: true });
 		const devices = (p.devices ?? []).map((d) => (d.os ? `${d.name} (${d.os})` : d.name));
@@ -229,6 +221,20 @@ export function maskReviewLinks(text: string): string {
 	);
 }
 
+/**
+ * Mismatched minutes as the review page and the maker Admin panel print
+ * them: the minute, what the device said and what the server got.
+ */
+export function mismatchRows(
+	mismatches: PacketMismatch[] | null | undefined
+): { when: string; device: string; server: string }[] {
+	return (mismatches ?? []).map((m) => ({
+		when: utcRange(m.minute, new Date(Date.parse(m.minute) + 60_000).toISOString()),
+		device: creditText(m.device),
+		server: creditText(m.server)
+	}));
+}
+
 export function packetView(p: Packet): PacketView {
 	const devices = p.devices ?? [];
 	return {
@@ -272,16 +278,113 @@ export function packetView(p: Packet): PacketView {
 			counted: duration(s.counted_seconds),
 			alone: duration(s.agent_alone_seconds)
 		})),
-		mismatches: (p.mismatches ?? []).map((m) => ({
-			when: utcRange(m.minute, new Date(Date.parse(m.minute) + 60_000).toISOString()),
-			device: creditText(m.device),
-			server: creditText(m.server)
-		})),
-		trust: trustOf(p.trust),
+		mismatches: mismatchRows(p.mismatches),
+		trust: p.trust ? trustOf(p.trust) : { rows: [], warnings: [] },
 		justification: p.justification
 			? { copy: p.justification, display: maskReviewLinks(p.justification) }
 			: null
 	};
+}
+
+/** One earlier submission of the project to the same program, as the page prints it. */
+export interface PriorLine {
+	dates: string;
+	counted: string;
+	/** The status, then the decision when there is one: "ready · adjusted to 8h 20m". */
+	outcome: string;
+}
+
+/** The EARLIER SUBMISSIONS panel. */
+export interface HistoryView {
+	lines: PriorLine[];
+	/** How many earlier submissions of the project went to other programs, in words. */
+	elsewhere: string;
+}
+
+/**
+ * The review's history (docs/api/submissions.md): earlier submissions of
+ * the project to this same program, newest first, and only a count of
+ * those to other programs. null when the server sent none, which is
+ * different from an empty history: the page then says nothing at all.
+ */
+export function historyOf(review: Review): HistoryView | null {
+	if (!Array.isArray(review.prior_submissions)) return null;
+	const n = review.prior_submissions_elsewhere ?? 0;
+	return {
+		lines: review.prior_submissions.map((p) => {
+			let outcome: string = p.status;
+			if (p.decision?.value === 'adjusted' && p.decision.approved_seconds !== null) {
+				outcome += ` · adjusted to ${duration(p.decision.approved_seconds, { long: true })}`;
+			} else if (p.decision) {
+				outcome += ` · ${p.decision.value}`;
+			} else if (p.status === 'ready') {
+				outcome += ' · no decision yet';
+			}
+			return {
+				dates: dateRange(p.from, p.to),
+				counted: duration(p.counted_seconds, { long: true }),
+				outcome
+			};
+		}),
+		elsewhere:
+			n === 0
+				? 'None went to other programs.'
+				: `${thousands(n)} earlier ${n === 1 ? 'submission' : 'submissions'} of this project went to other programs.`
+	};
+}
+
+/** How a check or a ban names an account: by Logbook username or Slack member ID. */
+export type AccountKind = 'username' | 'slack_id';
+
+const USERNAME = /^[A-Za-z0-9_-]{2,39}$/;
+const SLACK_ID = /^U[A-Z0-9]{8,12}$/;
+
+/**
+ * The account typed into a field, or why it isn't one; the server checks
+ * again. A Slack member ID may be typed in any case.
+ */
+export function accountQuery(
+	kind: AccountKind,
+	text: string
+): { query: SubmitterQuery; error: null } | { query: null; error: string } {
+	const t = text.trim();
+	if (kind === 'username') {
+		if (!t) return { query: null, error: 'Enter a Logbook username.' };
+		if (!USERNAME.test(t)) {
+			return { query: null, error: 'A Logbook username is 2 to 39 letters, digits, - or _.' };
+		}
+		return { query: { username: t }, error: null };
+	}
+	const id = t.toUpperCase();
+	if (!id) return { query: null, error: 'Enter a Slack member ID.' };
+	if (!SLACK_ID.test(id))
+		return { query: null, error: 'A Slack member ID looks like U0123ABCD45.' };
+	return { query: { slack_id: id }, error: null };
+}
+
+/**
+ * A submitter check's answer in words: yes, no, or, for a Slack ID the
+ * submitter's account hasn't linked (match null), can't tell, which is no
+ * evidence against the applicant.
+ */
+export function submitterAnswer(query: SubmitterQuery, match: boolean | null): string {
+	if (match === null) {
+		return 'Can’t tell. The account that made this submission hasn’t linked a Slack ID yet, so check its Logbook username instead.';
+	}
+	const who = 'username' in query ? query.username : `The account with Slack ID ${query.slack_id}`;
+	return match ? `Yes. ${who} made this submission.` : `No. ${who} didn’t make this submission.`;
+}
+
+/** What a failed submitter check says, by the form. */
+export function submitterCheckError(err: unknown): string {
+	if (!(err instanceof ApiError)) return 'That didn’t work. Try again.';
+	if (err.status === 401) return 'Your sign-in ended. Sign in again to check.';
+	if (err.status === 429) {
+		return err.retryAfter
+			? `Too many checks. Try again in ${err.retryAfter} s.`
+			: 'Too many checks. Try again later.';
+	}
+	return sentence(err.userMessage);
 }
 
 /** Who is reading a review link, which decides what the DECISION panel offers. */
@@ -300,10 +403,13 @@ export type Viewer =
 export function viewerOf(
 	sub: Review['submission'],
 	username: string | null,
-	apps: App[] | null
+	apps: App[] | null,
+	isSubmitter = false
 ): Viewer {
 	if (username === null) return { kind: 'signed-out' };
-	if (username.toLowerCase() === sub.user.username.toLowerCase()) return { kind: 'submitter' };
+	if (isSubmitter || (sub.user && username.toLowerCase() === sub.user.username.toLowerCase())) {
+		return { kind: 'submitter' };
+	}
 	const app = sub.program ? apps?.find((a) => a.slug === sub.program?.slug) : undefined;
 	return app ? { kind: 'member', role: app.role } : { kind: 'other' };
 }

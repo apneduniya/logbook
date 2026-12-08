@@ -53,7 +53,7 @@ WakaTime's format plus Hackatime's AI fields (`pkg/wire.Heartbeat`). Unknown fie
 | `ai_prompt_length` | int | 0 to 2147483647 |
 | `ai_line_changes`, `human_line_changes` | int | Net line delta, negative when lines were removed: -2147483648 to 2147483647 |
 
-The server removes NUL bytes from every string, strips control characters from `project`, and trims it. The placeholders `<<LAST_PROJECT>>`, `<<LAST_LANGUAGE>>` and `<<LAST_BRANCH>>` are stored as empty strings, so that time counts under `Unknown` (project) and no project is created for them. Heartbeats are deduplicated per user on all their fields: resending one is accepted and reported with the same `id`, but stored once.
+The server removes NUL bytes from every string, strips control characters from `project`, and trims it. It stores `operating_system` as sent; totals use its lowercase name (see the status bar below). The placeholders `<<LAST_PROJECT>>`, `<<LAST_LANGUAGE>>` and `<<LAST_BRANCH>>` are stored as empty strings, so that time counts under `Unknown` (project) and no project is created for them. Heartbeats are deduplicated per user on all their fields: resending one is accepted and reported with the same `id`, but stored once.
 
 Request bodies are limited to 1 MiB.
 
@@ -146,7 +146,7 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
                     "text": "1 hr 1 min", "total_seconds": 3660},
     "languages": [{"name": "Go", "...": "..."}],
     "machines": [],
-    "operating_systems": [],
+    "operating_systems": [{"name": "linux", "...": "..."}],
     "projects": [
       {"decimal": "1.00", "digital": "1:00:00", "hours": 1, "minutes": 0, "name": "logbook",
        "percent": 98.36, "seconds": 0, "text": "1 hr", "total_seconds": 3600},
@@ -160,7 +160,8 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
 ```
 
 - Every list is an array, never `null`. Lists are sorted by time, longest first.
-- `machines`, `operating_systems` and `dependencies` are always empty: rollups don't keep them.
+- `machines` and `dependencies` are always empty: rollups don't keep them.
+- `operating_systems` groups the time by each heartbeat's operating system, in lowercase as its user agent or body named it (`linux`, `macos`, `windows`, ...). A body's name is mapped the way a user agent's is, so `Windows` counts as `windows` and `Darwin` as `macos`. Heartbeats with none count under `Unknown`.
 - Heartbeats without a project are counted under `Unknown`; an empty language is `Other`, an empty editor `Unknown`.
 - `text` follows WakaTime: `2 hrs 17 mins`, `1 hr`, `49 mins`, `7 secs`; `0 secs` when there's no activity.
 
@@ -168,4 +169,9 @@ Also `GET /api/hackatime/v1/users/current/statusbar/today`. Today's coding time 
 
 ## How time is counted
 
-See `internal/server/ingest/rollup/doc.go`. In short: each heartbeat is credited the gap to the user's next heartbeat (across all machines), up to 2 minutes; longer gaps credit nothing. Time is stored per minute, never more than 60 seconds per minute.
+See `internal/server/ingest/rollup/doc.go`. In short:
+
+- Each heartbeat is credited the gap since the user's previous heartbeat (across all machines), at most 2 minutes, placed just before it. A longer break still credits 2 minutes, as in Hackatime.
+- Time is stored per minute and per project, language, editor, operating system and category, never more than 60 seconds per minute. Heartbeats without a project or operating system count under `Unknown`.
+- Each minute also records whether it is imported: whether only heartbeats from the Hackatime import reach into it. A heartbeat reaches back over the span it is credited; heartbeats at the same instant share it. Project responses report imported time, less the minutes the agent counted, as `hackatime_seconds` ([stats.md](stats.md#projects)).
+- A heartbeat can reach Logbook both directly and through the import: the agent mirrors heartbeats to Hackatime, and an import can run before the agent's upload arrives. It is stored once and counts as received, whichever copy came first: when the direct copy arrives after the imported one, the stored heartbeat takes its source (`editor` or `agent`) and the minutes it reaches into are no longer imported.

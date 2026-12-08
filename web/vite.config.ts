@@ -8,6 +8,11 @@ type KitOptions = NonNullable<Parameters<typeof sveltekit>[0]>;
 type Directives = NonNullable<NonNullable<KitOptions['csp']>['directives']>;
 type HostSource = NonNullable<Directives['connect-src']>[number];
 
+const localAgent = [
+	'http://127.0.0.1:47231',
+	'http://localhost:47231'
+] as const satisfies HostSource[];
+
 export default defineConfig(({ command }) => {
 	// The API origin, also validated in src/env.ts. Only builds get a CSP: the dev
 	// server needs inline scripts and a websocket for hot reload.
@@ -24,9 +29,16 @@ export default defineConfig(({ command }) => {
 						'script-src': ['self' as const],
 						// Svelte's style: directives and the charts' computed sizes are inline styles.
 						'style-src': ['self' as const, 'unsafe-inline' as const],
-						'img-src': ['self' as const, 'data:' as const],
+						'img-src': [
+							'self' as const,
+							'data:' as const,
+							'https://cachet.dunkirk.sh' as const,
+							'https://avatars.slack-edge.com' as const
+						],
 						'font-src': ['self' as const],
-						'connect-src': ['self' as const, api],
+						// Project submissions are previewed and confirmed through the
+						// user's loopback agent; its API key never enters browser code.
+						'connect-src': ['self' as const, api, ...localAgent],
 						'form-action': ['self' as const, api],
 						'base-uri': ['none' as const],
 						'object-src': ['none' as const]

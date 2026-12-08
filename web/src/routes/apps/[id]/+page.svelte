@@ -11,6 +11,7 @@
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { app } from '#lib/app.svelte.ts';
+	import { ApiError } from '#lib/api.ts';
 	import { APPS, formOf, shortUrl, toPatch, type AppForm } from '#lib/apps.ts';
 	import { dateRange } from '#lib/format.ts';
 	import { takeSecret } from '#lib/secret.ts';
@@ -18,8 +19,8 @@
 	import CredentialsPanel from '#lib/apps/CredentialsPanel.svelte';
 	import InboxPanel from '#lib/apps/InboxPanel.svelte';
 	import ReviewersPanel from '#lib/apps/ReviewersPanel.svelte';
+	import FraudApplicationPanel from '#lib/apps/FraudApplicationPanel.svelte';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
-	import Identicon from '#lib/components/Identicon.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import type { PageProps } from './$types';
 
@@ -35,6 +36,8 @@
 	let fresh = $state<{ id: string; secret: string; rotated: boolean } | null>(null);
 	let editing = $state(false);
 	let saved = $state<string | null>(null);
+	let requestingVerification = $state(false);
+	let verificationError = $state<string | null>(null);
 
 	$effect.pre(() => {
 		const id = a.id;
@@ -69,6 +72,20 @@
 		await app.api.deleteApp(a.id);
 		await goto(resolve('/apps'), { invalidate: [APPS] });
 	}
+
+	async function requestVerification() {
+		requestingVerification = true;
+		verificationError = null;
+		try {
+			await app.api.requestAppVerification(a.id);
+			await invalidate(APPS);
+		} catch (err) {
+			verificationError =
+				err instanceof ApiError ? err.userMessage : 'Could not request app verification.';
+		} finally {
+			requestingVerification = false;
+		}
+	}
 </script>
 
 <svelte:head><title>{a.name} · Apps · Logbook</title></svelte:head>
@@ -76,7 +93,6 @@
 <div class="head">
 	<a class="link lbl" href={resolve('/apps')}>← Apps</a>
 	<div class="title">
-		<Identicon seed={a.slug} size={40} />
 		<h1 class="px">{a.name}</h1>
 	</div>
 	<p class="mute">
@@ -122,15 +138,45 @@
 				</dd>
 				<dt class="lbl">Program</dt>
 				<dd>
-					{a.public
-						? 'Takes submissions: people can send it their hours.'
-						: 'Doesn’t take submissions. Sign-in still works.'}
+					{#if !a.public}
+						Doesn’t take submissions. Sign-in still works.
+					{:else if a.verification_status === 'verified'}
+						Takes submissions: people can send it their hours.
+					{:else}
+						Will take submissions once a maker admin verifies the app.
+					{/if}
 				</dd>
 				<dt class="lbl">Client</dt>
 				<dd>{a.confidential ? 'Confidential, with a secret' : 'Public, no secret (PKCE)'}</dd>
+				<dt class="lbl">OAuth scopes</dt>
+				<dd>{a.scopes.join(', ')}</dd>
+				<dt class="lbl">Verification</dt>
+				<dd>
+					{#if a.verification_status === 'pending'}Awaiting review{:else if a.verification_status === 'unverified'}Not
+						requested{:else}{a.verification_status}{/if}{#if a.verification_note}
+						· {a.verification_note}{/if}
+					{#if a.rejected_at && a.verification_status !== 'verified'}
+						<span class="hint block">
+							A maker admin rejected this app, so nobody can sign in with it until one verifies it.
+						</span>
+					{/if}
+				</dd>
 			</dl>
 			{#if owner}
 				<div class="mt-5 flex flex-wrap items-center gap-4">
+					{#if a.verification_status === 'unverified' || a.verification_status === 'rejected'}
+						<button
+							class="btn"
+							type="button"
+							onclick={requestVerification}
+							disabled={requestingVerification}
+						>
+							{requestingVerification ? 'Requesting…' : 'Request verification'}
+						</button>
+						<span class="hint">
+							A reviewer must verify the app before it can request activity access.
+						</span>
+					{/if}
 					<button
 						class="btn"
 						type="button"
@@ -142,6 +188,9 @@
 						Edit
 					</button>
 					{#if saved}<span class="hint" role="status">{saved}</span>{/if}
+					{#if verificationError}<span class="hint text-ink" role="alert">
+							{verificationError}
+						</span>{/if}
 				</div>
 			{/if}
 		{/if}
@@ -163,6 +212,12 @@
 	<div class="reviewers">
 		<ReviewersPanel app={a} members={data.members} onchange={() => invalidate(APPS)} />
 	</div>
+
+	{#if owner}
+		<div class="fraud">
+			<FraudApplicationPanel appId={a.id} initial={data.fraudApplication} />
+		</div>
+	{/if}
 
 	{#if owner}
 		<Panel title="Delete app" class="del">
@@ -211,7 +266,8 @@
 		padding-bottom: 32px;
 	}
 	.page > :global(.facts),
-	.reviewers {
+	.reviewers,
+	.fraud {
 		grid-column: 1;
 	}
 	.creds,

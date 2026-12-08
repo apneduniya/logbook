@@ -15,9 +15,12 @@ import (
 	"github.com/apneduniya/logbook/pkg/struggle"
 )
 
-var update = flag.Bool("update", false, "rewrite testdata/*.golden")
+var update = flag.Bool("update", false, "rewrite the packet goldens, and the rows goldens of rules versions that haven't shipped")
 
-// golden compares got with testdata/name, rewriting it under -update.
+// golden compares got with testdata/name, rewriting it under -update. The
+// packet goldens use it: they pin the packet's format for each rules
+// version, and the rules' results are pinned by the rows goldens
+// (TestRowsGolden), which -update never rewrites once a version has shipped.
 func golden(t *testing.T, name string, got []byte) {
 	t.Helper()
 	path := filepath.Join("testdata", name)
@@ -35,13 +38,28 @@ func golden(t *testing.T, name string, got []byte) {
 	}
 }
 
-// packetInput is the fixture as submitted for app on 2026-11-20: device A
-// (laptop) backs its minutes, but the server's replay credits 00:15 with
-// 60 s where the device said 45 s; device B (desktop) also credited app
-// from 00:40 to 00:44 and lib at 00:46, and has added no part.
+// packetInput is the fixture as submitted for app on 2026-11-20 by agents
+// running the current rules: device A (laptop) backs its minutes, but the
+// server's replay credits 00:15 with 60 s where the device said 45 s;
+// device B (desktop) also credited app from 00:40 to 00:44 and lib at
+// 00:46, and has added no part. It includes one minute where the person
+// watches the active AI agent at the keyboard.
 func packetInput(t *testing.T) (PacketInput, *fixture) {
 	t.Helper()
-	f := newFixture(t)
+	return packetInputFor(t, buildFixture(t, struggle.RulesVersion, true))
+}
+
+// packetInputV1 is the same submission from agents released with rules v1
+// (v0.2.0), without the input while the agent works. Its 3-minute grace
+// credits more minutes with no sample nearby (low_signal) and with neither
+// a heartbeat nor an AI event (made_of.other) than rules v2 does.
+func packetInputV1(t *testing.T) (PacketInput, *fixture) {
+	t.Helper()
+	return packetInputFor(t, buildFixture(t, struggle.RulesVersionV1, false))
+}
+
+func packetInputFor(t *testing.T, f *fixture) (PacketInput, *fixture) {
+	t.Helper()
 	rows := slices.Clone(f.frozen)
 	i := slices.IndexFunc(rows, func(r Minute) bool { return r.Minute.Equal(at(0, 15)) })
 	if i < 0 || rows[i].Credited != 60 {
@@ -56,7 +74,7 @@ func packetInput(t *testing.T) (PacketInput, *fixture) {
 	var bRows []Minute
 	for m := at(0, 40); m.Before(at(0, 45)); m = m.Add(time.Minute) {
 		bRows = append(bRows, Minute{DeviceID: devB, Minute: m, Project: "app", Label: "you", Credited: 60, Cuts: []string{},
-			Flags: []string{}, RulesVersion: struggle.RulesVersion, ComputedAt: ptr(k.T.Add(20 * time.Minute)), Snapshot: ptr(int64(900))})
+			Flags: []string{}, RulesVersion: rows[0].RulesVersion, ComputedAt: ptr(k.T.Add(20 * time.Minute)), Snapshot: ptr(int64(900))})
 	}
 	var inputs []CapInput
 	for _, r := range slices.Concat(rows, f.lib, bRows) {
@@ -87,6 +105,30 @@ func packetInput(t *testing.T) (PacketInput, *fixture) {
 
 func TestBuildPacketGolden(t *testing.T) {
 	in, _ := packetInput(t)
+	p := checkPacket(t, in, "packet.golden")
+	if p.RulesVersion != struggle.RulesVersion {
+		t.Fatalf("rules version %q", p.RulesVersion)
+	}
+}
+
+// The same submission from v0.2.0 agents (rules v1) is what the server
+// re-checks for every minute they uploaded. Its packet summarises the
+// low_signal minutes of v1 and counts its made_of.other.
+func TestBuildPacketGoldenV1(t *testing.T) {
+	in, _ := packetInputV1(t)
+	p := checkPacket(t, in, "packet_v1.golden")
+	if p.RulesVersion != struggle.RulesVersionV1 || p.MadeOf.Other == 0 {
+		t.Fatalf("rules version %q, made of %+v", p.RulesVersion, p.MadeOf)
+	}
+	if !slices.ContainsFunc(p.Flags, func(f FlagSummary) bool { return f.Code == struggle.FlagLowSignal && f.Minutes > 0 }) {
+		t.Fatalf("flags = %+v: the grace minutes after the walk-away and the session have no sample near them", p.Flags)
+	}
+}
+
+// checkPacket builds the packet of in, compares it with testdata/name and
+// checks what holds for every rules version.
+func checkPacket(t *testing.T, in PacketInput, name string) Packet {
+	t.Helper()
 	p, err := BuildPacket(in)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +137,7 @@ func TestBuildPacketGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden(t, "packet.golden", append(b, '\n'))
+	golden(t, name, append(b, '\n'))
 
 	// Rebuilding gives the same packet: the re-check job is idempotent.
 	again, err := BuildPacket(in)
@@ -135,6 +177,7 @@ func TestBuildPacketGolden(t *testing.T) {
 	if len(p.Devices) != 2 || !slices.Equal(p.Devices[0].Gaps, []string{}) || !slices.Equal(p.Devices[1].Gaps, []string{"2026-11-20"}) {
 		t.Fatalf("devices = %+v", p.Devices)
 	}
+	return p
 }
 
 // The packet never holds file paths, other projects, prompt hashes or

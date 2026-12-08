@@ -11,6 +11,7 @@ import (
 
 	"github.com/apneduniya/logbook/pkg/projectname"
 	"github.com/apneduniya/logbook/pkg/struggle"
+	"github.com/apneduniya/logbook/pkg/wire"
 )
 
 // Limits and windows for minute uploads (see the package doc).
@@ -43,19 +44,20 @@ var earliestMinute = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // KnownRulesVersions are the rule sets this server can re-run when a
 // submission is checked, so they are the only ones it stores.
-var KnownRulesVersions = []string{struggle.RulesVersion}
+var KnownRulesVersions = []string{struggle.RulesVersionV1, struggle.RulesVersion}
 
 // codeRe is the shape of a cut or flag code.
 var codeRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 // RawItem is one minute as sent by the agent.
 type RawItem struct {
-	Minute   string   `json:"minute"`
-	Project  string   `json:"project"`
-	Label    string   `json:"label"`
-	Credited int      `json:"credited"`
-	Cuts     []string `json:"cuts"`
-	Flags    []string `json:"flags"`
+	Minute    string   `json:"minute"`
+	Project   string   `json:"project"`
+	Label     string   `json:"label"`
+	AIHarness string   `json:"ai_harness,omitempty"`
+	Credited  int      `json:"credited"`
+	Cuts      []string `json:"cuts"`
+	Flags     []string `json:"flags"`
 	// ComputedAt and Snapshot are the computation key (ADR 0017). Both are
 	// required; Snapshot is a pointer so a missing one is told apart from 0.
 	ComputedAt string `json:"computed_at"`
@@ -82,13 +84,14 @@ func (k Key) Equal(o Key) bool { return k.ComputedAt.Equal(o.ComputedAt) && k.Sn
 // projectname.Normalize; Cuts and Flags are sorted, without duplicates and
 // never nil.
 type Item struct {
-	Minute   time.Time
-	Project  string
-	Label    string
-	Credited int
-	Cuts     []string
-	Flags    []string
-	Key      Key
+	Minute    time.Time
+	Project   string
+	Label     string
+	AIHarness string
+	Credited  int
+	Cuts      []string
+	Flags     []string
+	Key       Key
 }
 
 // Indexed is a validated item with its position in the request.
@@ -138,6 +141,7 @@ type Rejection struct {
 type StoredRow struct {
 	Project    string     `json:"project"`
 	Label      string     `json:"label"`
+	AIHarness  string     `json:"ai_harness,omitempty"`
 	Credited   int        `json:"credited"`
 	Cuts       []string   `json:"cuts"`
 	Flags      []string   `json:"flags"`
@@ -146,7 +150,7 @@ type StoredRow struct {
 }
 
 func storedRow(it Item) StoredRow {
-	r := StoredRow{Project: it.Project, Label: it.Label, Credited: it.Credited, Cuts: it.Cuts, Flags: it.Flags}
+	r := StoredRow{Project: it.Project, Label: it.Label, AIHarness: it.AIHarness, Credited: it.Credited, Cuts: it.Cuts, Flags: it.Flags}
 	if !it.Key.IsZero() {
 		at, snap := it.Key.ComputedAt.UTC(), it.Key.Snapshot
 		r.ComputedAt, r.Snapshot = &at, &snap
@@ -165,6 +169,7 @@ var (
 	errSnapshot        = errors.New("snapshot must be an integer >= 0")
 	errProject         = errors.New("project must be at most 256 bytes of UTF-8")
 	errLabel           = errors.New(`label must be "you", "agent" or "idle"`)
+	errAIHarness       = errors.New(`ai_harness must be a supported harness and requires label "agent"`)
 	errCredited        = errors.New("credited must be 0..60, and 0 unless label is \"you\"")
 	errCodes           = errors.New("cuts and flags must be at most 16 codes like \"rubber_stamp\"")
 	errServerFlag      = errors.New("the multi_device flag is set by the server only")
@@ -224,6 +229,9 @@ func parseItem(r RawItem, now time.Time) (Item, error) {
 	default:
 		return Item{}, errLabel
 	}
+	if r.AIHarness != "" && (r.Label != string(struggle.LabelAgent) || !supportedAIHarness(wire.Harness(r.AIHarness))) {
+		return Item{}, errAIHarness
+	}
 	if r.Credited < 0 || r.Credited > MaxCreditedSecs || (r.Credited > 0 && r.Label != string(struggle.LabelYou)) {
 		return Item{}, errCredited
 	}
@@ -242,7 +250,17 @@ func parseItem(r RawItem, now time.Time) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
-	return Item{Minute: m, Project: project, Label: r.Label, Credited: r.Credited, Cuts: cuts, Flags: flags, Key: key}, nil
+	return Item{Minute: m, Project: project, Label: r.Label, AIHarness: r.AIHarness, Credited: r.Credited, Cuts: cuts, Flags: flags, Key: key}, nil
+}
+
+func supportedAIHarness(h wire.Harness) bool {
+	switch h {
+	case wire.HarnessClaudeCode, wire.HarnessCodex, wire.HarnessGeminiCLI,
+		wire.HarnessOpenCode, wire.HarnessCursor, wire.HarnessCopilot:
+		return true
+	default:
+		return false
+	}
 }
 
 // parseMinute parses an RFC 3339 time in UTC on a whole minute.
@@ -554,7 +572,7 @@ func utcDay(t time.Time) time.Time {
 
 // sameItem reports whether a and b store the same row, key included.
 func sameItem(a, b Item) bool {
-	return a.Label == b.Label && a.Credited == b.Credited &&
+	return a.Label == b.Label && a.AIHarness == b.AIHarness && a.Credited == b.Credited &&
 		slices.Equal(a.Cuts, b.Cuts) && slices.Equal(a.Flags, b.Flags) && a.Key.Equal(b.Key)
 }
 

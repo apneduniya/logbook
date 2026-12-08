@@ -13,11 +13,16 @@ var t0 = time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
 func at(d time.Duration) time.Time { return t0.Add(d) }
 
 var (
-	keyA = Key{Project: "alpha", Language: "Go", Editor: "vscode", Category: "coding"}
-	keyB = Key{Project: "beta", Language: "Rust", Editor: "neovim", Category: "debugging"}
+	keyA     = Key{Project: "alpha", Language: "Go", Editor: "vscode", OperatingSystem: UnknownOperatingSystem, Category: "coding"}
+	keyB     = Key{Project: "beta", Language: "Rust", Editor: "neovim", OperatingSystem: UnknownOperatingSystem, Category: "debugging"}
+	keyLinux = Key{Project: "alpha", Language: "Go", Editor: "vscode", OperatingSystem: "linux", Category: "coding"}
+	keyMac   = Key{Project: "alpha", Language: "Go", Editor: "vscode", OperatingSystem: "macos", Category: "coding"}
 )
 
+// hb is a heartbeat Logbook received itself; imp one from the Hackatime import.
 func hb(d time.Duration, k Key) Heartbeat { return Heartbeat{Time: at(d), Key: k} }
+
+func imp(d time.Duration, k Key) Heartbeat { return Heartbeat{Time: at(d), Key: k, Imported: true} }
 
 // everything is one window wide enough to hold every test's heartbeats.
 var everything = []Range{{Start: t0.Add(-time.Hour), End: t0.Add(48 * time.Hour)}}
@@ -66,9 +71,18 @@ func TestCompute(t *testing.T) {
 			want: []Row{{Minute: at(0), Key: keyA, Seconds: 20}},
 		},
 		{
-			name: "empty project rolls up as Unknown",
+			name: "empty project and operating system roll up as Unknown",
 			hbs:  []Heartbeat{hb(0, keyA), hb(10*s, Key{Language: "Go"})},
-			want: []Row{{Minute: at(0), Key: Key{Project: UnknownProject, Language: "Go"}, Seconds: 10}},
+			want: []Row{{Minute: at(0), Key: Key{Project: UnknownProject, Language: "Go", OperatingSystem: UnknownOperatingSystem}, Seconds: 10}},
+		},
+		{
+			name: "rows are split by operating system",
+			hbs:  []Heartbeat{hb(0, keyLinux), hb(20*s, keyMac), hb(40*s, keyLinux), hb(45*s, keyA)},
+			want: []Row{
+				{Minute: at(0), Key: keyA, Seconds: 5},
+				{Minute: at(0), Key: keyLinux, Seconds: 20},
+				{Minute: at(0), Key: keyMac, Seconds: 20},
+			},
 		},
 		{
 			name: "groups in one minute share it and sum to the wall clock",
@@ -83,6 +97,70 @@ func TestCompute(t *testing.T) {
 			// keyB: 20.5 + 19 = 39.5, keyA: 20.5; total 60. Equal remainders go
 			// to the first key in sort order.
 			want: []Row{{Minute: at(0), Key: keyA, Seconds: 21}, {Minute: at(0), Key: keyB, Seconds: 39}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Compute(tt.hbs, everything)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("Compute() =\n%v\nwant\n%v", got, tt.want)
+			}
+			assertCap(t, got)
+		})
+	}
+}
+
+func TestComputeMarksImportedMinutes(t *testing.T) {
+	s, m := time.Second, time.Minute
+	tests := []struct {
+		name string
+		hbs  []Heartbeat
+		want []Row
+	}{
+		{
+			name: "only imported heartbeats",
+			hbs:  []Heartbeat{imp(0, keyA), imp(30*s, keyA)},
+			want: []Row{{Minute: at(0), Key: keyA, Seconds: 30, Imported: true}},
+		},
+		{
+			name: "a received heartbeat reaching into the minute makes all of it Logbook's",
+			hbs:  []Heartbeat{imp(0, keyA), imp(20*s, keyA), hb(40*s, keyB)},
+			want: []Row{{Minute: at(0), Key: keyA, Seconds: 20}, {Minute: at(0), Key: keyB, Seconds: 20}},
+		},
+		{
+			// The received heartbeat at 1:30 reaches back to 0:50 (minutes 0
+			// and 1); the imported one at 3:30 reaches back 2 minutes, to 1:30.
+			name: "only the minutes a received heartbeat reaches into are Logbook's",
+			hbs:  []Heartbeat{imp(50*s, keyA), hb(90*s, keyA), imp(210*s, keyA)},
+			want: []Row{
+				{Minute: at(0), Key: keyA, Seconds: 10},
+				{Minute: at(m), Key: keyA, Seconds: 60},
+				{Minute: at(2 * m), Key: keyA, Seconds: 60, Imported: true},
+				{Minute: at(3 * m), Key: keyA, Seconds: 30, Imported: true},
+			},
+		},
+		{
+			// A heartbeat reaches back, never forward: the received heartbeat
+			// at 0:00 is the first, so it reaches nothing.
+			name: "imported time after a received heartbeat stays imported",
+			hbs:  []Heartbeat{hb(0, keyA), imp(90*s, keyA)},
+			want: []Row{
+				{Minute: at(0), Key: keyA, Seconds: 60, Imported: true},
+				{Minute: at(m), Key: keyA, Seconds: 30, Imported: true},
+			},
+		},
+		{
+			// The Hackatime copy of a heartbeat Logbook received sits at the
+			// same instant. Whichever copy comes first in the timeline is
+			// credited; the minutes are Logbook's either way.
+			name: "an imported copy credited before the received one",
+			hbs:  []Heartbeat{hb(0, keyA), imp(90*s, keyA), hb(90*s, keyB)},
+			want: []Row{{Minute: at(0), Key: keyA, Seconds: 60}, {Minute: at(m), Key: keyA, Seconds: 30}},
+		},
+		{
+			name: "an imported copy after the received one",
+			hbs:  []Heartbeat{hb(0, keyA), hb(90*s, keyB), imp(90*s, keyA)},
+			want: []Row{{Minute: at(0), Key: keyB, Seconds: 60}, {Minute: at(m), Key: keyB, Seconds: 30}},
 		},
 	}
 	for _, tt := range tests {
@@ -293,17 +371,22 @@ func readable(hbs []Heartbeat, windows []Range) []Heartbeat {
 }
 
 func randomHeartbeats(rng *rand.Rand, n int) []Heartbeat {
-	keys := []Key{keyA, keyB, {Project: "", Language: "Python", Editor: "vim", Category: "coding"}}
+	keys := []Key{keyA, keyB, keyMac, {Project: "", Language: "Python", Editor: "vim", Category: "coding"}}
 	out := make([]Heartbeat, n)
 	cur := t0
 	for i := range out {
-		// Mostly short gaps, sometimes a break longer than the timeout.
+		// Mostly short gaps, sometimes a break longer than the timeout, and
+		// sometimes a second heartbeat at the same instant (a Hackatime copy
+		// of a heartbeat Logbook received). About a third are imported.
 		gap := time.Duration(rng.IntN(90_000)) * time.Millisecond
-		if rng.IntN(10) == 0 {
+		switch rng.IntN(10) {
+		case 0:
 			gap = time.Duration(rng.IntN(600)) * time.Second
+		case 1:
+			gap = 0
 		}
 		cur = cur.Add(gap)
-		out[i] = Heartbeat{Time: cur, Key: keys[rng.IntN(len(keys))]}
+		out[i] = Heartbeat{Time: cur, Key: keys[rng.IntN(len(keys))], Imported: rng.IntN(3) == 0}
 	}
 	return out
 }

@@ -1,12 +1,13 @@
 # Submitting hours and checking a submission
 
-The agent's side of ADR 0020: `logbook submit` uploads one device's evidence for a project's minutes, and `logbook verify` checks a whole submission offline. The server's side, the wire types and the review packet are in [docs/api/submissions.md](../api/submissions.md).
+The agent's side of ADR 0020: `logbook submit` uploads one device's evidence for a project's minutes, and `logbook verify` checks a whole submission offline. The website can start the same submission through the running agent ([below](#from-the-website)). The server's side, the wire types and the review packet are in [docs/api/submissions.md](../api/submissions.md).
 
 | Package | Owns |
 |---|---|
-| `internal/agent/submit` | Which of this device's minutes a part lists and why the others can't be backed, the summary shown before uploading, the confirmation, refusing ranges that can't be submitted yet |
+| `internal/agent/submit` | Which of this device's minutes a part lists and why the others can't be backed, the summary shown before uploading, the confirmation, refusing ranges that can't be submitted yet. `Build` makes the part and its summary in memory; `Run` adds the confirmation and the upload |
+| `internal/agent/websubmit` | Submissions the website starts: redeeming the page's grant, the previews (only a digest of each body) and uploading exactly what was previewed |
 | `internal/agent/audit` | `logbook verify`: reading a bundle and the step-by-step report. Imports only `pkg/` (a test enforces it) |
-| `internal/agent/serverapi` | `Plan`, `Submit`, `AddPart`: the calls, gzip, timeouts and error mapping |
+| `internal/agent/serverapi` | `Plan`, `Submit`, `AddPart`, `RedeemGrant`: the calls, gzip, timeouts and error mapping |
 | `internal/agent/crediting` | `BuildProofs` (see [crediting.md](crediting.md#proofs)) |
 | `pkg/submission` | The wire types, the verifier, the cap and `CheckBundle` |
 
@@ -61,6 +62,23 @@ A part's answer may be `200`, `201`, `202` or `204`, with the same body as `POST
 
 The plan call has 3 minutes (`serverapi.PlanTimeout`) and reads at most 256 MiB; uploads have 20 minutes (`UploadTimeout`). The command's HTTP client is the daemon's (proxy from the environment, no redirects for POST) with those limits, and waits up to 5 minutes for the server's first byte after the body is sent, since the server checks a large body's shape before answering.
 
+## From the website
+
+The project page's "Submit these hours" panel can run the same submission through the running agent, without a terminal (ADR 0009, "Browser submissions"; [docs/web.md](../web.md#submissions)). It needs:
+
+- agent v0.3.0 or later (`logbook status` shows `Version: v0.3.0 (can submit hours from the Logbook website)`, or says why it can't), on the default local address `127.0.0.1:47231`;
+- the agent signed in to the server whose website it is: the agent takes requests only from the web origin paired with its server URL (`config.WebOrigin`: the API host without its `api.` label);
+- a browser that can reach the agent from an https page. Chrome, Edge and Firefox can, after asking the user for "local network access". Safari can't (it treats `http://127.0.0.1` as mixed content).
+
+The page always shows the `logbook submit` command too. When the browser can't use the agent, the page says why next to the command: the agent can't take submissions from this website (older than v0.3.0, not signed in, or paired with another server; `logbook status` shows which from v0.3.0), it isn't running, the browser blocked local network access, or this is Safari.
+
+1. **Is the agent there?** The page reads `GET /local/v1/status`. From the website it gets only `version` and `capabilities`, and it offers "Preview submission" only when `capabilities` lists `browser_submit`. A v0.2.0 agent refuses the website's origin outright; the page tells that apart from no agent at all, because a `no-cors` request still gets an (opaque) answer from it. The page reads the status by itself only when the browser already allows local network access, so it never makes the browser ask unprompted.
+2. **Preview.** The page asks the server for a grant for `preview` and this exact project, range and program ([submission-grants.md](../api/submission-grants.md)), then posts the request to `POST /local/v1/submissions/preview` with the grant in `X-Logbook-Grant`. The agent (`websubmit`) first redeems the grant with its own API key. A grant of another account, for another step or request, already used or expired, is refused (`403`) before anything else happens. Then the agent runs steps 1 to 4 above in memory (`submit.Build`): nothing is uploaded, and nothing is written to disk. It keeps only the SHA-256 of the exact request body, under a random preview id, for 15 minutes (8 previews at most), and returns the id and the summary of step 4. The page shows that summary.
+3. **Confirm.** The user's click on "Confirm and submit", under that summary, is the consent step 5 asks for in a terminal. The page gets a new grant for `confirm` and posts the same request with the preview id to `POST /local/v1/submissions/confirm`. The agent redeems the grant, takes the preview (it is used up whatever happens next, and one made for another request is refused), builds the part again and uploads it only when the body is byte for byte the one previewed. Otherwise it answers `409` and the user previews again. The upload is step 6, and it isn't stopped if the page closes.
+4. **Answer.** `{"id", "status", "review_url", "add_command"}`. The review link is a credential: the page puts it behind a Copy link button and never prints it, and points to Submissions. `add_command` is there when other devices have minutes in the range.
+
+One preview or confirm runs at a time. Answers: `401` without a grant; `403` when the server refused the grant or the API key; `409` when the agent can't take it now (another one running, not signed in, the device not registered or revoked, a preview that expired, was used or changed); `422` with submit's reason for anything else (a range not sealed yet, nothing to submit, the server's answers above). The routes and their origin checks are in [core.md](core.md#loopback-api).
+
 ## `logbook verify`
 
 ```
@@ -72,6 +90,8 @@ Reads the verification bundle the admin API exports (gzip or plain JSON, told ap
 - per device: its signatures and chain (`submission.VerifyPart` with an empty part when the device uploaded none), then its part's proofs and replays (`VerifyPart`);
 - the cap (`submission.CheckCap`);
 - the whole bundle (`submission.CheckBundle`), whose answer decides.
+
+Each minute is replayed with the rules version that computed it, so `logbook verify` needs a release that knows every version in the bundle: rules v1 since v0.2.0, rules v2 since v0.3.0. Fraud Squad members and reviewers checking bundles that hold minutes of agent v0.3.0 or later need `logbook` v0.3.0 or later. An older release fails such a bundle at the replay: v0.2.0 prints `proofs and replays FAIL` with `unknown rules version: "v2"`, and from v0.3.0 the failure says which rules version this build can't replay and to check the bundle with a release that knows it. Either way the CLI is too old; it isn't a sign that the bundle was tampered with.
 
 The bundle carries the devices' public keys, and every signature is checked against them, so a bundle re-signed with substituted keys would check out too. The report therefore prints each device's key fingerprint (`evidence.KeyFingerprint`: the first 16 hex characters of the key's SHA-256, the same value as `key_fingerprint` in the device list), which the auditor compares with the `Key:` line of `logbook status` on that device. Each `--key` (repeatable, before or after the file) is such a fingerprint from outside the bundle: when any is given, every device's key must be one of them, or that device fails. Without `--key` the result says the keys weren't checked.
 

@@ -56,16 +56,21 @@ type fxBlock struct {
 // computed on 2026-11-20 and what the server froze for project app.
 //
 // The person works in app from 23:20 (the day before) to 00:50, with a
-// heartbeat each minute and activity every 15 s. 00:05 to 00:07 also have
-// a heartbeat in lib (another project, so those minutes split 30/30). At
-// 00:24 they prompt Claude Code and walk away from 00:25 to 00:38 while
-// it works (agent minutes), and commit at 00:20. An activity sample of
+// heartbeat each minute (a write every third) and activity every 15 s.
+// 00:05 to 00:07 also have a heartbeat in lib (another project, so those
+// minutes split 30/30). At 00:24 they prompt Claude Code and walk away from
+// 00:25 to 00:38 while it works (agent minutes), and commit at 00:20. No
+// activity is recorded while they're away or after 00:50, as if the sensor
+// stalled, so rules v2 takes 00:25, 00:26 and 00:50 as present from the
+// writes at 00:24 and 00:48 (low_signal). An activity sample of
 // 00:10 is logged late, at 00:45, so it is in the second block. Block A
 // (day 2026-11-19) holds every row logged before 00:30; block B (day
 // 2026-11-20) opens with a repo snapshot and holds the rest.
 //
 // Minute m is computed at T = m rounded down to 10 minutes + 40 minutes,
-// with H the last row logged before T, so each key covers 10 minutes.
+// with H the last row logged before T, so each key covers 10 minutes. The
+// agent runs the current rules (struggle.RulesVersion) unless built with
+// buildFixture.
 type fixture struct {
 	priv   ed25519.PrivateKey
 	dev    Device
@@ -77,6 +82,14 @@ type fixture struct {
 }
 
 func newFixture(t testing.TB) *fixture {
+	return buildFixture(t, struggle.RulesVersion, false)
+}
+
+// buildFixture builds the fixture as an agent running rules computes and
+// signs it: rules v1 is what released v0.2.0 agents run. inputDuringAgent
+// adds one input at 00:26, while the person watches the agent, so rules v2
+// counts one with-AI minute.
+func buildFixture(t testing.TB, rules string, inputDuringAgent bool) *fixture {
 	t.Helper()
 	var evs []logged
 	add := func(when time.Time, row func(seq int64) evidence.Row) { evs = append(evs, logged{at: when, row: row}) }
@@ -92,6 +105,12 @@ func newFixture(t testing.TB) *fixture {
 	away := func(t time.Time) bool { return !t.Before(at(0, 25)) && t.Before(at(0, 38)) }
 	for s := at(-1, 20); s.Before(at(0, 50)); s = s.Add(15 * time.Second) {
 		if away(s) {
+			if inputDuringAgent && s.Equal(at(0, 26)) {
+				// Keep one counted with-AI minute in the packet fixture.
+				add(s, func(seq int64) evidence.Row {
+					return evidence.ActivityRow(seq, wire.ActivitySample{Time: s, IdleSeconds: 1, FocusApp: "Code", FocusKind: "editor"})
+				})
+			}
 			continue
 		}
 		add(s, func(seq int64) evidence.Row {
@@ -162,7 +181,7 @@ func newFixture(t testing.TB) *fixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := evidence.Day{DeviceID: devA, Day: b.day, PrevChainHash: prev, ContentHash: blk.ContentHash, RulesVersion: struggle.RulesVersion,
+		d := evidence.Day{DeviceID: devA, Day: b.day, PrevChainHash: prev, ContentHash: blk.ContentHash, RulesVersion: rules,
 			SeqFrom: b.from, SeqTo: b.to, Buckets: blk.Buckets, TimeFrom: blk.TimeFrom, TimeTo: blk.TimeTo}
 		chain, sig, err := evidence.Sign(f.priv, d)
 		if err != nil {
@@ -170,7 +189,7 @@ func newFixture(t testing.TB) *fixture {
 		}
 		fb := fxBlock{list: list, byKey: map[uint64][]evidence.Row{}, rec: EvidenceRecord{
 			Day: b.day, PrevChainHash: prev, ContentHash: blk.ContentHash, ChainHash: chain, Signature: sig,
-			RulesVersion: struggle.RulesVersion, EventCounts: blk.Counts, SeqFrom: b.from, SeqTo: b.to, Buckets: blk.Buckets,
+			RulesVersion: rules, EventCounts: blk.Counts, SeqFrom: b.from, SeqTo: b.to, Buckets: blk.Buckets,
 			TimeFrom: blk.TimeFrom, TimeTo: blk.TimeTo,
 		}}
 		for _, r := range rows {
@@ -194,7 +213,7 @@ func newFixture(t testing.TB) *fixture {
 				H = seq
 			}
 		}
-		res, err := replay.Run(f.rows, replay.Key{T: T, H: H}, struggle.RulesVersion, nil)
+		res, err := replay.Run(f.rows, replay.Key{T: T, H: H}, rules, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +222,7 @@ func newFixture(t testing.TB) *fixture {
 				continue
 			}
 			row := Minute{DeviceID: devA, Minute: m, Project: r.Project, Label: string(r.Label), Credited: r.Credited,
-				Cuts: sortedCopy(r.Cuts), Flags: sortedCopy(r.Flags), RulesVersion: struggle.RulesVersion,
+				Cuts: sortedCopy(r.Cuts), Flags: sortedCopy(r.Flags), RulesVersion: rules,
 				ComputedAt: ptr(T), Snapshot: ptr(H)}
 			if r.Project == "app" {
 				f.frozen = append(f.frozen, row)

@@ -25,6 +25,7 @@ import (
 type serverRow struct {
 	Minute         time.Time
 	Project, Label string
+	AIHarness      string
 	Credited       int
 	Cuts, Flags    []string
 	ComputedAt     *time.Time
@@ -36,7 +37,7 @@ type serverRow struct {
 func (r *rig) serverMinutes(from, to time.Time) []serverRow {
 	r.t.Helper()
 	rows, err := r.st.Pool.Query(context.Background(),
-		`SELECT minute, project, label, credited, cuts, flags, computed_at, snapshot FROM credited_minutes
+		`SELECT minute, project, label, ai_harness, credited, cuts, flags, computed_at, snapshot FROM credited_minutes
 		 WHERE device_id = $1 AND minute >= $2 AND minute < $3 ORDER BY minute, project`, r.device, from, to)
 	if err != nil {
 		r.t.Fatal(err)
@@ -45,7 +46,7 @@ func (r *rig) serverMinutes(from, to time.Time) []serverRow {
 	var out []serverRow
 	for rows.Next() {
 		var s serverRow
-		if err := rows.Scan(&s.Minute, &s.Project, &s.Label, &s.Credited, &s.Cuts, &s.Flags, &s.ComputedAt, &s.Snapshot); err != nil {
+		if err := rows.Scan(&s.Minute, &s.Project, &s.Label, &s.AIHarness, &s.Credited, &s.Cuts, &s.Flags, &s.ComputedAt, &s.Snapshot); err != nil {
 			r.t.Fatal(err)
 		}
 		s.Minute = s.Minute.UTC()
@@ -68,11 +69,15 @@ func (r *rig) serverContentHash(day string) string {
 	return h
 }
 
-// rowText is a row as the server stores it, key included.
-func rowText(at time.Time, project, label string, credited int, cuts, flags []string, key string) string {
+// rowText is a row as the server stores it, key and the agent minute's
+// harness included.
+func rowText(at time.Time, project, label, harness string, credited int, cuts, flags []string, key string) string {
 	c, f := slices.Clone(cuts), slices.Clone(flags)
 	slices.Sort(c)
 	slices.Sort(f)
+	if harness != "" {
+		label += "/" + harness
+	}
 	return fmt.Sprintf("%s %q %s %d %v %v @%s", at.UTC().Format("01-02 15:04"), project, label, credited, c, f, key)
 }
 
@@ -81,7 +86,7 @@ func localText(c localdb.CreditedMinute) string {
 	if !c.Key.IsZero() {
 		key = fmt.Sprintf("%s/%d", c.Key.T.UTC().Format(time.RFC3339), c.Key.H)
 	}
-	return rowText(c.Minute, c.Project, c.Label, c.Credited, c.Cuts, c.Flags, key)
+	return rowText(c.Minute, c.Project, c.Label, c.AIHarness, c.Credited, c.Cuts, c.Flags, key)
 }
 
 func (s serverRow) text() string {
@@ -89,7 +94,7 @@ func (s serverRow) text() string {
 	if s.ComputedAt != nil && s.Snapshot != nil {
 		key = fmt.Sprintf("%s/%d", s.ComputedAt.UTC().Format(time.RFC3339), *s.Snapshot)
 	}
-	return rowText(s.Minute, s.Project, s.Label, s.Credited, s.Cuts, s.Flags, key)
+	return rowText(s.Minute, s.Project, s.Label, s.AIHarness, s.Credited, s.Cuts, s.Flags, key)
 }
 
 // creditText is what a re-run is compared on: project, label, credit, cuts.
@@ -188,7 +193,8 @@ type checked struct {
 // check verifies the end state ADR 0017 promises:
 //
 //   - every stored minute is final and acknowledged, and the server holds
-//     exactly the agent's rows, keys included, and no others;
+//     exactly the agent's rows, keys and agent minutes' harnesses included,
+//     and no others;
 //   - each minute's rows share one key, and a replay at that key
 //     (crediting.ReplayMinute) reproduces their label, project, credit and
 //     cuts, both from the local log (unless the test pruned it) and from a

@@ -7,15 +7,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/apneduniya/logbook/internal/server/oauth"
 )
 
 func TestCreateApp(t *testing.T) {
 	e := newEnv(t)
 	owner := e.user("owner")
-	app := e.createApp(owner, "stardance")
+	app := e.createAppWith(owner, map[string]any{
+		"name": "App stardance", "slug": "stardance", "redirect_uris": []string{callback, devCallback},
+		"homepage_url": "https://program.test",
+	})
 	if app.ClientID != app.ID || !strings.HasPrefix(app.ClientSecret, "lbs_") || !app.Confidential ||
-		app.Role != "owner" || app.Public || len(app.RedirectURIs) != 2 {
+		app.Role != "owner" || app.Public || app.VerificationStatus != "unverified" || len(app.RedirectURIs) != 2 {
 		t.Fatalf("app = %+v", app)
 	}
 	if n := e.count("SELECT count(*) FROM oauth_apps WHERE secret_hash = $1", []byte(app.ClientSecret)); n != 0 {
@@ -255,7 +260,7 @@ func TestMembers(t *testing.T) {
 		t.Fatalf("removed reviewer reads members = %d", rec.Code)
 	}
 	got := actions(t, e.st, owner)
-	if strings.Join(got, ",") != "app.create,app.member_add,app.member_remove" {
+	if strings.Join(got, ",") != "app.create,oauth_app.verification_request,app.member_add,app.member_remove" {
 		t.Fatalf("audit = %v", got)
 	}
 }
@@ -263,8 +268,11 @@ func TestMembers(t *testing.T) {
 func TestDeletedAppStops(t *testing.T) {
 	e := newEnv(t)
 	owner, alice := e.user("owner"), e.user("alice")
-	app := e.createApp(owner, "stardance")
-	e.do(http.MethodPatch, "/api/v1/me/apps/"+app.ID, owner, `{"public":true}`)
+	app := e.createVerifiedAppWith(owner, map[string]any{
+		"name": "App stardance", "slug": "stardance", "redirect_uris": []string{callback, devCallback},
+		"homepage_url": "https://program.test", "public": true,
+		"scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
+	})
 	tok := e.mustExchange(app, e.codeFor(alice, authParams(app, "profile read")), "")
 	pendingCode := e.codeFor(alice, authParams(app, "profile"))
 	bob := e.user("bob")
@@ -306,9 +314,9 @@ func TestDeletedAppStops(t *testing.T) {
 func TestPrograms(t *testing.T) {
 	e := newEnv(t)
 	owner := e.user("owner")
-	e.createAppWith(owner, map[string]any{"name": "Zeta", "slug": "zeta", "redirect_uris": []string{callback}, "public": true,
+	e.createVerifiedAppWith(owner, map[string]any{"name": "Zeta", "slug": "zeta", "redirect_uris": []string{callback}, "public": true,
 		"homepage_url": "https://zeta.test"})
-	e.createAppWith(owner, map[string]any{"name": "alpha", "slug": "alpha", "redirect_uris": []string{callback}, "public": true})
+	e.createVerifiedAppWith(owner, map[string]any{"name": "alpha", "slug": "alpha", "redirect_uris": []string{callback}, "public": true})
 	e.createApp(owner, "private")
 	rec := e.do(http.MethodGet, "/api/v1/programs", [16]byte{}, "")
 	if rec.Code != http.StatusOK {
@@ -364,4 +372,136 @@ func TestConcurrentUpdatesKeepEachOther(t *testing.T) {
 	if got.Name != "Stardance" || len(got.RedirectURIs) != 1 || got.RedirectURIs[0] != "https://new.test/cb" {
 		t.Fatalf("app = %+v; want both edits", got)
 	}
+}
+
+// Turning submissions on or off changes nothing a maker admin verified, so
+// the app keeps its verification and its users' tokens. Changing its name,
+// redirect URIs or homepage sends it back for verification and ends every
+// token (oauth-d3).
+func TestOnlyVerifiedFieldsResetVerification(t *testing.T) {
+	e := newEnv(t)
+	owner, alice := e.user("owner"), e.user("alice")
+	app := e.createApp(owner, "stardance")
+	tok := e.mustExchange(app, e.codeFor(alice, authParams(app, "profile read")), "")
+	patch := func(body string) appJSON {
+		t.Helper()
+		rec := e.do(http.MethodPatch, "/api/v1/me/apps/"+app.ID, owner, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("patch %s = %d %s", body, rec.Code, rec.Body)
+		}
+		return decode[appJSON](t, rec)
+	}
+
+	for _, public := range []string{`{"public": true}`, `{"public": false}`} {
+		if got := patch(public); got.VerificationStatus != "verified" {
+			t.Fatalf("after %s the app is %s, want verified", public, got.VerificationStatus)
+		}
+		if rec := e.probe("/probe/read", tok.AccessToken); rec.Code != http.StatusOK {
+			t.Fatalf("token after %s = %d, want 200", public, rec.Code)
+		}
+	}
+	for _, change := range []string{`{"name": "Stardance 2"}`, `{"homepage_url": "https://other.test"}`, `{"redirect_uris": ["https://program.test/callback"]}`} {
+		e.mustExchange(app, e.codeFor(alice, authParams(app, "profile")), "")
+		if got := patch(change); got.VerificationStatus != "unverified" {
+			t.Fatalf("after %s the app is %s, want unverified", change, got.VerificationStatus)
+		}
+		if n := e.count(`SELECT count(*) FROM oauth_tokens WHERE app_id = $1 AND revoked_at IS NULL`, app.ID); n != 0 {
+			t.Fatalf("after %s %d tokens are live, want 0", change, n)
+		}
+		e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID)
+	}
+}
+
+// An app registered with read can be granted only profile until a maker
+// admin verifies it (docs-decision-app-verification).
+func TestUnverifiedAppsGetOnlyProfile(t *testing.T) {
+	e := newEnv(t)
+	owner, alice := e.user("owner"), e.user("alice")
+	app := e.createAppWith(owner, map[string]any{
+		"name": "App stardance", "slug": "stardance", "redirect_uris": []string{callback},
+		"scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
+	})
+	if app.VerificationStatus != "unverified" {
+		t.Fatalf("new app is %s, want unverified", app.VerificationStatus)
+	}
+	for _, status := range []string{"unverified", "pending"} {
+		e.exec(`UPDATE oauth_apps SET verification_status = $2 WHERE id = $1`, app.ID, status)
+		if loc := e.authorize(alice, authParams(app, "profile read")); loc.Query().Get("error") != "invalid_scope" {
+			t.Fatalf("%s app: authorize for read went to %s, want invalid_scope", status, loc)
+		}
+		e.mustExchange(app, e.codeFor(alice, authParams(app, "profile")), "")
+	}
+	e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID)
+	tok := e.mustExchange(app, e.codeFor(alice, authParams(app, "profile read")), "")
+	if tok.Scope != "profile read" {
+		t.Fatalf("verified app's token scope = %q", tok.Scope)
+	}
+}
+
+// A rejected app gets no user tokens, not even profile, until a maker admin
+// verifies it: editing it or asking for verification again doesn't lift
+// the rejection, and its owner keeps seeing why. Its client stays valid, so
+// the program hears unauthorized_client at its redirect URI (r2-oauth-2).
+func TestRejectedAppsGetNoUserTokens(t *testing.T) {
+	p := newPanel(t)
+	owner := p.user("fiona")
+	a := p.createAppWith(owner, map[string]any{
+		"name": "Stardance", "slug": "stardance", "redirect_uris": []string{callback},
+		"scopes": []string{oauth.ScopeProfile, oauth.ScopeRead},
+	})
+	id := uuid.MustParse(a.ID)
+	tok := p.mustExchange(a, p.codeFor(p.alice, authParams(a, "profile")), "")
+	request := func() {
+		t.Helper()
+		p.expect(http.MethodPost, "/api/v1/me/apps/"+a.ID+"/verification-request", owner, "", http.StatusAccepted)
+	}
+	decide := func(status, note string) {
+		t.Helper()
+		p.expect(http.MethodPost, "/api/v1/review/oauth-apps/"+a.ID+"/decision", p.panelist,
+			mustJSON(map[string]string{"status": status, "note": note, "version": p.version(id)}), http.StatusOK)
+	}
+	refused := func(when string) {
+		t.Helper()
+		loc := p.authorize(p.alice, authParams(a, "profile"))
+		if loc.Query().Get("error") != "unauthorized_client" || loc.Query().Get("state") != "xyz" {
+			t.Fatalf("%s: authorize went to %s, want unauthorized_client", when, loc)
+		}
+	}
+	note := func(when string) {
+		t.Helper()
+		got := decode[map[string]any](t, p.do(http.MethodGet, "/api/v1/me/apps/"+a.ID, owner, ""))
+		if got["verification_note"] != "Impersonates Stardance" || got["rejected_at"] == nil {
+			t.Fatalf("%s: the owner sees %v", when, got)
+		}
+	}
+
+	request()
+	decide("rejected", "Impersonates Stardance")
+	if rec := p.probe("/probe/profile", tok.AccessToken); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("a token from before the rejection = %d", rec.Code)
+	}
+	refused("rejected")
+	note("rejected")
+
+	p.expect(http.MethodPatch, "/api/v1/me/apps/"+a.ID, owner, `{"name": "Stardance Club"}`, http.StatusOK)
+	refused("edited")
+	note("edited")
+
+	request()
+	refused("asked again")
+	note("asked again")
+	pending := decode[map[string][]oauth.AppReview](t, p.expect(http.MethodGet, "/api/v1/review/oauth-apps", p.panelist, "", http.StatusOK))["apps"]
+	if len(pending) != 1 || pending[0].RejectedAt == nil || pending[0].VerificationNote != "Impersonates Stardance" {
+		t.Fatalf("the queue shows %+v, want the earlier rejection", pending)
+	}
+
+	// Verified, it can ask for access again.
+	decide("verified", "")
+	if tok := p.mustExchange(a, p.codeFor(p.alice, authParams(a, "profile read")), ""); tok.Scope != "profile read" {
+		t.Fatalf("token after verification = %+v", tok)
+	}
+
+	// A revoked verification is a rejection too.
+	p.expect(http.MethodPost, "/api/v1/review/oauth-apps/"+a.ID+"/revoke-verification", p.panelist, `{"note": "Impersonates Stardance"}`, http.StatusOK)
+	refused("verification revoked")
 }

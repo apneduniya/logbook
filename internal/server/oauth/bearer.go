@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/apneduniya/logbook/internal/server/httpapi"
 	"github.com/apneduniya/logbook/internal/server/store"
@@ -13,7 +16,8 @@ import (
 )
 
 // ErrInvalidToken means a bearer token is missing, malformed, unknown,
-// expired, revoked, or belongs to a deleted app.
+// expired, revoked, or belongs to a deleted app; a user's token whose user is
+// banned; or a client-credentials token whose app isn't verified now.
 var ErrInvalidToken = errors.New("invalid access token")
 
 // Authenticated is what an access token resolves to.
@@ -26,7 +30,9 @@ type Authenticated struct {
 
 // AuthenticateBearer resolves a raw access token. Only OAuth access tokens
 // are accepted: user API keys, refresh tokens and client secrets are all
-// ErrInvalidToken.
+// ErrInvalidToken. The app's verification is checked again on every call
+// for a client-credentials token, so one that outlived a revocation of the
+// app's verification, by however it came to be issued, doesn't work.
 func (s *Service) AuthenticateBearer(ctx context.Context, raw string) (Authenticated, error) {
 	if !wellFormed(raw, accessPrefix) {
 		return Authenticated{}, ErrInvalidToken
@@ -47,6 +53,40 @@ func (s *Service) AuthenticateBearer(ctx context.Context, raw string) (Authentic
 		}
 	}
 	return out, nil
+}
+
+// AuthenticateFraudReview authenticates an OAuth user token for the read-only
+// Fraud Squad API. It rechecks app approval and the user's Slack-ID membership
+// on every request, so removing a member takes effect immediately.
+func (s *Service) AuthenticateFraudReview(ctx context.Context, raw string) (userID, appID, tokenID uuid.UUID, err error) {
+	a, err := s.AuthenticateBearer(ctx, raw)
+	if err != nil {
+		if errors.Is(err, ErrInvalidToken) {
+			return uuid.Nil, uuid.Nil, uuid.Nil, httpapi.Errorf(http.StatusUnauthorized, err, "invalid access token")
+		}
+		return uuid.Nil, uuid.Nil, uuid.Nil, err
+	}
+	if a.User == nil || !a.Token.HasScope(ScopeFraudReview) {
+		return uuid.Nil, uuid.Nil, uuid.Nil, httpapi.Errorf(http.StatusForbidden, nil, "access token lacks the fraud_review scope")
+	}
+	app, err := s.st.OAuthAppByID(ctx, a.Token.AppID)
+	if store.IsNotFound(err) {
+		return uuid.Nil, uuid.Nil, uuid.Nil, httpapi.Errorf(http.StatusUnauthorized, ErrInvalidToken, "invalid access token")
+	}
+	if err != nil {
+		return uuid.Nil, uuid.Nil, uuid.Nil, fmt.Errorf("checking Fraud Squad app approval: %w", err)
+	}
+	if app.VerificationStatus != "verified" || !slices.Contains(app.Scopes, ScopeFraudReview) {
+		return uuid.Nil, uuid.Nil, uuid.Nil, httpapi.Errorf(http.StatusForbidden, nil, "this app is not approved for Fraud Squad access")
+	}
+	allowed, err := s.st.FraudMemberAllowed(ctx, db.FraudMemberAllowedParams{AppID: app.ID, UserID: a.User.ID})
+	if err != nil {
+		return uuid.Nil, uuid.Nil, uuid.Nil, fmt.Errorf("checking Fraud Squad membership: %w", err)
+	}
+	if !allowed {
+		return uuid.Nil, uuid.Nil, uuid.Nil, httpapi.Errorf(http.StatusForbidden, ErrNotFraudMember, "your Slack ID is not approved for this app's Fraud Squad access")
+	}
+	return a.User.ID, app.ID, a.Token.ID, nil
 }
 
 // bearerFromRequest returns the token in "Authorization: Bearer <token>",

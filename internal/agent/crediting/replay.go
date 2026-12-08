@@ -72,7 +72,7 @@ func ReplayMinute(ctx context.Context, log LogReader, m time.Time, key localdb.K
 		return nil, err
 	}
 	var out []localdb.CreditedMinute
-	for _, row := range minuteRows(s, compute(in)) {
+	for _, row := range minuteRows(s, compute(in), in) {
 		if row.Minute.Equal(m.UTC()) {
 			out = append(out, row)
 		}

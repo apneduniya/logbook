@@ -34,14 +34,17 @@ func (r *rig) reading(from, to time.Time) {
 // The same long prompt at -4, -2 and 0 with the person watching in the
 // terminal; the agent stops at +1:50. While it is down the turn goes on and
 // Claude Code's hooks spool its tool calls (+8, +16). The agent starts again
-// at +47. The spooled calls belong to the third prompt's turn, so its
-// minutes from 0 on are the third repeat of a prompt (a loop cut).
+// at +47. The spooled calls belong to the third prompt's turn: its minutes
+// with the person's input (0 and +1) are the third repeat of a prompt (a
+// loop cut), and the later ones are agent time.
 //
-// The catch-up run at +48 runs before the startup drain and computes +2 at
-// 60 s; it must not upload it, or the server would freeze that value before
-// the drained events could correct it. No minute becomes final before the
-// drain has finished and the agent has been up for the settle period, so
-// the drained calls count, and agent, server and replays agree.
+// The catch-up run at +47 happens before the startup drain. Without the
+// calls the turn seems to end at its prompt, so it computes +1 at 60 s and
+// +2 as idle; it must not upload them, or the server would freeze those
+// values before the drained calls could correct them. No minute becomes
+// final before the drain has finished and the agent has been up for the
+// settle period, so the drained calls count (+1 is cut to 0 s, +2 is agent
+// time), and agent, server and replays agree.
 func TestSpoolDrainedAfterRestartCountsBeforeFinality(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, m(-30).Add(5*time.Second), withSettle(15*time.Minute))
@@ -70,18 +73,24 @@ func TestSpoolDrainedAfterRestartCountsBeforeFinality(t *testing.T) {
 	r.restart(func(o *crediting.Options) { o.Drained = drained })
 	r.set(m(47).Add(5 * time.Second))
 	r.run() // the catch-up run before the drain
-	if got := r.storedCredit(m(2)); got != 60 {
-		t.Fatalf("+2 computed %d s before the drain, want 60 (the turn seems to end at its prompt)", got)
-	}
-	if rows, _ := r.serverRows(m(2)); len(rows) != 0 {
-		t.Fatalf("+2 uploaded (%v) before the spool was drained", rows)
+	for at, want := range map[time.Time]string{m(1): `["app" you 60 []]`, m(2): `["app" idle 0 [idle]]`} {
+		if got := creditText(r.mustStored(at)); got != want {
+			t.Fatalf("%s computed %s before the drain, want %s (the turn seems to end at its prompt)", at.Format("15:04"), got, want)
+		}
+		if rows, _ := r.serverRows(at); len(rows) != 0 {
+			t.Fatalf("%s uploaded (%v) before the spool was drained", at.Format("15:04"), rows)
+		}
 	}
 	r.store(ai(m(8), wire.AIToolStart), ai(m(16), wire.AIToolEnd))
 	close(drained)
 	r.runEvery(m(48), m(70), nil)
 
-	if got := r.storedCredit(m(2)); got != 0 {
-		t.Fatalf("+2 stored %d s, want 0: the third repeat's turn ran through it", got)
+	if got := creditText(r.mustStored(m(1))); got != `["app" you 0 [loop]]` {
+		t.Fatalf("+1 stored %s, want 0 s cut as a loop: the third repeat's turn ran through it", got)
+	}
+	rows := r.mustStored(m(2))
+	if creditText(rows) != `["app" agent 0 [agent_alone]]` || rows[0].AIHarness != string(wire.HarnessClaudeCode) {
+		t.Fatalf("+2 stored %+v, want Claude Code's agent time: the drained calls didn't count", rows)
 	}
 	if s := r.status(); s.Minutes.Settling != "" || s.Minutes.Waiting != 0 || s.Minutes.LateIgnored != 0 {
 		t.Fatalf("status = %+v", s.Minutes)

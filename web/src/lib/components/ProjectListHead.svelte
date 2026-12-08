@@ -8,7 +8,7 @@
 </script>
 
 <div class="lbl cols" class:raw={!counting} aria-hidden="true">
-	<span>Project</span><span class="kb">Keyboard</span><span class="r ct">Counted</span><span></span>
+	<span>Project</span><span class="kb">Keyboard</span><span class="r ct">Tracked</span><span></span>
 </div>
 
 <style>

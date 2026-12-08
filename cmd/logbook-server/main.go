@@ -42,6 +42,7 @@ import (
 	"github.com/apneduniya/logbook/internal/server/stats"
 	"github.com/apneduniya/logbook/internal/server/store"
 	"github.com/apneduniya/logbook/internal/server/submissions"
+	"github.com/apneduniya/logbook/internal/server/submitgrant"
 	"github.com/apneduniya/logbook/migrations"
 )
 
@@ -95,12 +96,14 @@ func run() error {
 			BaseURL:      cfg.HCA.BaseURL,
 			ClientID:     cfg.HCA.ClientID,
 			ClientSecret: cfg.HCA.ClientSecret.Reveal(),
+			NoSlackID:    !cfg.HCASlackID,
 		},
-		SecretKey:       key,
-		SessionTTL:      cfg.SessionTTL,
-		InsecureCookies: cfg.DevInsecureCookie,
-		DevLogin:        cfg.DevLogin,
-		TrustProxy:      cfg.TrustProxy,
+		SecretKey:          key,
+		SessionTTL:         cfg.SessionTTL,
+		InsecureCookies:    cfg.DevInsecureCookie,
+		DevLogin:           cfg.DevLogin,
+		TrustProxy:         cfg.TrustProxy,
+		AdminPanelSlackIDs: cfg.AdminPanelSlackIDs,
 	})
 	if err != nil {
 		return fmt.Errorf("building auth: %w", err)
@@ -165,6 +168,11 @@ func run() error {
 	}
 	htSvc := hackatime.NewService(st, box, htClient, jobClient.River(), hackatime.ServiceOptions{Logger: logger})
 
+	// Grants for submissions the web app starts through the user's agent
+	// (ADR 0009); expired ones are deleted every hour.
+	grantSvc := submitgrant.NewService(st, nil)
+	go grantSvc.RunCleanup(ctx, time.Hour)
+
 	// Every route, and the global middleware (CORS for the web origin).
 	handler := router.New(router.Services{
 		Ping:      st.Pool.Ping,
@@ -188,14 +196,16 @@ func run() error {
 			ReviewBaseURL: cfg.WebOrigin(), Enqueuer: jobClient.River(), Members: oauthSvc, Trust: trust,
 			DecodeSlots: decodeSlots, Logger: logger,
 		}),
+		SubmitGrants: grantSvc,
 		// The admin API reads stored submissions through the checker, so a
 		// part it decodes takes one of the same decode slots (ADR 0022).
 		Admin:     admin.NewService(st, checker, nil),
 		AdminKeys: adminKeys,
 	}, router.Options{
-		WebOrigin:  cfg.WebOrigin(),
-		TrustProxy: cfg.TrustProxy,
-		Hackatime:  hackatimeHandlerOptions(cfg),
+		WebOrigin:          cfg.WebOrigin(),
+		TrustProxy:         cfg.TrustProxy,
+		AdminPanelSlackIDs: cfg.AdminPanelSlackIDs,
+		Hackatime:          hackatimeHandlerOptions(cfg),
 	})
 
 	if err := jobClient.Start(ctx); err != nil {

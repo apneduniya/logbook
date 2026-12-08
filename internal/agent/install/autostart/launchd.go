@@ -18,6 +18,9 @@ type Launchd struct {
 	domain    string // gui/<uid>
 	run       Runner
 	sleep     func(time.Duration)
+	// loadedNow is set when Install has just loaded the job, which
+	// RunAtLoad then started with the binary just installed.
+	loadedNow bool
 }
 
 // bootoutWait bounds how long Install waits for launchd to finish removing
@@ -27,6 +30,12 @@ const (
 	bootoutPoll  = 250 * time.Millisecond
 	bootoutPolls = 20 // 5 s
 )
+
+// kickstartTimeout bounds `launchctl kickstart -k`, which returns once the
+// job runs again. The old process first gets time to exit, and launchd
+// starts a job at most once per ThrottleInterval, so restarting one that
+// started less than that ago waits out the rest of it.
+const kickstartTimeout = launchdThrottle*time.Second + 30*time.Second
 
 // NewLaunchd returns a Launchd for the user with home directory home and
 // numeric id uid. The job's stdout and stderr go to dataDir/launchd.log.
@@ -50,6 +59,7 @@ func (l *Launchd) service() string { return l.domain + "/" + Label }
 // alone; a changed one is unloaded first, as bootstrap refuses to load a
 // label twice.
 func (l *Launchd) Install(binPath string) error {
+	l.loadedNow = false
 	want := LaunchdPlist(binPath, l.logPath)
 	have, _, err := atomicfile.ReadOptional(l.plistPath)
 	if err != nil {
@@ -73,12 +83,20 @@ func (l *Launchd) Install(binPath string) error {
 	if err := run(l.run, "launchctl", "bootstrap", l.domain, l.plistPath); err != nil {
 		return fmt.Errorf("loading LaunchAgent: %w", err)
 	}
+	l.loadedNow = true
 	return nil
 }
 
-// Start (re)starts the job so the binary just installed is the one running.
+// Start makes sure the job runs the binary just installed. A job Install
+// has just loaded already does (RunAtLoad), so it is left alone:
+// restarting it at once would only make launchd wait out ThrottleInterval
+// first. A job that was already loaded, with an unchanged plist, is
+// restarted with kickstart -k.
 func (l *Launchd) Start() error {
-	if err := run(l.run, "launchctl", "kickstart", "-k", l.service()); err != nil {
+	if l.loadedNow {
+		return nil
+	}
+	if err := runFor(l.run, kickstartTimeout, "launchctl", "kickstart", "-k", l.service()); err != nil {
 		return fmt.Errorf("starting LaunchAgent: %w", err)
 	}
 	return nil

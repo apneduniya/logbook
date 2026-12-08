@@ -14,6 +14,12 @@ export function duration(
 	return `${h}h ${String(m).padStart(2, '0')}m`;
 }
 
+/** Keep raw heartbeat breakdowns below one minute visible instead of rounding them to 0m. */
+export function breakdownDuration(seconds: number | null | undefined): string {
+	const value = Math.max(0, Math.floor(seconds ?? 0));
+	return value > 0 && value < 60 ? `${value}s` : duration(value);
+}
+
 /** Parse a YYYY-MM-DD local date as a UTC midnight Date, for calendar maths. */
 export function parseDate(date: string): Date {
 	const [y, m, d] = date.split('-').map(Number);
@@ -176,6 +182,10 @@ export function editorName(name: string): string {
 		code: 'VS Code',
 		'visual studio code': 'VS Code',
 		'claude-code': 'Claude Code',
+		codex: 'Codex',
+		'gemini-cli': 'Gemini CLI',
+		opencode: 'OpenCode',
+		copilot: 'Copilot',
 		godot: 'Godot',
 		intellij: 'IntelliJ',
 		neovim: 'Neovim',

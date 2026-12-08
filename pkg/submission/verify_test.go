@@ -10,6 +10,7 @@ import (
 
 	"github.com/apneduniya/logbook/pkg/evidence"
 	"github.com/apneduniya/logbook/pkg/replay"
+	"github.com/apneduniya/logbook/pkg/struggle"
 )
 
 func results(t *testing.T, c Checked) map[Result]int {
@@ -61,6 +62,127 @@ func TestVerifyHonestPart(t *testing.T) {
 	c2, err := VerifyPart(p, dev, rev)
 	if err != nil || results(t, c2)[ResultVerified] != len(f.frozen) {
 		t.Fatalf("reversed input: %v %v", err, results(t, c2))
+	}
+}
+
+// Released v0.2.0 agents compute and sign their minutes with rules v1. The
+// re-check replays such rows with the v1 engine, so an honest part verifies
+// every row, also the minutes that v1's grace credits while the agent works
+// (00:25 to 00:27: the person walked away at 00:25) and after the session
+// (00:50 to 00:52). The same rows labelled v2 are replayed with v2, which
+// has no grace. The fixture records no activity sample while the person is
+// away or after 00:50, so v2 reads those minutes as a stalled sensor: the
+// writes at 00:24 and 00:48 keep 00:25, 00:26 and 00:50 present, and only
+// 00:27, 00:51 and 00:52 differ.
+func TestVerifyHonestV1Part(t *testing.T) {
+	f := buildFixture(t, struggle.RulesVersionV1, false)
+	graceWhileBusy := 0
+	for _, r := range f.frozen {
+		if !r.Minute.Before(at(0, 25)) && r.Minute.Before(at(0, 28)) && r.Label == "you" {
+			graceWhileBusy++
+		}
+	}
+	if graceWhileBusy != 3 {
+		t.Fatalf("v1 credits %d of 00:25 to 00:27, want 3: the fixture doesn't test v1's grace", graceWhileBusy)
+	}
+	p := f.part(t, partOpts{})
+	c, err := VerifyPart(p, f.dev, f.frozen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := results(t, c); got[ResultVerified] != len(f.frozen) {
+		t.Fatalf("results %v, want all %d verified", got, len(f.frozen))
+	}
+
+	asV2 := slices.Clone(f.frozen)
+	for i := range asV2 {
+		asV2[i].RulesVersion = struggle.RulesVersion
+	}
+	c, err = VerifyPart(p, f.dev, asV2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var differ []string
+	for _, r := range c.Results {
+		if r.Result == ResultMismatch {
+			differ = append(differ, r.Row.Minute.Format("15:04")+" "+r.Server.Label)
+		}
+	}
+	want := []string{"00:27 agent", "00:51 idle", "00:52 idle"}
+	if !slices.Equal(differ, want) {
+		t.Fatalf("v1 rows replayed as v2 differ at %v, want %v", differ, want)
+	}
+}
+
+// An agent upgraded during a day signs the day with its new rules version,
+// while the minutes it computed before keep the version they were computed
+// with. The re-check replays each row with its own version; the day's
+// version is only signed metadata.
+func TestVerifyReplaysEachRowWithItsOwnRules(t *testing.T) {
+	f := newFixture(t) // evidence days signed with the current rules
+	rows := slices.Clone(f.frozen)
+	upgrade := at(0, 30)
+	for i, r := range rows {
+		if !r.Minute.Before(upgrade) {
+			continue
+		}
+		k, _ := r.Key()
+		res, err := replay.Run(f.rows, k, struggle.RulesVersionV1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range res.Minutes {
+			if m.Minute.Equal(r.Minute) && m.Project == r.Project {
+				rows[i].Label, rows[i].Credited, rows[i].Cuts = string(m.Label), m.Credited, sortedCopy(m.Cuts)
+			}
+		}
+		rows[i].RulesVersion = struggle.RulesVersionV1
+	}
+	if slices.EqualFunc(rows, f.frozen, func(a, b Minute) bool { return a.Label == b.Label }) {
+		t.Fatal("v1 and v2 label the fixture alike: the test checks nothing")
+	}
+	for _, rec := range f.dev.Records {
+		if rec.RulesVersion != struggle.RulesVersion {
+			t.Fatalf("day %s signed %s", rec.Day, rec.RulesVersion)
+		}
+	}
+	c, err := VerifyPart(f.part(t, partOpts{rows: rows}), f.dev, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := results(t, c); got[ResultVerified] != len(rows) {
+		t.Fatalf("results %v, want all %d verified", got, len(rows))
+	}
+}
+
+// A backed row of a rules version this build can't replay, as a later
+// agent's minutes are to an older `logbook verify`, fails the part (the
+// server fails such a submission) with an error that says the build is too
+// old, not that the evidence is wrong.
+func TestVerifyUnknownRules(t *testing.T) {
+	f := newFixture(t)
+	rows := slices.Clone(f.frozen)
+	i := slices.IndexFunc(rows, func(r Minute) bool { return r.Minute.Equal(at(0, 15)) })
+	rows[i].RulesVersion = "v9"
+	_, err := VerifyPart(f.part(t, partOpts{rows: rows}), f.dev, rows)
+	if !errors.Is(err, ErrMalformed) || !errors.Is(err, replay.ErrUnknownRules) || errors.Is(err, ErrBadChain) {
+		t.Fatalf("VerifyPart = %v, want ErrMalformed and replay.ErrUnknownRules", err)
+	}
+	msg := err.Error()
+	known := "it replays " + strings.Join(struggle.RulesVersions(), ", ")
+	for _, want := range []string{`rules version "v9"`, known, "a release that knows it", "nothing about the evidence"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("%q doesn't say %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, ErrMalformed.Error()) {
+		t.Errorf("%q reads like a malformed submission", msg)
+	}
+
+	// The same row unbacked isn't replayed, so it fails nothing.
+	c, err := VerifyPart(f.part(t, partOpts{rows: slices.Delete(slices.Clone(rows), i, i+1)}), f.dev, rows)
+	if err != nil || c.Results[i].Result != ResultUnbacked {
+		t.Fatalf("an unbacked row of unknown rules: %v %+v", err, c.Results[i])
 	}
 }
 

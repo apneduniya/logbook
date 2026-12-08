@@ -1,7 +1,7 @@
 <!--
   The review page (ADR 0020, docs/web.md "Review page"): an audited timesheet
   read top to bottom like an invoice. On desktop the document takes 8 columns
-  and a rail of 4 holds trust, the justification and the decision; the
+  and a rail holds the justification and the decision; the
   decision stays in view while the document scrolls. On phones everything stacks in source order, and the one thing a
   viewer came for comes up under the hours: the decision for program
   members, the justification for the submitter. Those are rendered there as
@@ -17,10 +17,11 @@
 	import { app, REVIEW } from '#lib/app.svelte.ts';
 	import { duration, percent } from '#lib/format.ts';
 	import { poll } from '#lib/poll.ts';
-	import { packetView, submissionMeta } from '#lib/review.ts';
+	import { historyOf, packetView, submissionMeta } from '#lib/review.ts';
 	import CopyField from '#lib/components/CopyField.svelte';
 	import LiveBadge from '#lib/components/LiveBadge.svelte';
 	import Panel from '#lib/components/Panel.svelte';
+	import SubmissionSubmitterCheck from '#lib/components/SubmissionSubmitterCheck.svelte';
 	import CutsPanel from '#lib/review/CutsPanel.svelte';
 	import DaysPanel from '#lib/review/DaysPanel.svelte';
 	import DecisionPanel from '#lib/review/DecisionPanel.svelte';
@@ -34,6 +35,7 @@
 	const status = $derived(review?.submission.status ?? null);
 	const meta = $derived(review ? submissionMeta(review) : []);
 	const view = $derived(review?.packet ? packetView(review.packet) : null);
+	const history = $derived(review ? historyOf(review) : null);
 	const member = $derived(data.state === 'ok' && data.viewer.kind === 'member');
 	const submitter = $derived(data.state === 'ok' && data.viewer.kind === 'submitter');
 	// The decision on screen: the loaded one, or the one just recorded. Both
@@ -221,6 +223,46 @@
 					{/if}
 				</Panel>
 
+				{#if history && review.submission.program}
+					<Panel
+						title="Earlier submissions"
+						meta={`to ${review.submission.program.name}`}
+						padded={!history.lines.length}
+					>
+						{#if history.lines.length}
+							<table class="rows">
+								<thead class="lbl">
+									<tr>
+										<th scope="col">Dates (UTC)</th>
+										<th scope="col">Outcome</th>
+										<th scope="col" class="r">Counted</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each history.lines as h, i (i)}
+										<tr>
+											<td class="mono">{h.dates}</td>
+											<td>{h.outcome}</td>
+											<td class="mono r">{h.counted}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						{:else}
+							<p class="hint">
+								No earlier submissions of this project to {review.submission.program.name}.
+							</p>
+						{/if}
+						<div class="notes" class:under={history.lines.length}>
+							<p class="hint">{history.elsewhere}</p>
+							<p class="hint">
+								Only submissions made through Logbook, withdrawn ones left out. Imported Hackatime
+								time doesn’t say where it was submitted before.
+							</p>
+						</div>
+					</Panel>
+				{/if}
+
 				<CutsPanel cuts={view.cuts} flags={view.flags} />
 
 				<DaysPanel days={view.days} />
@@ -318,18 +360,6 @@
 		</div>
 
 		<div class="rail">
-			<Panel title="Trust" meta="Hackatime">
-				<dl class="meta">
-					{#each view.trust.rows as r (r.k)}
-						<dt class="lbl">{r.k}</dt>
-						<dd class:mono={r.mono}>{r.v}</dd>
-					{/each}
-				</dl>
-				{#each view.trust.warnings as w (w)}
-					<p class="warn mt-3">{w}</p>
-				{/each}
-			</Panel>
-
 			{#if view.justification}
 				<div class="slot" class:desk-only={submitter}>
 					{@render justification(view.justification)}
@@ -339,6 +369,14 @@
 			<div class="slot decide" class:desk-only={member}>
 				{@render decision()}
 			</div>
+
+			{#if member && review.submission.program}
+				<div class="slot">
+					<Panel title="Submitter">
+						<SubmissionSubmitterCheck {token} />
+					</Panel>
+				</div>
+			{/if}
 		</div>
 	</div>
 
@@ -524,6 +562,17 @@
 	}
 	.rows .when {
 		white-space: nowrap;
+	}
+	/* EARLIER SUBMISSIONS: what the list leaves out, under it. */
+	.notes {
+		display: grid;
+		gap: 8px;
+		margin-top: 12px;
+	}
+	.notes.under {
+		margin-top: 0;
+		padding: 12px 14px 14px;
+		border-top: 1px solid var(--color-rule);
 	}
 	.phone,
 	.phone-only {

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,10 @@ type HCAConfig struct {
 	BaseURL      string // e.g. https://auth.hackclub.com
 	ClientID     string
 	ClientSecret string
+	// NoSlackID makes sign-in ask only for email and name, for an HCA app
+	// that doesn't allow the slack_id scope yet: HCA shows its own error page
+	// for a scope the app doesn't allow, so the browser never comes back.
+	NoSlackID bool
 }
 
 // Options configures a Service. Zero durations take the defaults below.
@@ -56,6 +61,9 @@ type Options struct {
 	DevLogin bool
 	// TrustProxy keys rate limits on the proxy-set X-Forwarded-For hop.
 	TrustProxy bool
+	// AdminPanelSlackIDs may access OAuth app verification and application
+	// decisions. This does not grant investigator scope.
+	AdminPanelSlackIDs []string
 	// HTTPClient is used for calls to HCA. Defaults to a client with a timeout.
 	HTTPClient *http.Client
 	// Now overrides the clock (tests).
@@ -76,16 +84,17 @@ const (
 
 // Service implements sign-in, sessions and API keys.
 type Service struct {
-	st         Store
-	baseURL    *url.URL
-	webOrigin  string // "" when the UI shares the API's origin
-	hca        *hcaClient
-	stateKey   []byte
-	sessionTTL time.Duration
-	secure     bool
-	devLogin   bool
-	trustProxy bool
-	now        func() time.Time
+	st            Store
+	baseURL       *url.URL
+	webOrigin     string // "" when the UI shares the API's origin
+	hca           *hcaClient
+	stateKey      []byte
+	sessionTTL    time.Duration
+	secure        bool
+	devLogin      bool
+	trustProxy    bool
+	adminPanelIDs map[string]struct{}
+	now           func() time.Time
 
 	// Per-client limiters (see rateLimit* below). Budgets are sized for
 	// shared NATs: a school or hackathon venue is often one IPv4 address.
@@ -159,6 +168,7 @@ func New(st Store, opts Options) (*Service, error) {
 		// Defence in depth: config validation already refuses this combination.
 		devLogin:       opts.DevLogin && config.IsLoopbackHost(base.Hostname()),
 		trustProxy:     opts.TrustProxy,
+		adminPanelIDs:  slackIDSet(opts.AdminPanelSlackIDs),
 		now:            func() time.Time { return now().UTC() },
 		signInLimiter:  perMinuteLimiter(signInBurst),
 		authLimiter:    perMinuteLimiter(authBurst),
@@ -168,6 +178,33 @@ func New(st Store, opts Options) (*Service, error) {
 		slog.Warn("dev login requested but base URL is not loopback; leaving it disabled")
 	}
 	return s, nil
+}
+
+func normalizeSlackIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.ToUpper(strings.TrimSpace(id))
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func slackIDSet(ids []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range normalizeSlackIDs(ids) {
+		set[id] = struct{}{}
+	}
+	return set
+}
+
+func (s *Service) adminPanelAccess(u db.User) bool {
+	if u.Role == "admin" {
+		return true
+	}
+	_, ok := s.adminPanelIDs[strings.ToUpper(strings.TrimSpace(u.SlackID))]
+	return ok
 }
 
 // limitKey is the rate-limit bucket for the request's client.

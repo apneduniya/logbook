@@ -1,6 +1,8 @@
 # Programs, OAuth and the Hackatime-shaped program API
 
-How a YSWS program connects to Logbook (ADR 0008, ADR 0021). Packages: `internal/server/oauth` (apps and their members, consent, codes, tokens, grants and the bearer middleware), `internal/server/programapi` (the Hackatime-shaped read endpoints, using `internal/server/stats` for streaks), `internal/server/submissions` (the submissions addressed to a program, [submissions.md](submissions.md#the-programs-inbox)). Package `internal/server` wires them together: it adapts OAuth access tokens and user API keys to the program API's `Authenticator` and registers every route.
+How a YSWS program connects to Logbook (ADR 0008, ADR 0021). Packages: `internal/server/oauth` (apps and their members, consent, codes, tokens, grants and the bearer middleware), `internal/server/programapi` (the Hackatime-shaped read endpoints, using `internal/server/stats` for streaks), `internal/server/submissions` (the submissions addressed to a program, [submissions.md](submissions.md#the-programs-inbox)). Package `internal/server/router` wires them together: it adapts OAuth access tokens and user API keys to the program API's `Authenticator` and registers every route.
+
+For a practical migration guide—including participant consent, the project picker, Logbook's browser submission flow, and review pipeline—see [YSWS integration: use Logbook in your form or dashboard](../integrations/ysws.md). Third-party YSWS forms can connect with OAuth and use the project API; signed evidence submission is completed from Logbook's own website or the agent CLI.
 
 **Compatibility rule:** where a call exists on Hackatime, its path, parameters, status codes and JSON shape match Hackatime at commit `43bde10` exactly (`app/controllers/api/v1/stats_controller.rb`, `app/controllers/api/v1/authenticated/*`, `app/controllers/api/v1/my/heartbeats_controller.rb`, `app/services/project_stats_query.rb`, `lib/wakatime_service.rb`, `config/initializers/doorkeeper.rb`). Fields we add are extra keys that existing clients ignore. Contract tests in `internal/server/programapi/testdata/hackatime/` pin each request a program repo makes (Stardance, Flavortown, Save Point, Crossroads, Ari, the 11 project-picker repos) with its full response; run `go test ./internal/server/programapi -run Contract -update` to rewrite them after a deliberate change.
 
@@ -11,22 +13,34 @@ Session auth (`RequireSession`: cookie only; bearer tokens and API keys get `401
 | Call | What |
 |---|---|
 | `GET /api/v1/me/apps` | `{"apps": [App]}`: live apps the user owns or reviews for, newest first |
-| `POST /api/v1/me/apps` | `{name, slug, redirect_uris[], homepage_url, public, confidential}`. `201` with the app plus `client_secret` (shown once; only SHA-256 is stored). `confidential` defaults to `true`; `false` makes a public client (no secret, PKCE required). Max 10 live apps per owner (`409`). Audited `app.create` |
+| `POST /api/v1/me/apps` | `{name, slug, redirect_uris[], homepage_url, public, confidential, scopes[]}`. `profile` is required; add `read` only when the app needs activity data. Omitted scopes default to `profile`. `201` with the app plus `client_secret` (shown once; only SHA-256 is stored). New apps are unverified. `confidential` defaults to `true`; `false` makes a public client (no secret, PKCE required). Max 10 live apps per owner (`409`). Audited `app.create` |
+| `POST /api/v1/me/apps/{id}/verification-request` | Owner only. Explicitly queues an unverified or rejected app for maker-admin review. Returns `202` with the app; `409` if it is already pending or verified. A rejected app keeps its `verification_note` and `rejected_at` while it waits, so the owner and the next maker admin see why it was rejected. Audited `oauth_app.verification_request` |
 | `GET /api/v1/me/apps/{id}` | Members. One app |
-| `PATCH /api/v1/me/apps/{id}` | Owner only. Any of `name`, `redirect_uris`, `homepage_url`, `public`. `slug` and `confidential` can't change (`400`). Audited `app.update` |
+| `PATCH /api/v1/me/apps/{id}` | Owner only. Any of `name`, `redirect_uris`, `homepage_url`, `public`. `slug`, `confidential` and `scopes` can't change (`400`). Changing `name`, `redirect_uris` or `homepage_url` sends the app back to `unverified` and ends all access through it (below); changing only `public` keeps both. An edit doesn't lift a rejection (below). Audited `app.update` with `tokens_revoked` |
 | `POST /api/v1/me/apps/{id}/secret` | Owner only. Rotates the secret: `200` with the app plus the new `client_secret`, shown once. The old secret stops working at once; issued tokens stay valid. `409` for a public client. Audited `app.secret_rotate` |
 | `DELETE /api/v1/me/apps/{id}` | Owner only. `204`. Revokes every token, unused code, pending request and grant of the app, and drops it from `/api/v1/programs`. Submissions keep the program's name but lose decisions-in-progress rights. Audited `app.delete` |
-| `GET /api/v1/me/apps/{id}/members` | Members. `{"members": [{username, role, added_at, added_by}]}`, owner first |
+| `GET /api/v1/me/apps/{id}/members` | Members. `{"members": [{username, slack_id, role, added_at, added_by}]}`, owner first. `slack_id` is filled only on the caller's own row; every other row has `""`, whoever asks. |
 | `POST /api/v1/me/apps/{id}/members` | Owner only. `{username}` (case-insensitive) becomes a `reviewer`: `201` with the member. `404` unknown user, `409` already a member or 50 reviewers already. Audited `app.member_add` |
-| `DELETE /api/v1/me/apps/{id}/members/{username}` | Owner only. `204`. The owner can't be removed (`400`). Audited `app.member_remove` |
+| `DELETE /api/v1/me/apps/{id}/members/{username}` | Owner only. `204`. The owner can't be removed (`400`). The member also leaves the app's Fraud Squad roster, and their grant to the app, unused codes and tokens are revoked, so they reconnect to the app if they use it. Audited `app.member_remove` with `fraud_roster_removed` and `tokens_revoked` |
 | `GET /api/v1/me/apps/{id}/submissions` | Members. Submissions addressed to the program, newest first, filter `status`, `decision`, paged by `limit` and `offset` ([submissions.md](submissions.md#the-programs-inbox)) |
-| `GET /api/v1/programs` | No auth, limited per IP. `{"programs": [{slug, name, homepage_url}]}`: live public apps by name, for the submit picker |
+| `GET /api/v1/programs` | No auth, limited per IP. `{"programs": [{slug, name, homepage_url}]}`: live public apps a maker admin verified, by name, for the submit picker. Only these apps can be sent a submission |
+| `GET /api/v1/me/apps/{id}/fraud-application` | Owner only. Latest Fraud Squad request or `{"application": null}` |
+| `POST /api/v1/me/apps/{id}/fraud-application` | Owner only. `{organization, purpose, slack_ids[]}`: 1–51 Slack member IDs (`U` and 8–12 letters or digits, any case; stored upper case). Only their form is checked here. `201` pending application; a second pending application is `409` |
+
+Nobody reads another member's Slack ID from the member list, the owner included: an owner can add any user as a reviewer without asking them, so showing IDs there would let anyone link usernames to Slack accounts. For the same reason, sending an application doesn't check whether its Slack IDs belong to members, which would answer the same question. The owner asks each person for the Slack ID shown in their Logbook Settings. The maker admin's approval checks that every ID belongs to a current member, and refuses the approval (`400`) if one doesn't.
+
+New OAuth apps start `unverified` and do not enter the review queue automatically. The owner explicitly requests verification from the app page; requested apps enter `pending` and appear in the maker-admin queue. Until verified, authorization consent can grant only `profile`; a maker admin's verification enables the app's registered `read` scope. An app a maker admin rejected, or whose verification they revoked, gets no user tokens at all until a maker admin verifies it (`rejected_at` is set until then): `GET /oauth/authorize` sends the browser back to the redirect URI with `error=unauthorized_client`, and no consent, code exchange or refresh issues anything. Editing the app or asking for verification again doesn't lift that. The client itself stays valid, so its owner hears why and `POST /oauth/revoke` still works. An app that isn't verified (never verified, or rejected) is also not a program: it isn't listed in `/api/v1/programs`, a submission can't be addressed to it even when it is `public`, and it gets no client-credentials token. Owners choose ordinary scopes during app registration and cannot change scopes through `PATCH`; an app that needs another scope is registered again. The name, redirect URIs and homepage are what a maker admin verified, so changing any of them resets the app to `unverified`, revokes every grant, unused code, consent request and token of the app (client-credentials tokens included) and ends its Fraud Squad access (its application becomes `revoked`). Turning submissions on or off (`public`) changes none of that.
+
+Configure maker Admin panel identities with `LOGBOOK_ADMIN_PANEL_SLACK_IDS`, a comma-separated list of linked Hack Club Slack IDs; accounts with the `admin` role are maker admins too. Those users see **Admin** and can verify/reject OAuth apps or decide separate Fraud Squad access applications. This is not Fraud Squad membership: deciding an application does not add the admin to its roster or grant them the `fraud_review` scope; each person on the roster consents to the approved app themselves.
+
+A maker admin can't decide for themselves. Verifying or rejecting an app they own or review for, approving or rejecting a Fraud Squad application they sent, for an app they belong to, or naming their own Slack ID, and dismissing an integrity report about their own account ([submissions.md](submissions.md#integrity-reports-and-bans)), is `403`. Another maker admin decides those.
 
 `App`:
 ```json
 {"id": "6f1c…", "client_id": "6f1c…", "name": "Stardance", "slug": "stardance",
  "redirect_uris": ["https://stardance.example/auth/hackatime/callback"], "homepage_url": "https://stardance.example",
- "public": true, "confidential": true, "role": "owner", "owner_username": "fiona-hackworth",
+ "public": true, "confidential": true, "scopes": ["profile", "read"], "verification_status": "unverified", "verification_note": "", "rejected_at": null,
+ "role": "owner", "owner_username": "fiona-hackworth",
  "created_at": "2026-11-25T12:00:00Z", "updated_at": "2026-11-25T12:00:00Z", "secret_rotated_at": "2026-11-25T12:00:00Z"}
 ```
 
@@ -43,15 +57,46 @@ Our own provider (ADR 0021), shaped like Hackatime's Doorkeeper so existing Omni
 
 **Secrets.** Client secrets (`lbs_…`), access tokens (`lbo_…`), refresh tokens (`lbr_…`), codes and consent request ids are 256 random bits, base64url. Only their SHA-256 is stored; secrets are compared in constant time.
 
-**Scopes.** `profile` (the default) and `read`, granted by users; `submissions`, only on an app's own client-credentials token. Anything else is `invalid_scope`.
+**Scopes.**
+
+| Scope | Granted by | Access |
+|---|---|---|
+| `profile` | User | The user's authenticated profile. Required for app registration and the default request. |
+| `read` | User | The user's project and activity data in the Hackatime-shaped program API. The app must be verified, and the user must consent. |
+| `submissions` | App itself, using client credentials | The app's own YSWS submission inbox. This is not a user scope and cannot be combined with user authorization. |
+| `fraud_review` | User; only after a separate Fraud Squad application has been approved | Read-only investigation endpoints under `/api/admin/v1/`, about any Logbook user: accounts and emails, raw heartbeats with file paths, devices, credited minutes, submissions and evidence. Requires a verified app and a user who is a current member of it and whose linked Slack ID is in its approved roster. Every read is audited under that user. The consent page says all of this. |
+
+An OAuth app can request only `profile` and optionally `read` when it is created. The `fraud_review` scope is added only after a maker admin approves a separate application from the app owner. It is unavailable to client-credentials tokens. Users can grant/revoke scopes in OAuth consent and their connected-app settings.
+
+### OAuth app verification and Fraud Squad requests
+
+These are the maker Admin panel's routes. They require a signed-in Logbook session and CSRF protection on writes; every one but `access` answers maker admins only, and anyone else signed in gets `403`. The panel's ban and integrity-report routes (`/api/v1/review/integrity-reports*`, `/api/v1/review/bans`, `/api/v1/review/users/ban` and `unban`) follow the same rule (ADR 0024).
+
+| Call | What |
+|---|---|
+| `GET /api/v1/review/access` | `{"can_access_admin_panel": true|false}` for the signed-in user |
+| `GET /api/v1/review/oauth-apps?status=` | Maker admins only. `{"apps": [{id, name, slug, homepage_url, redirect_uris, scopes, verification_status, verification_note, rejected_at, owner_username, owner_email, fraud_slack_ids, created_at, version}]}`, oldest first: live apps with that verification status, `pending` (the default: owners requested verification), `verified` or `rejected`. A pending app with `rejected_at` was rejected before, and `verification_note` says why. `fraud_slack_ids` is the app's approved Fraud Squad roster. `version` is an opaque name for the app's name, homepage, redirect URIs and scopes as listed |
+| `POST /api/v1/review/oauth-apps/{id}/decision` | `{status: "verified"|"rejected", note, version}` on a `pending` app (else `404`), where `version` is the one listed with the details the maker admin reviewed (`400` without it). A decision applies only to those details: if the owner changed the name, homepage or redirect URIs and asked again since, it is refused with `409 {"error": "the app changed since you loaded it; review it again"}` and the app stays `pending`. Verifying enables the selected ordinary scopes and clears `rejected_at`. Rejecting revokes every grant, unused code, consent request and token of the app, ends its Fraud Squad access and stops it getting user tokens until it is verified. Audited `oauth_app.verify` |
+| `POST /api/v1/review/oauth-apps/{id}/revoke-verification` | `{note}` (1–1,000 characters, shown to the owner). Takes a `verified` app back to `rejected` (`409` if it isn't verified): every grant, unused code, consent request and token of the app stops working, client-credentials tokens included, its Fraud Squad access ends, and it gets no user tokens until it is verified again. The owner can request verification again. Audited `oauth_app.verification_revoke` |
+| `POST /api/v1/review/oauth-apps/{id}/revoke-fraud-access` | `{note}`, as above. Ends the app's Fraud Squad access (`409` if it has none): the app loses `fraud_review` and its roster, `fraud_review` leaves every grant to it, and every unused code, consent request and token carrying it stops working. The app keeps its verification and its users' other access. Its approved application becomes `revoked` with the note; the owner can apply again, and investigators consent again. Audited `fraud_squad.revoke` |
+| `GET /api/v1/review/fraud-applications` | Maker admins only. `{"applications": [{id, app_id, app_name, app_slug, organization, purpose, slack_ids, applicant_username, applicant_email, status, decision_note, created_at}]}`: the pending applications, oldest first |
+| `POST /api/v1/review/fraud-applications/{id}/decision` | `{status: "approved"|"rejected", note}` on a pending application (else `404`). Approval requires a verified OAuth app and that every requested Slack ID belongs to a current member (`400` otherwise); it atomically grants `fraud_review` to the app and replaces its roster with the requested Slack IDs. Audited `fraud_squad.review` |
+
+An application's `status` is `pending`, `approved`, `rejected` or `revoked`: approved, then ended by a maker admin (above) or by an edit of the app, which also ends Fraud Squad access.
+
+The app owner submits through `GET/POST /api/v1/me/apps/{id}/fraud-application`. They provide an organization and purpose, then the Slack IDs of the people who may use Fraud Squad access: members of the app, who tell the owner their Slack ID (the owner can include their own). Every ID must belong to a current app member with Hack Club Auth `slack_id` linked when a maker admin approves. A pending request cannot be edited; after a decision, the owner can send an updated request. The existing approved roster stays active until an update is approved, and approving replaces it.
+
+A person on the roster still has to consent to the app with `fraud_review` themselves. Their linked Slack ID must be on the roster and they must still be a member of the app whenever a `fraud_review` code or token is issued to them (consent, authorize, exchange, refresh) and on every admin API request. Removing a member from the app also takes their Slack ID off the roster and revokes their grant, unused codes and tokens for the app, so it takes effect at once.
+
+Fraud Squad OAuth tokens may call the existing read-only `/api/admin/v1/` endpoints. They do not grant server-admin commands, an admin key, browser review-panel access, or write access. Each successful or failed read is stored in `fraud_api_reads` with the acting user, app and token, target users, request parameters and status, and listed in the read users' `user/audit_log`. See [Admin API](admin.md#audit).
 
 ### `GET /oauth/authorize`
 
 On the API origin; no CORS. Query: `client_id`, `redirect_uri` (required), `response_type=code`, `scope` (space-separated; default `profile`), `state` (returned as is, up to 2048 bytes), optional `code_challenge` + `code_challenge_method=S256` (required when the app has no secret). Limited to 120 a minute per IP.
 
 - Unknown or deleted client, or a `redirect_uri` that isn't exactly one of the app's: `302` to the web UI's error page `{LOGBOOK_WEB_URL}/oauth/authorize?error=invalid_client` (or `invalid_redirect_uri`). Never to the unverified URI.
-- Other errors: `302` to `redirect_uri` with `error`, `error_description` and `state` (RFC 6749 §4.1.2.1): `unsupported_response_type`, `invalid_scope`, or `invalid_request` (a public client without `code_challenge`; a method other than `S256`, including a challenge without a method, which RFC 7636 reads as `plain`; a malformed challenge; `state` over 2048 bytes).
-- If the browser has a session whose user already granted at least these scopes to this app, the code is issued straight away (`302` to `redirect_uri?code=…&state=…`), as Doorkeeper does.
+- Other errors: `302` to `redirect_uri` with `error`, `error_description` and `state` (RFC 6749 §4.1.2.1): `unsupported_response_type`, `unauthorized_client` (a maker admin rejected the app, or revoked its verification, and hasn't verified it since), `invalid_scope`, or `invalid_request` (a public client without `code_challenge`; a method other than `S256`, including a challenge without a method, which RFC 7636 reads as `plain`; a malformed challenge; `state` over 2048 bytes).
+- If the browser has a session whose user already granted at least these scopes to this app, the code is issued straight away (`302` to `redirect_uri?code=…&state=…`), as Doorkeeper does. A banned account's session counts as signed out here, and a banned account is never issued a code or token (auth.md).
 - Otherwise `302` to `{LOGBOOK_WEB_URL}/oauth/authorize?request=<id>`: a 10-minute pending request, stored server side. If the user is signed out, the web UI sends them to sign in first. A request started with a session belongs to that user; one started signed out belongs to the first signed-in user who opens it. Nobody else can read or decide it (`404`).
 
 ### `GET /api/v1/oauth/requests/{id}`
@@ -78,7 +123,7 @@ No CORS. Form-encoded; a flat JSON object is also accepted, as Doorkeeper (Rails
 - `grant_type=refresh_token`: `refresh_token`, optional `scope` (the same or fewer scopes). Returns a new access and refresh token and revokes the old pair. Presenting a rotated refresh token again revokes the whole family, even while another refresh of the family is in flight. Refresh tokens last 2 years from issue.
 
 Used codes and rotated refresh tokens are kept for as long as any token issued from the same code is still usable, so a replay at any point in the family's life revokes it. Once nothing in the family is usable, a code is deleted 24 hours after it expired and a token 30 days after it expired or was revoked. Cleanup judges each family under the same lock a refresh or code exchange holds while it issues into the family, so a family is never judged dead while its next token is being issued. There is no absolute limit: a family that keeps being refreshed keeps one row per rotation for as long as it lives, because deleting an old refresh token while its descendants work would let it be replayed without revoking them.
-- `grant_type=client_credentials`: confidential apps only (`unauthorized_client` otherwise). `scope` empty or `submissions`. The token acts as the app, has no refresh token and lasts 1 hour (ADR 0021 doesn't set it; a short life costs the program nothing, because it can always ask again).
+- `grant_type=client_credentials`: confidential apps a maker admin verified only (`unauthorized_client` otherwise). `scope` empty or `submissions`. The token acts as the app, has no refresh token and lasts 1 hour (ADR 0021 doesn't set it; a short life costs the program nothing, because it can always ask again). The app's verification is checked again as the token is stored, against any decision, revocation, edit or deletion committing at the same time, and on every request the token makes: once the app isn't verified, the token gets `401`.
 
 A user grant that was revoked, or an app that was deleted, makes every grant type fail.
 
@@ -128,7 +173,7 @@ Bearer token from OAuth, or none where marked public. Package `internal/server/p
 
 An identifier that names nobody, or can't be a username: `404 {"error": "User not found"}`.
 
-Compatibility exceptions, documented and covered by tests: Slack ids and HCA ids aren't accepted in V1 (HCA doesn't give us the Slack id), so Crossroads, which looks users up by Slack id, needs a small patch. `my` is reserved and can't be a username (sign-up skips it; the database refuses it).
+Compatibility exceptions, documented and covered by tests: Slack ids and HCA ids aren't accepted in V1 (Logbook shows a linked Slack ID only to its holder and maker admins, ADR 0021), so Crossroads, which looks users up by Slack id, needs a small patch. `my` is reserved and can't be a username (sign-up skips it; the database refuses it).
 
 **Hidden projects** are invisible to programs on every call, even with the user's own token: left out of lists, totals, `filter_by_project` results, spans and heartbeats. Heartbeats sent without a project are reported as `Unknown`; hiding `Unknown` hides them everywhere too, heartbeats and spans included.
 

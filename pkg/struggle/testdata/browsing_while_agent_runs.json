@@ -1,5 +1,5 @@
 {
-  "description": "The person sends a prompt and then browses for 45 minutes while the agent works. Browser time counts for 15 minutes after the person's last own signal (the prompt); the agent's events alone don't keep the session active, so the rest is agent_alone.",
+  "description": "The person sends a prompt and then browses for 45 minutes while the agent works; an AI-attributed heartbeat every 20 to 40 s is the agent's, not theirs. v1: browser time counts for 15 minutes after the person's last own signal (the prompt), and the agent's events alone don't keep the session active, so the rest is agent_alone (16 min). v2: only the prompt's minute counts (1 min); the browsing minutes have no signal of the person's in them and are agent_alone.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

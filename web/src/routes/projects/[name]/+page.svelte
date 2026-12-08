@@ -31,6 +31,11 @@
 	);
 	const repoValid = $derived(repo.trim() === '' || REPO.test(repo.trim()));
 	const langTotal = $derived(p.languages.reduce((s, l) => s + l.seconds, 0));
+	const recentAISeconds = $derived(
+		data.summary.projects.find((project) => project.name === p.name)?.ai_seconds ?? 0
+	);
+	const allTimeAISeconds = $derived(p.ai_seconds ?? 0);
+	const recentTrackedSeconds = $derived((data.summary.credited_seconds ?? 0) + recentAISeconds);
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
@@ -88,30 +93,63 @@
 	<Panel title="Last 30 days" meta={rangeLabel(data.summary.start, data.summary.end)}>
 		<div class="grid gap-5">
 			<div class="text-base">
-				<span class="mono">{duration(data.summary.credited_seconds)}</span>
-				<span class="mute">counted of</span>
-				<span class="mono">{duration(data.summary.total_seconds)}</span>
-				<span class="mute">at the keyboard</span>
+				{#if data.summary.credited_seconds !== null}
+					<span class="mono">{duration(recentTrackedSeconds)}</span>
+					<span class="mute">tracked · </span>
+					<span class="mono">{duration(data.summary.credited_seconds)}</span>
+					<span class="mute">human · </span>
+					<span class="mono">{duration(recentAISeconds)}</span>
+					<span class="mute">AI · </span>
+					<span class="mono">{duration(data.summary.total_seconds)}</span>
+					<span class="mute">at the keyboard</span>
+				{:else}
+					<span class="mono">{duration(data.summary.total_seconds)}</span>
+					<span class="mute">at the keyboard</span>
+				{/if}
 			</div>
 			<DayBars
 				bars={dailyBars(data.summary.days)}
-				label="Counted time per day in {p.name}, last 30 days"
+				label="Tracked time per day in {p.name}, last 30 days"
 			/>
 		</div>
 	</Panel>
 	<Panel title="All time">
 		<dl class="totals">
 			<div>
-				<dt class="lbl">Counted</dt>
+				<dt class="lbl">Total tracked</dt>
+				<dd class="mono">
+					{p.credited_seconds === null
+						? '—'
+						: duration(p.credited_seconds + allTimeAISeconds, { long: true })}
+				</dd>
+			</div>
+			<div>
+				<dt class="lbl">Human counted</dt>
 				<dd class="mono">
 					{p.credited_seconds === null ? '—' : duration(p.credited_seconds, { long: true })}
 				</dd>
 			</div>
 			<div>
+				<dt class="lbl">AI time</dt>
+				<dd class="mono">{duration(allTimeAISeconds, { long: true })}</dd>
+			</div>
+			<div>
 				<dt class="lbl">At the keyboard</dt>
 				<dd class="mono">{duration(p.total_seconds, { long: true })}</dd>
 			</div>
+			<div>
+				<dt class="lbl">Imported from Hackatime</dt>
+				<dd class="mono">{duration(p.hackatime_seconds ?? 0, { long: true })}</dd>
+			</div>
+			<div>
+				<dt class="lbl">Tracked by Logbook</dt>
+				<dd class="mono">{duration(p.logbook_seconds ?? 0, { long: true })}</dd>
+			</div>
 		</dl>
+		<p class="hint mt-3">
+			The imported and Logbook amounts split the at-the-keyboard total. The dashboard combines them,
+			while duplicate heartbeats are counted once.
+		</p>
 		{#if p.languages.length}
 			<div class="langs">
 				<span class="lbl col-span-full">Languages</span>

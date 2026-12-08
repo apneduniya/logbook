@@ -13,6 +13,7 @@ import (
 )
 
 type Querier interface {
+	APIKeysRevokeUser(ctx context.Context, arg APIKeysRevokeUserParams) (int64, error)
 	// An audit row for a server command-line action (no actor).
 	AdminAuditCommand(ctx context.Context, arg AdminAuditCommandParams) error
 	// user/audit_log: entries the user acted in, or about the user, their
@@ -39,6 +40,11 @@ type Querier interface {
 	// Every stored evidence day of the user's devices, by device and day, and
 	// whether it has the block fields (ADR 0019).
 	AdminEvidenceDays(ctx context.Context, userID uuid.UUID) ([]AdminEvidenceDaysRow, error)
+	// One fraud_squad.read audit row per user a Fraud Squad OAuth request read,
+	// so user/audit_log lists it with the other reads about that user.
+	AdminFraudAuditReads(ctx context.Context, arg AdminFraudAuditReadsParams) error
+	// The fraud_api_reads row of one Fraud Squad OAuth request.
+	AdminFraudReadInsert(ctx context.Context, arg AdminFraudReadInsertParams) (int64, error)
 	// user/info's stats over the user's heartbeats with a time from 2000 to
 	// 2100, as Hackatime counts them; last_heartbeat_at is -1 without any.
 	AdminHeartbeatStats(ctx context.Context, userID uuid.UUID) (AdminHeartbeatStatsRow, error)
@@ -86,8 +92,9 @@ type Querier interface {
 	AdminUserCounts(ctx context.Context, userID uuid.UUID) (AdminUserCountsRow, error)
 	// Queries for internal/server/admin that write (ADR 0022): the admin role
 	// and admin keys, which only the server's command line changes, and the
-	// two writes an admin API request makes: its audit rows and its key's
-	// last_used_at. Every read the admin API serves is in admin.sql.
+	// writes an admin API request makes: its audit rows (and, for a Fraud Squad
+	// OAuth token, its fraud_api_reads row) and its key's last_used_at. Every
+	// read the admin API serves is in admin.sql.
 	// Locks a user by username until the transaction ends, so a role change
 	// and a key creation for that user never interleave.
 	AdminUserForUpdate(ctx context.Context, username string) (AdminUserForUpdateRow, error)
@@ -199,6 +206,30 @@ type Querier interface {
 	// The user's earliest heartbeat, or NULL. Reads one row from the oldest
 	// non-empty partition via the (user_id, time) primary key.
 	FirstHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
+	// The app an application is for, read without a lock so the app can be
+	// locked before the application.
+	FraudApplicationAppID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// A pending application, locked until the transaction ends so its decision
+	// is made on what was read. The caller has locked its app first.
+	FraudApplicationForDecision(ctx context.Context, id uuid.UUID) (FraudSquadApplication, error)
+	FraudApplicationForOwner(ctx context.Context, arg FraudApplicationForOwnerParams) (FraudSquadApplication, error)
+	FraudApplicationInsert(ctx context.Context, arg FraudApplicationInsertParams) (FraudSquadApplication, error)
+	FraudApplicationSetDecision(ctx context.Context, arg FraudApplicationSetDecisionParams) (FraudSquadApplication, error)
+	FraudApplicationsForReview(ctx context.Context) ([]FraudApplicationsForReviewRow, error)
+	// Marks the app's approved application revoked once its roster is gone, so
+	// the owner doesn't see access as approved. reviewer_id is null when the
+	// owner's edit of the app ended it.
+	FraudApplicationsRevokeApproved(ctx context.Context, arg FraudApplicationsRevokeApprovedParams) error
+	// Whether the user may use the app's Fraud Squad access now: their linked
+	// Slack ID is on the app's approved roster and they are still a member of
+	// the app. Checked on every authorize, consent, code exchange, refresh and
+	// admin API request.
+	FraudMemberAllowed(ctx context.Context, arg FraudMemberAllowedParams) (bool, error)
+	// Takes the user's linked Slack ID off the app's Fraud Squad roster.
+	FraudMemberDeleteUser(ctx context.Context, arg FraudMemberDeleteUserParams) (int64, error)
+	FraudMemberInsert(ctx context.Context, arg FraudMemberInsertParams) error
+	FraudMembersDeleteApp(ctx context.Context, appID uuid.UUID) error
+	FraudMembersForApp(ctx context.Context, appID uuid.UUID) ([]FraudMembersForAppRow, error)
 	GetActiveAPIKeyByHash(ctx context.Context, keyHash []byte) (GetActiveAPIKeyByHashRow, error)
 	GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (GetActiveSessionRow, error)
 	GetHackatimeImport(ctx context.Context, userID uuid.UUID) (HackatimeImport, error)
@@ -219,6 +250,19 @@ type Querier interface {
 	// Creates a user on first sign-in. A concurrent first sign-in of the same
 	// identity updates the profile instead of failing.
 	InsertSignInUser(ctx context.Context, arg InsertSignInUserParams) (User, error)
+	IntegrityReportDismiss(ctx context.Context, arg IntegrityReportDismissParams) (IntegrityReportDismissRow, error)
+	// The account an open integrity report is about. Not locked: the ban checks
+	// that the report was still open when it closed it (IntegrityReportsCloseForBan).
+	IntegrityReportOpenUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Closes every open report about a banned account, with the ban's reason
+	// as the note, and returns their ids: the inbox holds only reports a maker
+	// admin can act on.
+	IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) ([]uuid.UUID, error)
+	// The open reports, oldest first, with what a maker admin judges one by:
+	// the submission (project, days, program, status), the plain reason a
+	// failed check gave, and the mismatched minutes its packet lists, as the
+	// review link shows them.
+	IntegrityReportsForReview(ctx context.Context) ([]IntegrityReportsForReviewRow, error)
 	LastHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
 	ListActiveAPIKeys(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
 	ListHackatimeLinksDueForTrustCheck(ctx context.Context, arg ListHackatimeLinksDueForTrustCheckParams) ([]uuid.UUID, error)
@@ -239,6 +283,9 @@ type Querier interface {
 	// trust refresh can't change it between a check and a write.
 	LockHackatimeLink(ctx context.Context, userID uuid.UUID) (HackatimeLink, error)
 	LockUser(ctx context.Context, id uuid.UUID) error
+	// LockUser that also says whether a ban is applied, read under the lock: a
+	// ban takes the same lock, so a key created here can't outlive one.
+	LockUserBanned(ctx context.Context, id uuid.UUID) (bool, error)
 	// Queries for internal/server/ingest. Every query is scoped to one user_id.
 	// Serialises ingest batches for one user until the transaction ends.
 	// 1001 namespaces the lock so it can't collide with other advisory locks.
@@ -254,31 +301,67 @@ type Querier interface {
 	// A live app as one of its members sees it. No row: no such app, deleted,
 	// or the user isn't a member.
 	OAuthAppForMember(ctx context.Context, arg OAuthAppForMemberParams) (OAuthAppForMemberRow, error)
+	// Adds fraud_review to a live verified app. 0 rows: deleted or not verified.
+	OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) (int64, error)
 	// Returns no row when the slug is taken (by any app, deleted ones included).
 	OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) (OauthApp, error)
+	// A live app's secret and verification, locked FOR SHARE until the
+	// transaction ends, for issuing a client-credentials token. A maker admin's
+	// decision or revocation, an owner's edit and a deletion take the app FOR
+	// NO KEY UPDATE, so each either commits first, and the issue sees the app
+	// as it is now, or waits for the issue and then revokes its token.
+	OAuthAppLockForClientToken(ctx context.Context, id uuid.UUID) (OAuthAppLockForClientTokenRow, error)
+	// Locks a live app for a maker admin's decision or revocation until the
+	// transaction ends, as ownedApp locks it for its owner's writes (FOR NO
+	// KEY UPDATE, so token inserts can still check their foreign key), with
+	// what the maker admin reviewed.
+	OAuthAppLockForReview(ctx context.Context, id uuid.UUID) (OAuthAppLockForReviewRow, error)
 	// Locks a live app owned by owner_id against other changes to it for the
 	// rest of the transaction. FOR NO KEY UPDATE, not FOR UPDATE: a token
 	// insert's foreign key check takes FOR KEY SHARE on the app, and must not
 	// wait here while it holds a grant that app deletion then waits for.
 	OAuthAppLockOwned(ctx context.Context, arg OAuthAppLockOwnedParams) (uuid.UUID, error)
+	// Queues the app for review. The note stays: after a rejection it is why,
+	// for the owner and the next maker admin.
+	OAuthAppRequestVerification(ctx context.Context, arg OAuthAppRequestVerificationParams) (OauthApp, error)
+	OAuthAppRevokeFraudReview(ctx context.Context, arg OAuthAppRevokeFraudReviewParams) error
+	// Takes a verified app back to rejected. It gets no user tokens until a
+	// maker admin verifies it again (rejected_at).
+	OAuthAppRevokeVerification(ctx context.Context, arg OAuthAppRevokeVerificationParams) error
+	// Changes only whether the app takes submissions. That changes nothing a
+	// maker admin verified, so the app keeps its verification and its access.
+	OAuthAppSetPublic(ctx context.Context, arg OAuthAppSetPublicParams) (OauthApp, error)
 	// Replaces a confidential app's secret. No row for public apps.
 	OAuthAppSetSecret(ctx context.Context, arg OAuthAppSetSecretParams) (OauthApp, error)
+	// A maker admin's decision. Rejecting sets rejected_at, so the app gets no
+	// user tokens until a maker admin verifies it, which clears it.
+	OAuthAppSetVerification(ctx context.Context, arg OAuthAppSetVerificationParams) (OauthApp, error)
+	// A change to what a maker admin verified (name, redirect URIs, homepage)
+	// sends the app back to unverified and takes its Fraud Squad scope away. A
+	// rejection stays (rejected_at), with its note.
 	OAuthAppUpdate(ctx context.Context, arg OAuthAppUpdateParams) (OauthApp, error)
 	// Live apps the user owns or reviews for, newest first.
 	OAuthAppsForMember(ctx context.Context, userID uuid.UUID) ([]OAuthAppsForMemberRow, error)
+	// Live apps with one verification status, for the maker Admin panel: the
+	// queue ('pending') or the apps whose verification can be revoked
+	// ('verified'), with their Fraud Squad roster.
+	OAuthAppsForReview(ctx context.Context, status string) ([]OAuthAppsForReviewRow, error)
 	// Families with a code that expired before code_before or a token dead
 	// (both halves expired, or revoked) since before token_before: the
 	// candidates for cleanup, which decides each one under its family lock.
 	OAuthCleanupFamilies(ctx context.Context, arg OAuthCleanupFamiliesParams) ([]uuid.UUID, error)
-	// A code's family, read without a lock so the family can be locked before
-	// the code.
-	OAuthCodeFamily(ctx context.Context, codeHash []byte) (uuid.UUID, error)
 	OAuthCodeForUpdate(ctx context.Context, codeHash []byte) (OauthCode, error)
 	OAuthCodeInsert(ctx context.Context, arg OAuthCodeInsertParams) error
 	OAuthCodeMarkUsed(ctx context.Context, arg OAuthCodeMarkUsedParams) error
+	// A code's user and family, read without a lock so the user and the family
+	// can be locked before the code.
+	OAuthCodeOwner(ctx context.Context, codeHash []byte) (OAuthCodeOwnerRow, error)
 	OAuthCodesBurnForApp(ctx context.Context, arg OAuthCodesBurnForAppParams) error
 	// Marks the user's unused codes for the app as used, so none can be exchanged.
 	OAuthCodesBurnForGrant(ctx context.Context, arg OAuthCodesBurnForGrantParams) error
+	OAuthCodesBurnForUser(ctx context.Context, arg OAuthCodesBurnForUserParams) (int64, error)
+	// The app's unused codes that carry fraud_review.
+	OAuthCodesBurnFraudReview(ctx context.Context, arg OAuthCodesBurnFraudReviewParams) error
 	OAuthDeleteExpiredRequests(ctx context.Context, expiresAt time.Time) (int64, error)
 	// The family's codes that expired before `before`, unless a token of the
 	// family is still usable at `now`: a used code is the record that replaying
@@ -303,9 +386,15 @@ type Querier interface {
 	OAuthGrantForUpdate(ctx context.Context, arg OAuthGrantForUpdateParams) (OauthGrant, error)
 	OAuthGrantRevoke(ctx context.Context, arg OAuthGrantRevokeParams) (OauthGrant, error)
 	OAuthGrantUpsert(ctx context.Context, arg OAuthGrantUpsertParams) error
+	// Takes fraud_review out of every grant to the app, so a user consents
+	// again before the app gets it back.
+	OAuthGrantsDropFraudReview(ctx context.Context, arg OAuthGrantsDropFraudReviewParams) error
 	// The user's active grants to live apps, newest first.
 	OAuthGrantsForUser(ctx context.Context, userID uuid.UUID) ([]OAuthGrantsForUserRow, error)
 	OAuthGrantsRevokeApp(ctx context.Context, arg OAuthGrantsRevokeAppParams) error
+	// Every grant the user gave, for a ban: after an unban the user consents
+	// again before an app gets a code without asking.
+	OAuthGrantsRevokeUser(ctx context.Context, arg OAuthGrantsRevokeUserParams) (int64, error)
 	// Returns an unexpired pending request for user_id, binding it to that user
 	// if nobody has opened it yet. No row: unknown, expired or another user's.
 	OAuthRequestClaim(ctx context.Context, arg OAuthRequestClaimParams) (OauthRequest, error)
@@ -313,7 +402,11 @@ type Querier interface {
 	OAuthRequestConsume(ctx context.Context, arg OAuthRequestConsumeParams) (OauthRequest, error)
 	OAuthRequestInsert(ctx context.Context, arg OAuthRequestInsertParams) error
 	OAuthRequestsDeleteForApp(ctx context.Context, appID uuid.UUID) error
-	// A usable access token: unrevoked, unexpired, of a live app. username and
+	// The app's pending consent requests that ask for fraud_review.
+	OAuthRequestsDeleteFraudReview(ctx context.Context, appID uuid.UUID) error
+	// A usable access token: unrevoked, unexpired, of a live app. A user's
+	// token needs the user unbanned now, and a client-credentials token (no
+	// user) needs its app verified now, whatever was revoked when. username and
 	// role are null for client-credentials tokens.
 	OAuthTokenByAccess(ctx context.Context, arg OAuthTokenByAccessParams) (OAuthTokenByAccessRow, error)
 	OAuthTokenByRefreshForUpdate(ctx context.Context, refreshHash []byte) (OauthToken, error)
@@ -325,9 +418,22 @@ type Querier interface {
 	// Revokes the app's token whose access or refresh token hashes to hash.
 	// No row: unknown, another app's, or already revoked.
 	OAuthTokenRevokeByHash(ctx context.Context, arg OAuthTokenRevokeByHashParams) (OAuthTokenRevokeByHashRow, error)
+	// The user of the app's token whose access or refresh token hashes to hash
+	// (null for a client-credentials token), read without a lock so the user
+	// can be locked before the token. No row: unknown or another app's.
+	OAuthTokenUserByHash(ctx context.Context, arg OAuthTokenUserByHashParams) (pgtype.UUID, error)
 	OAuthTokensRevokeApp(ctx context.Context, arg OAuthTokensRevokeAppParams) (int64, error)
 	OAuthTokensRevokeFamily(ctx context.Context, arg OAuthTokensRevokeFamilyParams) (int64, error)
+	// The app's live tokens that carry fraud_review.
+	OAuthTokensRevokeFraudReview(ctx context.Context, arg OAuthTokensRevokeFraudReviewParams) (int64, error)
 	OAuthTokensRevokeGrant(ctx context.Context, arg OAuthTokensRevokeGrantParams) (int64, error)
+	OAuthTokensRevokeUser(ctx context.Context, arg OAuthTokensRevokeUserParams) (int64, error)
+	// Locks the user against a ban until the transaction ends, and says whether
+	// one is applied. Every grant, code and token issued for a user takes it
+	// first, before any grant, family, code or token lock: a ban takes the
+	// user FOR UPDATE, so it either waits for the issue to commit and then
+	// revokes what it issued, or commits first and the issue sees the ban.
+	OAuthUserLockForIssue(ctx context.Context, id uuid.UUID) (bool, error)
 	ProfileGetByID(ctx context.Context, id uuid.UUID) (ProfileGetByIDRow, error)
 	// Locks the user row until the transaction ends (see ProjectsSettingsGetForUpdate).
 	ProfileGetByIDForUpdate(ctx context.Context, id uuid.UUID) (ProfileGetByIDForUpdateRow, error)
@@ -404,10 +510,19 @@ type Querier interface {
 	// heartbeats too.
 	ProgramUserByPublicID(ctx context.Context, publicID int64) (ProgramUserByPublicIDRow, error)
 	ProgramUserByUsername(ctx context.Context, username string) (ProgramUserByUsernameRow, error)
-	// All-time capped credited seconds per project (ADR 0014), and the last
-	// minute any device reported for it.
+	// All-time human-credit seconds and agent-only minutes per project, plus the
+	// last minute any device reported for it.
 	ProjectsCreditedTotals(ctx context.Context, arg ProjectsCreditedTotalsParams) ([]ProjectsCreditedTotalsRow, error)
-	// Per (project, language): credited seconds and last activity of any label.
+	// Per (project, language): raw seconds, the part of them in minutes Logbook
+	// didn't track itself, and the last minute of any label. Logbook didn't
+	// track a minute when only heartbeats from the Hackatime import reach into
+	// it (imported) and none of the user's devices, for any project, credited
+	// time in it or labelled it agent: those minutes already count as credited
+	// or agent time. The user's counted minutes are read once, through
+	// credited_minutes_user_minute_idx, and joined by hash; DISTINCT keeps a
+	// minute that several rows count from repeating the minute's rows. For a
+	// user with 40,000 minute rows (33,000 imported) this took 40 to 90 ms,
+	// where a NOT EXISTS per imported row, one index probe each, took 150 ms.
 	ProjectsMinuteTotals(ctx context.Context, arg ProjectsMinuteTotalsParams) ([]ProjectsMinuteTotalsRow, error)
 	// Creates the settings row with defaults if it doesn't exist yet, so that
 	// ProjectsSettingsGetForUpdate always has a row to lock.
@@ -419,6 +534,8 @@ type Querier interface {
 	ProjectsSettingsList(ctx context.Context, userID uuid.UUID) ([]Project, error)
 	// Partial update: a NULL argument keeps the current (or default) value.
 	ProjectsSettingsUpsert(ctx context.Context, arg ProjectsSettingsUpsertParams) (Project, error)
+	// The programs people can submit to: live apps their owners made public
+	// and a maker admin verified.
 	PublicPrograms(ctx context.Context) ([]PublicProgramsRow, error)
 	// Adds a level read for the user to hackatime_trust_history: when the newest
 	// row has the same level, its checked_at moves forward; otherwise (a change,
@@ -515,6 +632,12 @@ type Querier interface {
 	// the server queued) and for callers that have already checked access.
 	SubmissionGet(ctx context.Context, id uuid.UUID) (Submission, error)
 	SubmissionInsert(ctx context.Context, arg SubmissionInsertParams) error
+	// One report per submission. A newer packet version reopens a dismissed
+	// report; checking the same packet never creates repeat inbox noise. A
+	// report about an account that is banned already is stored closed
+	// (ban_applied): the inbox holds only reports a maker admin can act on.
+	// The caller read banned under the account's lock (SubmissionSubmitterBanned).
+	SubmissionIntegrityReportCreate(ctx context.Context, arg SubmissionIntegrityReportCreateParams) error
 	// The newest decision of each submission, with the decider's username
 	// ("" once their account is gone).
 	SubmissionLatestDecisions(ctx context.Context, ids []uuid.UUID) ([]SubmissionLatestDecisionsRow, error)
@@ -544,6 +667,9 @@ type Querier interface {
 	// The user's credited rows of one project with a minute in [from_time,
 	// to_time), every device and label, by (device, minute).
 	SubmissionPlanRows(ctx context.Context, arg SubmissionPlanRowsParams) ([]SubmissionPlanRowsRow, error)
+	// The user's earlier submissions of one project that were addressed to a
+	// program and not withdrawn, newest first: the history a review shows.
+	SubmissionPriorOfProject(ctx context.Context, arg SubmissionPriorOfProjectParams) ([]Submission, error)
 	// Locks a live program app against member changes and deletion, which
 	// take FOR NO KEY UPDATE on it (oauth.ownedApp), until the transaction
 	// ends. Taken after the submission's lock.
@@ -554,7 +680,8 @@ type Querier interface {
 	// The slug and name of apps by id, deleted ones included: a submission
 	// keeps its program's name.
 	SubmissionPrograms(ctx context.Context, ids []uuid.UUID) ([]SubmissionProgramsRow, error)
-	// A live public app by slug: what a submission may be addressed to.
+	// A live public app a maker admin verified, by slug: what a submission may
+	// be addressed to (oauth.sql PublicPrograms lists the same apps).
 	SubmissionPublicProgram(ctx context.Context, slug string) (SubmissionPublicProgramRow, error)
 	// Time at the keyboard (user_minutes, label you, as /api/v1/me/summary
 	// counts it) for one project per UTC day in [from_time, to_time), and its
@@ -569,16 +696,35 @@ type Querier interface {
 	// objects with device_id, minute (RFC 3339), result, reason and, on a
 	// mismatch, server_label, server_credited and server_cuts.
 	SubmissionSetResults(ctx context.Context, arg SubmissionSetResultsParams) error
-	// What reviewers see of submitters: username, display name and Hackatime
-	// user id (null when not linked).
-	SubmissionSubmitters(ctx context.Context, ids []uuid.UUID) ([]SubmissionSubmittersRow, error)
+	// Whether a submitter has a Logbook ban, read with the account's row
+	// locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
+	// waits for a decision or an integrity report being recorded, or the
+	// decision or report sees the ban.
+	SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error)
+	// The submitter's username and linked Slack ID ('' when none), for a
+	// program's submitter check (ADR 0023). Never served to reviewers.
+	SubmissionSubmitterNames(ctx context.Context, id uuid.UUID) (SubmissionSubmitterNamesRow, error)
 	// One of the user's devices, revoked or not.
 	SubmissionUserDevice(ctx context.Context, arg SubmissionUserDeviceParams) (SubmissionUserDeviceRow, error)
 	SubmissionWithdraw(ctx context.Context, arg SubmissionWithdrawParams) error
+	// The submissions with these ids, for the review links of the maker Admin
+	// panel's integrity inbox.
+	SubmissionsByIDs(ctx context.Context, ids []uuid.UUID) ([]Submission, error)
 	// The submissions addressed to an app, newest first. A null status or
 	// decision is no filter; decision 'none' matches submissions without one.
 	SubmissionsOfProgram(ctx context.Context, arg SubmissionsOfProgramParams) ([]Submission, error)
 	SubmissionsOfUser(ctx context.Context, userID uuid.UUID) ([]Submission, error)
+	// Queries for internal/server/submitgrant: the short-lived grants the web
+	// app gets for one browser submission step and the user's agent redeems
+	// (ADR 0009, "Browser submissions").
+	SubmitGrantInsert(ctx context.Context, arg SubmitGrantInsertParams) error
+	// The user a grant was issued to, to tell a grant of another account
+	// apart from one that is unknown, used or expired.
+	SubmitGrantOwner(ctx context.Context, tokenHash []byte) (uuid.UUID, error)
+	// Spends a grant: one that this user holds for exactly this action and
+	// request, not yet redeemed and not expired. 0 rows otherwise.
+	SubmitGrantRedeem(ctx context.Context, arg SubmitGrantRedeemParams) (int64, error)
+	SubmitGrantsDeleteExpired(ctx context.Context, now time.Time) (int64, error)
 	// Totals a user's 'you' seconds in [start_time, end_time) per rollup group.
 	SumUserMinutesByGroup(ctx context.Context, arg SumUserMinutesByGroupParams) ([]SumUserMinutesByGroupRow, error)
 	TouchAPIKey(ctx context.Context, arg TouchAPIKeyParams) error
@@ -587,8 +733,38 @@ type Querier interface {
 	// already stored a fresh level.
 	UpdateHackatimeTrust(ctx context.Context, arg UpdateHackatimeTrustParams) (int64, error)
 	UpdateSignInProfile(ctx context.Context, arg UpdateSignInProfileParams) (User, error)
+	// Gives the batch's source (editor or agent) to stored heartbeats from the
+	// Hackatime import that the batch holds again (same fields hash and time):
+	// Logbook has now received them itself. InsertHeartbeats skips them as
+	// duplicates, so without this their minutes would stay imported. rows is
+	// the array InsertHeartbeats takes. Returns the time of each heartbeat it
+	// changed. Each batch row is one primary-key probe on (user_id, time), in
+	// the one partition that holds its time.
+	UpgradeImportedHeartbeats(ctx context.Context, arg UpgradeImportedHeartbeatsParams) ([]time.Time, error)
 	UpsertHackatimeLink(ctx context.Context, arg UpsertHackatimeLinkParams) (HackatimeLink, error)
+	UserBanClear(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	UserBanSet(ctx context.Context, arg UserBanSetParams) (UserBanSetRow, error)
+	// slack_id is compared in upper case; an account without one has ''.
+	UserIDBySlackID(ctx context.Context, slackID string) (uuid.UUID, error)
+	// Logbook bans (ADR 0024). A maker admin names the account by username, by
+	// linked Slack ID or by an open integrity report. The name is read without
+	// a lock; the account is then locked by id (UserLockForBan) before anything
+	// else is, its reports included.
+	UserIDByUsername(ctx context.Context, username string) (uuid.UUID, error)
+	// Locks an account against a ban until the transaction ends, for a
+	// revocation that then locks the account's API keys, grants, codes or
+	// tokens and names the account in an audit row. FOR KEY SHARE, the lock
+	// that row's foreign key takes anyway, conflicts only with FOR UPDATE: a
+	// ban, which locks the account before those rows, commits first or waits.
+	UserLockAgainstBan(ctx context.Context, id uuid.UUID) error
+	// An account's ban state, locked until the transaction ends. A ban and an
+	// unban take it first, before the account's keys, grants, codes, tokens or
+	// reports; a decision on the account's submission (SubmissionSubmitterBanned)
+	// and an API key's creation take it too.
+	UserLockForBan(ctx context.Context, id uuid.UUID) (UserLockForBanRow, error)
+	UserSlackID(ctx context.Context, id uuid.UUID) (string, error)
 	UsernameExists(ctx context.Context, username string) (bool, error)
+	UsersListBanned(ctx context.Context) ([]UsersListBannedRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

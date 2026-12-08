@@ -1,16 +1,14 @@
 import { page } from '$app/state';
 import { app, ME } from '#lib/app.svelte.ts';
-import { addDays } from '#lib/format.ts';
-import type { Range } from '#lib/types.ts';
 import { loadFailed } from '#lib/load.ts';
-import { homeKind } from '#lib/home/kind.ts';
+import { PastCache } from '#lib/home/cache.ts';
+import { loadHome } from '#lib/home/data.ts';
+import { parseRange } from '#lib/home/range.ts';
 import type { PageLoad } from './$types';
 
-const RANGE_DAYS: Record<Range, number> = { '7d': 7, '30d': 30, year: 365 };
-
-function parseRange(v: string | null): Range {
-	return v === '30d' || v === 'year' ? v : '7d';
-}
+/** How long the home reuses summaries of past dates and the project list. */
+const PAST_TTL_MS = 5 * 60 * 1000;
+const past = new PastCache(PAST_TTL_MS);
 
 // The last home this tab showed, so a failed background reload (app.reload:
 // live updates, import progress) can keep it on screen instead of replacing
@@ -24,11 +22,12 @@ export const load: PageLoad = async ({ url, depends, parent }) => {
 	await parent();
 	if (!app.session) {
 		last = null;
+		past.clear();
 		return { kind: 'signed-out' as const };
 	}
 	const key = `${app.session.user.username} ${url.search}`;
 	try {
-		const data = await dashboard(url);
+		const data = await dashboard(url, app.session.user.id);
 		last = { key, data };
 		// Fresh data, however it was loaded (navigation, reload): not stale.
 		app.stale = false;
@@ -46,41 +45,10 @@ export const load: PageLoad = async ({ url, depends, parent }) => {
 	}
 };
 
-async function dashboard(url: URL) {
-	const api = app.api;
-	const range = parseRange(url.searchParams.get('range'));
-	const today = await api.today();
-	const end = today.end;
-	// The year (365 days) feeds the year grid, the 14-day streak strip and the
-	// previous period's totals; the range summary has the per-range breakdowns.
-	// It also tells a user with no device yet whether they have history to see.
-	const yearStart = addDays(end, -364);
-	const rangeStart = addDays(end, -(RANGE_DAYS[range] - 1));
-	const setUp = today.credited_seconds === null;
-	const [year, setup] = await Promise.all([
-		api.summary({ start: yearStart, end }),
-		setUp ? Promise.all([api.hackatime(), api.devices()]) : null
-	]);
-
-	const kind = homeKind(today, year);
-	if (kind === 'first-run' && setup) {
-		const [hackatime, devices] = setup;
-		return { kind, today, hackatime, devices };
-	}
-
-	const [projects, rangeSummary] = await Promise.all([
-		api.projects(),
-		range === 'year' ? null : api.summary({ start: rangeStart, end })
-	]);
-	const summary = rangeSummary ?? year;
-
-	for (const p of projects) app.sawActivity(p.last_activity);
+async function dashboard(url: URL, user: string) {
+	const home = await loadHome(app.api, past, user, parseRange(url.searchParams.get('range')));
+	for (const p of home.projects) app.sawActivity(p.last_activity);
 	// Live refreshes reload this; keep the agent status in the header current too.
 	void app.loadDevices();
-
-	if (kind === 'history' && setup) {
-		const [hackatime] = setup;
-		return { kind, range, year, summary, projects, hackatime };
-	}
-	return { kind: 'dashboard' as const, range, today, year, summary, projects };
+	return { kind: 'dashboard' as const, ...home };
 }

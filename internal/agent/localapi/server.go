@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,8 +54,13 @@ type Options struct {
 	OnEnqueue func()
 	// MirrorEnabled decides whether heartbeats also go to the mirror queue.
 	MirrorEnabled func(config.Config) bool
-	Logger        *slog.Logger
-	Now           func() time.Time
+	// Submitter, if set, serves the submissions the Logbook web app starts
+	// (POST /local/v1/submissions/preview and /confirm). Only the paired
+	// web origin, config.WebOrigin(Settings().ServerURL), may call them,
+	// and each call must carry a grant the Submitter redeems.
+	Submitter Submitter
+	Logger    *slog.Logger
+	Now       func() time.Time
 	// StatusBarTimeout and StatusBarTTL tune the proxy (defaults 3 s and 30 s).
 	StatusBarTimeout, StatusBarTTL time.Duration
 	// OTLP, if set, serves POST /v1/metrics and POST /v1/logs (Claude Code's
@@ -108,13 +114,17 @@ func (s *Server) Handler(port int) http.Handler {
 		mux.HandleFunc("GET "+p.prefix+"/users/current/statusbar/today", s.statusBar)
 	}
 	mux.HandleFunc("POST /local/v1/events", s.events)
-	mux.HandleFunc("GET /local/v1/status", s.statusJSON)
+	mux.HandleFunc("GET "+statusPath, s.statusJSON)
 	mux.HandleFunc("GET /{$}", s.statusPage)
+	if s.opt.Submitter != nil {
+		mux.HandleFunc("POST "+previewPath, s.submitPreview)
+		mux.HandleFunc("POST "+confirmPath, s.submitConfirm)
+	}
 	if s.opt.OTLP != nil {
 		mux.Handle("POST /v1/metrics", s.opt.OTLP)
 		mux.Handle("POST /v1/logs", s.opt.OTLP)
 	}
-	return guard(port, mux)
+	return guard(port, s.opt.Settings, mux)
 }
 
 // Serve serves on ln until ctx is done, then shuts down gracefully.
@@ -123,11 +133,16 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	if !ok {
 		return fmt.Errorf("local API needs a TCP listener, got %T", ln.Addr())
 	}
+	writeTimeout := 30 * time.Second
+	if s.opt.Submitter != nil {
+		// A confirm answers after its upload (up to 20 minutes).
+		writeTimeout = 25 * time.Minute
+	}
 	srv := &http.Server{
 		Handler:           s.Handler(addr.Port),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(s.opt.Logger.Handler(), slog.LevelWarn),
@@ -152,8 +167,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 }
 
 // guard rejects requests that aren't from this machine or that a browser
-// sent on behalf of another site.
-func guard(port int, next http.Handler) http.Handler {
+// sent on behalf of another site. The paired Logbook web origin is the one
+// exception (ADR 0009, "Browser submissions"): it may read the agent's
+// version and capabilities and call the two submission routes, with CORS;
+// the routes themselves require a grant. Those routes take no request
+// without that origin.
+func guard(port int, settings func() config.Config, next http.Handler) http.Handler {
 	p := strconv.Itoa(port)
 	hosts := []string{"127.0.0.1:" + p, "localhost:" + p}
 	origins := []string{"http://127.0.0.1:" + p, "http://localhost:" + p}
@@ -167,18 +186,95 @@ func guard(port int, next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "bad host")
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" && !matchesAny(o, origins) {
-			writeError(w, http.StatusForbidden, "cross-origin requests are not allowed")
+		origin := r.Header.Get("Origin")
+		if origin != "" && !matchesAny(origin, origins) {
+			web := config.WebOrigin(settings().ServerURL)
+			if web == "" || !strings.EqualFold(origin, web) {
+				writeError(w, http.StatusForbidden, "cross-origin requests are not allowed")
+				return
+			}
+			serveWeb(w, r, origin, next)
 			return
 		}
 		if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
 			writeError(w, http.StatusForbidden, "cross-site requests are not allowed")
 			return
 		}
+		if r.URL.Path == previewPath || r.URL.Path == confirmPath {
+			writeError(w, http.StatusForbidden, "submissions are started from the Logbook website; on the command line, use `logbook submit`")
+			return
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// webRoutes are the routes the paired web origin may call, with their
+// method.
+var webRoutes = map[string]string{
+	statusPath:  http.MethodGet,
+	previewPath: http.MethodPost,
+	confirmPath: http.MethodPost,
+}
+
+// webHeaders are the request headers the web origin may send.
+var webHeaders = []string{"content-type", strings.ToLower(GrantHeader)}
+
+// serveWeb serves a request from the paired web origin: CORS preflights
+// for its routes, and the routes themselves with CORS headers. Every other
+// route is refused.
+func serveWeb(w http.ResponseWriter, r *http.Request, origin string, next http.Handler) {
+	method, ok := webRoutes[r.URL.Path]
+	if !ok {
+		writeError(w, http.StatusForbidden, "cross-origin requests are not allowed")
+		return
+	}
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", origin)
+	h.Set("Vary", "Origin")
+	if r.Method == http.MethodOptions {
+		if r.Header.Get("Access-Control-Request-Method") != method || !headersAllowed(r) {
+			writeError(w, http.StatusForbidden, "preflight not allowed")
+			return
+		}
+		h.Set("Access-Control-Allow-Methods", method)
+		h.Set("Access-Control-Allow-Headers", "Content-Type, "+GrantHeader)
+		// Chrome's Private Network Access preflight asks for this.
+		if r.Header.Get("Access-Control-Request-Private-Network") == "true" {
+			h.Set("Access-Control-Allow-Private-Network", "true")
+		}
+		h.Set("Access-Control-Max-Age", "600")
+		h.Add("Vary", "Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), webKey{}, true)))
+}
+
+// webKey marks a request from the paired web origin.
+type webKey struct{}
+
+func fromWeb(r *http.Request) bool {
+	v, _ := r.Context().Value(webKey{}).(bool)
+	return v
+}
+
+// headersAllowed reports whether a preflight asks only for webHeaders.
+// Names are case-insensitive and comma-separated, and may be split across
+// several header lines.
+func headersAllowed(r *http.Request) bool {
+	for _, line := range r.Header.Values("Access-Control-Request-Headers") {
+		for name := range strings.SplitSeq(line, ",") {
+			name = strings.ToLower(strings.TrimSpace(name))
+			if name != "" && !slices.Contains(webHeaders, name) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func matchesAny(v string, allowed []string) bool {
@@ -209,11 +305,22 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// webStatus is what the web origin may read of the status: enough to
+// decide whether to offer submitting from the page.
+type webStatus struct {
+	Version      string   `json:"version"`
+	Capabilities []string `json:"capabilities"`
+}
+
 func (s *Server) statusJSON(w http.ResponseWriter, r *http.Request) {
 	snap, err := s.opt.Status(r.Context())
 	if err != nil {
 		s.opt.Logger.ErrorContext(r.Context(), "building status", "err", err)
 		writeError(w, http.StatusInternalServerError, "could not read status")
+		return
+	}
+	if fromWeb(r) {
+		writeJSON(w, http.StatusOK, webStatus{Version: snap.Version, Capabilities: snap.Capabilities})
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)

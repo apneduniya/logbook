@@ -1,0 +1,47 @@
+{
+  "description": "The person types in the editor for an hour, saving now and then, and the editor plugin sends a heartbeat every 20 to 90 s with the cursor moved. The activity sensor stalls from 10:10 to 10:13 (failed idle reads emit no sample), so 10:10, 10:11 and 10:12 have no sample of their own. Under v2 a minute with no sample takes presence from a moving heartbeat in it or the 2 minutes before it, as on a device with no idle source, and is flagged low_signal: every minute is credited (30 min), 10:10 to 10:12 flagged low_signal. Without that rule v2 would leave the stall idle (27 min). v1 credits 30 min too, the stall through its 3-minute grace and unflagged (a sample is within 2 minutes of each stall minute).",
+  "date": "2026-11-20",
+  "window": {
+    "From": "10:00:00",
+    "To": "10:30:00"
+  },
+  "seed": 1,
+  "repos": [
+    {
+      "path": "/home/sam/app",
+      "project": "app"
+    }
+  ],
+  "inputs": [
+    {
+      "from": "09:30:00",
+      "to": "10:31:00",
+      "gap_min": 0.2,
+      "gap_max": 3
+    }
+  ],
+  "samples": [
+    {
+      "from": "09:30:00",
+      "to": "10:10:00",
+      "focus": "editor"
+    },
+    {
+      "from": "10:13:00",
+      "to": "10:32:00",
+      "focus": "editor"
+    }
+  ],
+  "heartbeats": [
+    {
+      "from": "09:30:00",
+      "to": "10:31:00",
+      "every_min": 20,
+      "every_max": 90,
+      "project": "app",
+      "entity": "/home/sam/app/main.go",
+      "write_every": 3,
+      "cursor": true
+    }
+  ]
+}

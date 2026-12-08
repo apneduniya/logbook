@@ -137,7 +137,7 @@ func (s *Service) loadSession(w http.ResponseWriter, r *http.Request) (u httpapi
 			s.setSessionCookie(w, c.Value, newExpiry)
 		}
 	}
-	u = httpapi.CurrentUser{ID: row.UserID, Username: row.Username, Role: row.Role, Via: "session"}
+	u = httpapi.CurrentUser{ID: row.UserID, Username: row.Username, Role: row.Role, SlackID: row.SlackID, Banned: row.Banned, Via: "session"}
 	return u, sess, true, nil
 }
 
@@ -151,9 +151,15 @@ func csrfOK(r *http.Request, sess session) bool {
 }
 
 var (
-	errNotSignedIn = httpapi.Errorf(http.StatusUnauthorized, nil, "not signed in")
-	errBadCSRF     = httpapi.Errorf(http.StatusForbidden, nil, "missing or invalid CSRF token")
+	errNotSignedIn       = httpapi.Errorf(http.StatusUnauthorized, nil, "not signed in")
+	errBadCSRF           = httpapi.Errorf(http.StatusForbidden, nil, "missing or invalid CSRF token")
+	errAccountRestricted = httpapi.Errorf(http.StatusForbidden, nil, "this Logbook account is restricted")
 )
+
+func restrictedSessionPathAllowed(r *http.Request) bool {
+	return (r.URL.Path == "/api/v1/session" && (r.Method == http.MethodGet || r.Method == http.MethodDelete)) ||
+		(r.URL.Path == "/auth/logout" && r.Method == http.MethodPost)
+}
 
 // RequireSession lets a request through only with a valid session cookie
 // (401 otherwise) and, on methods other than GET/HEAD/OPTIONS, a matching
@@ -166,6 +172,8 @@ func (s *Service) RequireSession(next http.Handler) http.Handler {
 			httpapi.WriteError(w, r, err)
 		case !found:
 			httpapi.WriteError(w, r, errNotSignedIn)
+		case u.Banned && !restrictedSessionPathAllowed(r):
+			httpapi.WriteError(w, r, errAccountRestricted)
 		case !isSafeMethod(r.Method) && !csrfOK(r, sess):
 			httpapi.WriteError(w, r, errBadCSRF)
 		default:
@@ -177,7 +185,9 @@ func (s *Service) RequireSession(next http.Handler) http.Handler {
 
 // OptionalSession attaches the session user when there is one and passes
 // anonymous requests through. On unsafe methods a session without a valid
-// CSRF token is ignored, so the request proceeds as anonymous.
+// CSRF token is ignored, so the request proceeds as anonymous. So is the
+// session of a banned account: GET /oauth/authorize then can't issue it a
+// code from an earlier grant.
 func (s *Service) OptionalSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, sess, found, err := s.loadSession(w, r)
@@ -185,7 +195,7 @@ func (s *Service) OptionalSession(next http.Handler) http.Handler {
 			httpapi.WriteError(w, r, err)
 			return
 		}
-		if found && (isSafeMethod(r.Method) || csrfOK(r, sess)) {
+		if found && !u.Banned && (isSafeMethod(r.Method) || csrfOK(r, sess)) {
 			r = r.WithContext(withSession(httpapi.WithUser(r.Context(), u), sess))
 		}
 		next.ServeHTTP(w, r)

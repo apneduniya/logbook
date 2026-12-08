@@ -83,7 +83,7 @@
 					<ConfirmButton
 						label="Remove"
 						name="Remove {m.username}"
-						ask="Remove {m.username}? They lose this inbox at once."
+						ask="Remove {m.username}? They lose this inbox and any Fraud Squad access at once, and are signed out of the app."
 						confirm="Remove"
 						run={async () => {
 							await appState.api.removeAppMember(app.id, m.username);

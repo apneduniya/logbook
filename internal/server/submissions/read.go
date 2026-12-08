@@ -34,24 +34,15 @@ type Decision struct {
 	At time.Time `json:"at"`
 }
 
-// Submitter is what reviewers see of the person who submitted.
-type Submitter struct {
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	// HackatimeID is the linked Hackatime user id, null when not linked.
-	HackatimeID *int64 `json:"hackatime_id"`
-}
-
-// Summary is a submission in a list (docs/api/submissions.md).
+// Summary is a submission in a list (docs/api/submissions.md). It never
+// names the submitter: program reviews are anonymous (ADR 0023).
 type Summary struct {
 	ID      uuid.UUID `json:"id"`
 	Project string    `json:"project"`
 	From    string    `json:"from"`
 	To      string    `json:"to"`
-	// User is set in a program's lists, never in the submitter's own.
-	User    *Submitter `json:"user,omitempty"`
-	Program *Program   `json:"program"`
-	Status  string     `json:"status"`
+	Program *Program  `json:"program"`
+	Status  string    `json:"status"`
 	// Error says why a failed submission failed; only the submitter sees it.
 	Error          string            `json:"error,omitempty"`
 	CountedSeconds int64             `json:"counted_seconds"`
@@ -63,10 +54,13 @@ type Summary struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Detail is a submission with its packet, null unless it is ready.
+// Detail is a submission with its packet, null unless it is ready. History
+// is set only in a program's view of a ready submission; the program's
+// handler serializes it.
 type Detail struct {
 	Summary
-	Packet *submission.Packet `json:"packet"`
+	Packet  *submission.Packet `json:"packet"`
+	History *History           `json:"-"`
 }
 
 // view says who a summary is for.
@@ -77,17 +71,16 @@ const (
 	forProgram
 )
 
-// summaries builds the summaries of rows, reading their programs, latest
-// decisions and (for programs) submitters in one query each.
+// summaries builds summaries of rows, reading their programs and latest
+// decisions.
 func (s *Service) summaries(ctx context.Context, rows []db.Submission, v view) ([]Summary, error) {
 	ids := make([]uuid.UUID, len(rows))
-	var apps, users []uuid.UUID
+	var apps []uuid.UUID
 	for i, r := range rows {
 		ids[i] = r.ID
 		if r.ProgramAppID.Valid {
 			apps = append(apps, r.ProgramAppID.Bytes)
 		}
-		users = append(users, r.UserID)
 	}
 	programs, err := s.programs(ctx, apps)
 	if err != nil {
@@ -96,12 +89,6 @@ func (s *Service) summaries(ctx context.Context, rows []db.Submission, v view) (
 	decisions, err := s.decisions(ctx, ids)
 	if err != nil {
 		return nil, err
-	}
-	var submitters map[uuid.UUID]Submitter
-	if v == forProgram {
-		if submitters, err = s.submitters(ctx, users); err != nil {
-			return nil, err
-		}
 	}
 	out := make([]Summary, len(rows))
 	for i, r := range rows {
@@ -119,9 +106,6 @@ func (s *Service) summaries(ctx context.Context, rows []db.Submission, v view) (
 		}
 		if v == forSubmitter {
 			sum.Error = r.Error
-		} else {
-			u := submitters[r.UserID]
-			sum.User = &u
 		}
 		if r.Status != StatusWithdrawn {
 			link, err := s.reviewURL(r)
@@ -174,26 +158,6 @@ func (s *Service) decisions(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 	return out, nil
 }
 
-func (s *Service) submitters(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Submitter, error) {
-	out := map[uuid.UUID]Submitter{}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	rows, err := s.st.SubmissionSubmitters(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("reading submitters: %w", err)
-	}
-	for _, r := range rows {
-		u := Submitter{Username: r.Username, DisplayName: r.DisplayName}
-		if r.HackatimeUserID.Valid {
-			id := r.HackatimeUserID.Int64
-			u.HackatimeID = &id
-		}
-		out[r.ID] = u
-	}
-	return out, nil
-}
-
 // detail is a submission's summary plus its packet as served.
 func (s *Service) detail(ctx context.Context, sub db.Submission, v view) (Detail, error) {
 	sums, err := s.summaries(ctx, []db.Submission{sub}, v)
@@ -201,18 +165,21 @@ func (s *Service) detail(ctx context.Context, sub db.Submission, v view) (Detail
 		return Detail{}, err
 	}
 	d := Detail{Summary: sums[0]}
+	if v == forProgram {
+		if d.History, err = s.history(ctx, sub); err != nil {
+			return Detail{}, err
+		}
+	}
 	if d.ReviewURL != nil {
-		d.Packet, err = s.servePacket(ctx, sub, *d.ReviewURL)
+		d.Packet, err = s.servePacket(ctx, sub, *d.ReviewURL, v == forSubmitter)
 	}
 	return d, err
 }
 
-// servePacket returns a ready submission's stored packet with what is
-// filled in when it is served: the submitter's trust level now (masked),
-// when it was checked, whether Hackatime is linked now and, for a
-// submitter linked at submission, whether it is another account now; the
-// justification with the link, and the day the raw rows are deleted. It is nil unless the submission is ready.
-func (s *Service) servePacket(ctx context.Context, sub db.Submission, link string) (*submission.Packet, error) {
+// servePacket returns a ready submission's packet. Program-facing responses
+// omit Hackatime trust details; the submitter's own response includes the
+// masked current trust state. Both receive a justification and raw-row expiry.
+func (s *Service) servePacket(ctx context.Context, sub db.Submission, link string, includeTrust bool) (*submission.Packet, error) {
 	if sub.Status != StatusReady || sub.Packet == nil {
 		return nil, nil
 	}
@@ -220,19 +187,24 @@ func (s *Service) servePacket(ctx context.Context, sub db.Submission, link strin
 	if err := json.Unmarshal(sub.Packet, &p); err != nil {
 		return nil, fmt.Errorf("decoding packet of %s: %w", sub.ID, err)
 	}
-	t, err := readTrust(ctx, s.st, sub.UserID)
-	if err != nil {
-		return nil, err
-	}
-	p.Trust.Now = maskTrust(t.Level, t.Linked)
-	p.Trust.HackatimeLinkedNow = &t.Linked
-	if sub.HackatimeUserID.Valid {
-		changed := t.Linked && t.HackatimeID != sub.HackatimeUserID.Int64
-		p.Trust.HackatimeAccountChanged = &changed
-	}
-	if t.CheckedAt != nil {
-		at := t.CheckedAt.UTC()
-		p.Trust.CheckedAt = &at
+	if includeTrust {
+		t, err := readTrust(ctx, s.st, sub.UserID)
+		if err != nil {
+			return nil, err
+		}
+		p.Trust.Now = maskTrust(t.Level, t.Linked)
+		p.Trust.HackatimeLinkedNow = &t.Linked
+		if sub.HackatimeUserID.Valid {
+			changed := t.Linked && t.HackatimeID != sub.HackatimeUserID.Int64
+			p.Trust.HackatimeAccountChanged = &changed
+		}
+		if t.CheckedAt != nil {
+			at := t.CheckedAt.UTC()
+			p.Trust.CheckedAt = &at
+		}
+	} else {
+		p.Trust = submission.Trust{}
+		p.OmitTrust()
 	}
 	p.Justification = submission.Justification(p, link)
 	p.RawRowsDeletedAfter = rawDeletedAfter(sub).Format(time.DateOnly)

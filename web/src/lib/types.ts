@@ -6,10 +6,13 @@ export interface User {
 	username: string;
 	display_name: string;
 	email: string;
+	slack_id: string;
 	avatar_url: string;
 	timezone: string;
 	profile_public: boolean;
 	role: string;
+	banned: boolean;
+	ban_reason: string;
 	created_at: string;
 }
 
@@ -17,6 +20,7 @@ export interface Session {
 	user: User;
 	csrf_token: string;
 	expires_at: string;
+	admin_panel_access: boolean;
 }
 
 export interface Named {
@@ -33,7 +37,14 @@ export interface Labels {
 export interface Day {
 	date: string;
 	seconds: number;
-	credited_seconds: number;
+	credited_seconds: number | null;
+	ai_seconds: number;
+}
+
+export interface RhythmBucket {
+	weekday: number;
+	hour: number;
+	seconds: number;
 }
 
 export interface Summary {
@@ -44,11 +55,20 @@ export interface Summary {
 	labels: Labels;
 	credited_seconds: number | null;
 	credited_labels: Labels | null;
-	multi_device_minutes: number;
-	projects: { name: string; seconds: number; credited_seconds: number | null }[];
+	multi_device_minutes: number | null;
+	projects: {
+		name: string;
+		seconds: number;
+		credited_seconds: number | null;
+		ai_seconds: number;
+	}[];
 	languages: Named[];
 	editors: Named[];
+	/** Agent time per AI tool; servers before 2026-12-08 fold it into `editors` instead. */
+	ai_editors?: Named[];
+	operating_systems: Named[];
 	categories: Named[];
+	coding_rhythm: RhythmBucket[];
 	days: Day[];
 }
 
@@ -59,7 +79,11 @@ export interface Today extends Summary {
 export interface Project {
 	name: string;
 	total_seconds: number;
+	/** Raw project activity grouped by its originating source. */
+	hackatime_seconds?: number;
+	logbook_seconds?: number;
 	credited_seconds: number | null;
+	ai_seconds: number;
 	last_activity: string | null;
 	languages: Named[];
 	repo_url: string;
@@ -160,7 +184,7 @@ export type HackatimeLink =
 	  };
 
 /** The dashboard's range switch. */
-export type Range = '7d' | '30d' | 'year';
+export type Range = 'all' | '7d' | '30d' | 'year';
 
 // Submissions and review (docs/api/submissions.md). Days are YYYY-MM-DD UTC.
 
@@ -173,7 +197,7 @@ export interface ProgramRef {
 	name: string;
 }
 
-/** What reviewers see of the person who submitted. */
+/** Legacy submitter shape; current reviewer APIs omit this data. */
 export interface Submitter {
 	username: string;
 	display_name: string;
@@ -192,6 +216,25 @@ export interface Decision {
 	at: string;
 }
 
+/**
+ * The submitter's earlier submission of the same project to the same
+ * program: no submitter, reviewer, reason or link.
+ */
+export interface PriorSubmission {
+	from: string;
+	to: string;
+	status: SubmissionStatus;
+	counted_seconds: number;
+	decision: {
+		value: DecisionValue;
+		approved_seconds: number | null;
+	} | null;
+	created_at: string;
+}
+
+/** A program's question about a submission: one username or one Slack ID. */
+export type SubmitterQuery = { username: string } | { slack_id: string };
+
 /** Distinct submitted minutes by re-check result. */
 export interface MinuteCounts {
 	verified: number;
@@ -199,13 +242,13 @@ export interface MinuteCounts {
 	unbacked: number;
 }
 
-/** A submission in a list: the submitter's own, or a program's inbox (with `user`). */
+/** A submission in a list. Program review responses never include submitter identity. */
 export interface SubmissionSummary {
 	id: string;
 	project: string;
 	from: string;
 	to: string;
-	/** Set in a program's inbox, never in the submitter's own list. */
+	/** Accepted only for older cached responses; the server no longer sends it. */
 	user?: Submitter;
 	program: ProgramRef | null;
 	status: SubmissionStatus;
@@ -222,9 +265,13 @@ export interface SubmissionSummary {
 
 export interface SubmissionDetail extends SubmissionSummary {
 	packet: Packet | null;
+	/** The program's view of a ready submission only: earlier ones to this program, newest first. */
+	prior_submissions?: PriorSubmission[];
+	/** With prior_submissions: how many earlier ones went to other programs. */
+	prior_submissions_elsewhere?: number;
 }
 
-/** A Hackatime trust level as programs see it (masked). */
+/** Hackatime trust data on a user's own submission detail; program review omits it. */
 export type TrustLevel = 'blue' | 'green' | 'red';
 
 export interface PacketTrust {
@@ -302,7 +349,8 @@ export interface PacketMismatch {
 export interface Packet {
 	rules_version: string;
 	counted_seconds: number;
-	trust: PacketTrust;
+	/** Omitted from program review responses; available on the submitter's own detail. */
+	trust?: PacketTrust;
 	raw_seconds: number;
 	raw_ai_seconds: number;
 	one_third_rule_seconds: number;
@@ -327,7 +375,8 @@ export interface Review {
 		from: string;
 		to: string;
 		status: SubmissionStatus;
-		user: Submitter;
+		/** Legacy field accepted by the client; omitted by the current server. */
+		user?: Submitter;
 		program: ProgramRef | null;
 		created_at: string;
 		/** The packet's version; a decision sends it back. */
@@ -335,6 +384,13 @@ export interface Review {
 	};
 	packet?: Packet | null;
 	decision?: Decision | null;
+	/**
+	 * Set once ready, when addressed to a program: the submitter's earlier
+	 * submissions of this project to this program, newest first.
+	 */
+	prior_submissions?: PriorSubmission[];
+	/** With prior_submissions: how many earlier ones went to other programs. */
+	prior_submissions_elsewhere?: number;
 }
 
 /** The body of POST /api/v1/review/{token}/decision. */
@@ -364,6 +420,11 @@ export interface App {
 	redirect_uris: string[];
 	homepage_url: string;
 	public: boolean;
+	scopes: string[];
+	verification_status: 'unverified' | 'pending' | 'verified' | 'rejected';
+	verification_note: string;
+	/** When a maker admin last rejected the app; until one verifies it, nobody can sign in with it. */
+	rejected_at?: string | null;
 	confidential: boolean;
 	role: AppRole;
 	owner_username: string;
@@ -385,6 +446,8 @@ export interface AppCreate {
 	public: boolean;
 	/** Defaults to true; false makes a public client (no secret, PKCE required). */
 	confidential?: boolean;
+	/** Scopes the owner is requesting; `profile` is required. */
+	scopes: ('profile' | 'read')[];
 }
 
 export interface AppPatch {
@@ -396,10 +459,86 @@ export interface AppPatch {
 
 export interface AppMember {
 	username: string;
+	/** Your own linked Slack ID on your own row; empty on everyone else's. */
+	slack_id: string;
 	role: AppRole;
 	added_at: string;
 	/** null for the owner, or once the adder's account is gone. */
 	added_by: string | null;
+}
+
+/** A submitted request for separate Fraud Squad access. */
+export interface FraudApplication {
+	id: string;
+	app_id: string;
+	app_name: string;
+	app_slug: string;
+	organization: string;
+	purpose: string;
+	slack_ids: string[];
+	applicant_username?: string;
+	applicant_email?: string;
+	/** revoked: approved, then ended by a maker admin or an edit of the app. */
+	status: 'pending' | 'approved' | 'rejected' | 'revoked';
+	decision_note: string;
+	created_at: string;
+	reviewed_at?: string;
+}
+
+/** OAuth app details shown to the maker Admin review panel. */
+export interface OAuthAppReview {
+	id: string;
+	name: string;
+	slug: string;
+	homepage_url: string;
+	redirect_uris: string[];
+	scopes: string[];
+	verification_status: 'unverified' | 'pending' | 'verified' | 'rejected';
+	verification_note: string;
+	/** Set on a pending app a maker admin rejected before; verification_note says why. */
+	rejected_at: string | null;
+	owner_username: string;
+	owner_email: string;
+	/** The app's approved Fraud Squad roster. */
+	fraud_slack_ids: string[];
+	created_at: string;
+	/** Names the name, homepage, redirect URIs and scopes shown; a decision sends it back. */
+	version: string;
+}
+
+export interface IntegrityReport {
+	id: string;
+	submission_id: string;
+	user_id: string;
+	username: string;
+	slack_id: string;
+	project: string;
+	mismatch_minutes: number;
+	finding: 'minute_mismatch' | 'signed_evidence_mismatch';
+	created_at: string;
+	/** The submission's first and last UTC day. */
+	from: string;
+	to: string;
+	/** The program it went to, '' for none. */
+	program: string;
+	submission_status: 'verifying' | 'ready' | 'failed' | 'withdrawn';
+	/** The reason a failed check gave, naming the device; '' unless failed. */
+	failure: string;
+	/** The newest mismatched minutes: what the device said and what the server got. */
+	mismatches: PacketMismatch[] | null;
+	/** The submission's review link, null once withdrawn. */
+	review_url: string | null;
+}
+
+/** The account a ban or unban names: one username, Slack ID or (ban only) open report. */
+export type BanTarget = { username: string } | { slack_id: string } | { report_id: string };
+
+export interface BannedAccount {
+	id: string;
+	username: string;
+	slack_id: string;
+	ban_reason: string;
+	banned_at: string | null;
 }
 
 /** A live public program, for the submit picker. */

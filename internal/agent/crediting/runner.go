@@ -381,7 +381,7 @@ func (r *Runner) compute(ctx context.Context, now, through time.Time, st settleS
 		keep.from = through
 	}
 	if keep.to.After(keep.from) {
-		run := localdb.Run{Key: key, From: keep.from, To: keep.to, Minutes: minuteRows(keep, res), Removal: removal}
+		run := localdb.Run{Key: key, From: keep.from, To: keep.to, Minutes: minuteRows(keep, res, in), Removal: removal}
 		if st.settled {
 			run.FinalBefore = finalBefore(s.to.Add(-r.ahead))
 		}

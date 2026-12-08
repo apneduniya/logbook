@@ -66,18 +66,19 @@ func newUser(t testing.TB, st *store.Store, timezone string) uuid.UUID {
 }
 
 type minuteRow struct {
-	Minute                              time.Time
-	Project, Language, Editor, Category string
-	Label                               string
-	Seconds                             int16
+	Minute                                               time.Time
+	Project, Language, Editor, OperatingSystem, Category string
+	Label                                                string
+	Seconds                                              int16
+	Imported                                             bool
 }
 
 func minutesOf(t testing.TB, st *store.Store, userID uuid.UUID) []minuteRow {
 	t.Helper()
 	rows, err := st.Pool.Query(context.Background(),
-		`SELECT minute, project, language, editor, category, label, seconds
+		`SELECT minute, project, language, editor, operating_system, category, label, seconds, imported
 		 FROM user_minutes WHERE user_id = $1
-		 ORDER BY minute, project, language, editor, category, label`, userID)
+		 ORDER BY minute, project, language, editor, operating_system, category, label`, userID)
 	if err != nil {
 		t.Fatalf("reading user_minutes: %v", err)
 	}
@@ -85,7 +86,8 @@ func minutesOf(t testing.TB, st *store.Store, userID uuid.UUID) []minuteRow {
 	var out []minuteRow
 	for rows.Next() {
 		var r minuteRow
-		if err := rows.Scan(&r.Minute, &r.Project, &r.Language, &r.Editor, &r.Category, &r.Label, &r.Seconds); err != nil {
+		if err := rows.Scan(&r.Minute, &r.Project, &r.Language, &r.Editor, &r.OperatingSystem, &r.Category,
+			&r.Label, &r.Seconds, &r.Imported); err != nil {
 			t.Fatalf("scanning user_minutes: %v", err)
 		}
 		r.Minute = r.Minute.UTC()
@@ -121,6 +123,7 @@ func beat(at time.Time, project string) wire.Heartbeat {
 func randomTimeline(rng *rand.Rand, start time.Time, n int) []wire.Heartbeat {
 	projects := []string{"alpha", "beta", ""}
 	languages := []string{"Go", "Rust", "Python"}
+	systems := []string{"linux", "macos", ""}
 	out := make([]wire.Heartbeat, n)
 	cur := start
 	for i := range out {
@@ -131,6 +134,7 @@ func randomTimeline(rng *rand.Rand, start time.Time, n int) []wire.Heartbeat {
 		cur = cur.Add(gap)
 		h := beat(cur, projects[rng.IntN(len(projects))])
 		h.Language = languages[rng.IntN(len(languages))]
+		h.OperatingSystem = systems[rng.IntN(len(systems))]
 		h.Entity = fmt.Sprintf("/src/file%d.go", i)
 		out[i] = h
 	}

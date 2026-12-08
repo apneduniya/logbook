@@ -91,7 +91,7 @@ What remains is **credited** time. The rules are public, versioned and covered b
 | 3 | Motivating in its own right | Personal dashboard and weekly recap; counts personal projects too |
 | 4 | Passive | Agent starts at login. Editor heartbeats work as with WakaTime. Multi-project switching handled per minute |
 | 5 | Server, accounts, public profiles, projects, git, live dashboard | Go server. Hack Club sign-in. Profiles are public by default. GitHub-linked projects. Live updates over SSE |
-| 6 | Privacy friendly | Only timings and counts. Prompts, code and transcripts stay on the device unless the user submits them |
+| 6 | Privacy friendly | Editor heartbeats (what WakaTime plugins already send), labelled minutes and a daily signed hash leave the device, plus, for a minute an AI agent worked in, which AI tool it was (such as `claude-code`; accepted by the owner on 2026-12-08, ADR 0006). Prompts, code and transcripts never do; submitting adds only the evidence rows the server needs to re-check the hours. Investigators on a Fraud Squad roster a maker admin approved, like server admins, can read any account's raw activity, file paths included, through the read-only admin API, and every read is audited; the in-app privacy docs say so (accepted by the owner on 2026-12-08, THREAT-MODEL.md) |
 | 7 | All models and harnesses | A plugin interface, with Claude Code, Codex, Gemini CLI, OpenCode, Cursor and Copilot (VS Code) in V1. Every WakaTime plugin works unchanged |
 | 8 | Windows, Mac and Linux, on low-spec machines | One static Go binary per OS |
 | 9 | Trustworthy | Conservative credited hours. A daily, signed evidence hash chain. Hackatime trust levels carried over |
@@ -121,9 +121,10 @@ Hardware, opt-in timelapse, journaling, leaderboards, Slack status.
 - **Counting rules.** We need Zach to confirm that hours read from Logbook, and mirrored to Hackatime, count toward the 1,000 projects. Ketan is asking.
 - **Cut rules too harsh or too soft.** Tune them on real sessions; every cut is visible and can be appealed.
 - **Windows on old hardware.** Test there from the moment the agent exists.
-- **Identity and bans.** Rely on Hackatime trust levels until HQ agrees to something else.
+- **Identity and bans.** Hackatime trust levels gate submitting and approving. Logbook also bans accounts for evidence of a modified client, which Hackatime can't see (ADR 0024, accepted by the owner on 2026-12-08); HQ should agree to that before the pilot.
 
 ## Open decisions
 
 - Production hosting: AWS credits for the pilot, then whatever HQ prefers.
 - Final product name and domain. "Logbook" is the working name; dev runs on a boogles.dev subdomain.
+- A cutoff date for rules v1. The server accepts v1 minutes from any device, because v0.2.0 agents keep computing v1 until people upgrade. A modified agent can use that to count with v1's more generous presence rule (`docs/STRUGGLE-RULES.md`, "Rules versions").

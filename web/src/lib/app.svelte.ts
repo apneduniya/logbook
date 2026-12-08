@@ -17,7 +17,7 @@ const RELOAD_RETRY_MS = 30_000;
 /** How long to wait before reopening a live stream the server refused. */
 const LIVE_RETRY_MS = 30_000;
 
-/** Activity this recent shows as "tracking now". */
+/** How long recent project data remains visible in the status area. */
 const LIVE_WINDOW_MS = 3 * 60 * 1000;
 
 export class AppState {
@@ -49,9 +49,14 @@ export class AppState {
 	#missed = false;
 	#reloading: Promise<boolean> | null = null;
 	#next: Promise<boolean> | null = null;
+	#checkingBan = false;
 
 	constructor(origin: string) {
-		this.api = new Api(origin, () => this.#sessionEnded());
+		this.api = new Api(
+			origin,
+			() => this.#sessionEnded(),
+			() => void this.#refused()
+		);
 	}
 
 	get user() {
@@ -68,7 +73,7 @@ export class AppState {
 		return u ? u.display_name.split(' ')[0] || u.username : '';
 	}
 
-	/** True while there has been activity in the last few minutes. */
+	/** True while project data has been recorded in the last few minutes. */
 	get live(): boolean {
 		return this.lastActivity !== null && this.now - this.lastActivity < LIVE_WINDOW_MS;
 	}
@@ -151,7 +156,9 @@ export class AppState {
 	}
 
 	#syncStream(): void {
-		const want = !!this.session && document.visibilityState === 'visible';
+		// A banned account's stream is refused: it shows only its notice.
+		const want =
+			!!this.session && !this.session.user.banned && document.visibilityState === 'visible';
 		if (want && !this.#source && !this.#retry) {
 			const src = this.api.liveMe();
 			let opened = false;
@@ -233,8 +240,13 @@ export class AppState {
 		// Changes during the outage are lost; refresh once the stream is back.
 		this.#missed = true;
 		try {
-			if (!(await this.api.session())) {
+			const s = await this.api.session();
+			if (!s) {
 				this.#sessionEnded();
+				return;
+			}
+			if (s.user.banned) {
+				this.#bannedNow(s);
 				return;
 			}
 		} catch {
@@ -268,6 +280,31 @@ export class AppState {
 		if (this.session === null) return;
 		this.#signedOut();
 		void goto(resolve('/'), { refreshAll: true });
+	}
+
+	/**
+	 * A call was refused (403). The API refuses every call of an account
+	 * banned since this tab loaded the session, so read it again and, if
+	 * that is what happened, show the ban notice instead of the error.
+	 */
+	async #refused(): Promise<void> {
+		if (!this.session || this.session.user.banned || this.#checkingBan) return;
+		this.#checkingBan = true;
+		try {
+			const s = await this.api.session();
+			if (s?.user.banned) this.#bannedNow(s);
+		} catch {
+			// Offline or a server error: the page shows its own error.
+		} finally {
+			this.#checkingBan = false;
+		}
+	}
+
+	/** The account was banned while this tab was open: stop, and show /banned. */
+	#bannedNow(s: Session): void {
+		this.#signedOut();
+		this.session = s;
+		void goto(resolve('/banned'), { replaceState: true });
 	}
 }
 

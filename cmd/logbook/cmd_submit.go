@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/apneduniya/logbook/internal/agent/config"
 	"github.com/apneduniya/logbook/internal/agent/crediting"
@@ -66,7 +64,7 @@ func runSubmit(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 		return err
 	}
 	return submit.Run(ctx, req, submit.Env{
-		Server:   serverapi.New(submitHTTPClient(), version.UserAgent()),
+		Server:   serverapi.New(daemon.NewSubmitHTTPClient(), version.UserAgent()),
 		Target:   serverapi.Target{BaseURL: server, APIKey: cfg.APIKey},
 		DeviceID: deviceID,
 		Prove: func(ctx context.Context, keys []replay.Key) (crediting.Proofs, error) {
@@ -110,31 +108,9 @@ func parseSubmit(args []string) (submit.Request, error) {
 
 // thisDevice returns the device id this agent registered with server.
 func thisDevice(ctx context.Context, db *localdb.DB, server string) (string, error) {
-	st, err := db.Prefix(ctx, "device.")
-	if err != nil {
-		return "", fmt.Errorf("reading this device's registration: %w", err)
+	id, err := devicekey.Registered(ctx, db, server)
+	if errors.Is(err, devicekey.ErrNotRegistered) {
+		return "", fmt.Errorf("%w; start the agent with `logbook run` to register it", err)
 	}
-	switch {
-	case st[devicekey.KeyRevokedKey] != "":
-		return "", devicekey.ErrRevoked
-	case st[devicekey.KeyID] == "":
-		return "", errors.New("this device isn't registered yet; start the agent with `logbook run`")
-	case st[devicekey.KeyServer] != server:
-		return "", fmt.Errorf("this device is registered with %s, not %s; start the agent with `logbook run` to register it",
-			st[devicekey.KeyServer], server)
-	}
-	return st[devicekey.KeyID], nil
-}
-
-// submitHTTPClient is the agent's HTTP client with room for large uploads:
-// the serverapi calls set their own deadlines (PlanTimeout,
-// UploadTimeout), and the server may take a while to check a large body
-// before it answers.
-func submitHTTPClient() *http.Client {
-	c := daemon.NewHTTPClient()
-	c.Timeout = serverapi.UploadTimeout
-	if t, ok := c.Transport.(*http.Transport); ok {
-		t.ResponseHeaderTimeout = 5 * time.Minute
-	}
-	return c
+	return id, err
 }

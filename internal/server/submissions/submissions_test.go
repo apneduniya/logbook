@@ -34,6 +34,13 @@ type review struct {
 	Decision   *map[string]any    `json:"decision"`
 }
 
+func assertProgramTrustOmitted(t *testing.T, got submission.Trust) {
+	t.Helper()
+	if got != (submission.Trust{}) {
+		t.Fatalf("program review exposed Hackatime trust: %+v", got)
+	}
+}
+
 // The whole honest path: alice submits device A's part; device B's rows
 // have no part. The real verifier backs A's minutes, B's are unbacked, the
 // cap was frozen across both devices, and the review link serves the
@@ -110,9 +117,7 @@ func TestSubmitVerifyAndReview(t *testing.T) {
 	if p.RawSeconds != 3600 || p.RawAISeconds != 600 || p.OneThirdRuleSeconds != 3000+200 {
 		t.Fatalf("raw = %d, ai = %d, one third = %d", p.RawSeconds, p.RawAISeconds, p.OneThirdRuleSeconds)
 	}
-	if p.Trust.AtSubmission != "green" || p.Trust.Now != "green" || p.Trust.CheckedAt == nil || !p.Trust.HackatimeLinked {
-		t.Fatalf("trust = %+v", p.Trust)
-	}
+	assertProgramTrustOmitted(t, p.Trust)
 	link := webURL + "/r/" + token
 	if !strings.HasSuffix(p.Justification, "Review: "+link) || p.RawRowsDeletedAfter != "2027-11-22" {
 		t.Fatalf("justification = %q, deleted after %q", p.Justification, p.RawRowsDeletedAfter)
@@ -120,8 +125,8 @@ func TestSubmitVerifyAndReview(t *testing.T) {
 	if len(p.Days) != 1 || len(p.Days[0].Commits) != 1 || p.Days[0].Commits[0].Hash != "0123456" {
 		t.Fatalf("days = %+v", p.Days)
 	}
-	if u := r.Submission["user"].(map[string]any); u["username"] != "alice" || u["hackatime_id"] != float64(4321) {
-		t.Fatalf("user = %v", u)
+	if _, ok := r.Submission["user"]; ok {
+		t.Fatalf("anonymous review included user identity: %v", r.Submission["user"])
 	}
 	if prog := r.Submission["program"].(map[string]any); prog["slug"] != "terra" {
 		t.Fatalf("program = %v", prog)

@@ -1,5 +1,5 @@
 {
-  "description": "Agent works for 35 minutes while the person watches the terminal, scrolling every 1-2.5 minutes: all 'you'.",
+  "description": "An agent works for 35 minutes while the person watches the terminal, scrolling every 1 to 2.5 minutes. v1: every minute is 'you', since input came within 3 minutes (40 min). v2: a minute of agent work needs input in that same minute, so the 8 minutes without any are agent_alone (32 min).",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

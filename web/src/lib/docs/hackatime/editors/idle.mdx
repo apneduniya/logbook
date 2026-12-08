@@ -1,0 +1,68 @@
+---
+title: IDLE
+sidebar: { icon: "/images/editor-icons/idle-32.webp" }
+---
+import statusBarLight from "./images/idle-status-bar-light.png";
+import statusBarDark from "./images/idle-status-bar-dark.png";
+import apiKeyDialogLight from "./images/idle-api-key-dialog-light.png";
+import apiKeyDialogDark from "./images/idle-api-key-dialog-dark.png";
+import optionsMenuLight from "./images/idle-options-menu-light.png";
+import optionsMenuDark from "./images/idle-options-menu-dark.png";
+
+![IDLE](../../public/images/editor-icons/idle-128.png)
+
+Follow these steps to start tracking your coding time in Python's IDLE with Logbook. The plugin works on macOS and Linux.
+
+## Step 1: Sign in to Logbook
+
+Sign in to [Logbook](/) with your Hack Club account.
+
+## Step 2: Install the Logbook agent
+
+Open [Settings → Install keys](/settings#install) in Logbook, press **Get my install command** and run the command on this computer: in a terminal on macOS and Linux, or in PowerShell on Windows. The installer starts the Logbook agent and points `~/.wakatime.cfg` at it, so WakaTime plugins send your time to the agent.
+
+## Step 3: Install the IDLE plugin
+
+Run these commands in a terminal, using the same `python3` that you open IDLE with:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/hackclub/idle-hackatime/main/IdleHackatime.py
+python3 IdleHackatime.py install
+```
+
+The installer adds the plugin to IDLE and downloads wakatime-cli if you don't have it yet. The plugin was made for Hackatime, so its menus and logo say Hackatime. It reads `~/.wakatime.cfg`, so it sends your time to the Logbook agent from Step 2.
+
+## Step 4: Restart IDLE
+
+Close every IDLE window and open IDLE again. The Hackatime logo and today's coding time appear in the bottom-left corner of each editor window.
+
+<img src={statusBarLight.src} width={640} alt="IDLE status bar showing the Hackatime logo and 37m of coding time today" data-docs-theme="light" />
+<img src={statusBarDark.src} width={640} alt="IDLE status bar showing the Hackatime logo and 37m of coding time today" data-docs-theme="dark" />
+
+If IDLE asks for an API key when it opens, the agent isn't installed yet: do Step 2, then open IDLE again. If you type a key here, use your Logbook key (the `api_key` in `~/.wakatime.cfg`), not the Hackatime key the dialog mentions.
+
+<img src={apiKeyDialogLight.src} width={398} alt="Hackatime API Key dialog in IDLE" data-docs-theme="light" />
+<img src={apiKeyDialogDark.src} width={398} alt="Hackatime API Key dialog in IDLE" data-docs-theme="dark" />
+
+Don't change the key from **Options → Hackatime API Key...**: the agent accepts only the key it was installed with. **Options → Hackatime Dashboard** opens the Logbook agent's status page, because the plugin builds that link from `api_url`.
+
+<img src={optionsMenuLight.src} width={230} alt="IDLE Options menu with the Hackatime API Key and Hackatime Dashboard items" data-docs-theme="light" />
+<img src={optionsMenuDark.src} width={230} alt="IDLE Options menu with the Hackatime API Key and Hackatime Dashboard items" data-docs-theme="dark" />
+
+## What gets tracked
+
+IDLE sends a heartbeat when you open or switch to a file, while you edit it and every time you save. Your project, branch, language, line and cursor position come along with it. Files you haven't saved yet and the IDLE Shell window aren't tracked.
+
+## Troubleshooting
+
+- **Not seeing your time?** Check that the Logbook agent is running: its status page at http://127.0.0.1:47231 should open. Time can take a few minutes to show up.
+- **No logo in the status bar?** The plugin was installed for a different Python. Run `python3 -m idlelib` to open IDLE with the same Python you installed it with.
+- **macOS with Homebrew?** IDLE needs Tk, so install it with `brew install python-tk` first.
+- **Something else?** Check `~/.wakatime/idle-hackatime.log` for errors.
+- **Still stuck?** Read Logbook's [troubleshooting guide](https://docs.logbook.boogles.dev/users/troubleshooting/), or open an issue on [Logbook's GitHub](https://github.com/apneduniya/logbook/issues). Don't paste your Logbook key or install command there.
+
+To remove the plugin, run `python3 IdleHackatime.py uninstall`.
+
+## Next steps
+
+Once the agent is running, your time appears on your [Logbook dashboard](/) within a few minutes. Happy coding!

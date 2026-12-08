@@ -15,15 +15,19 @@ const Timeout = 2 * time.Minute
 // UnknownProject is the rollup project name for heartbeats without a project.
 const UnknownProject = "Unknown"
 
+// UnknownOperatingSystem is the rollup value for heartbeats without an OS.
+const UnknownOperatingSystem = "Unknown"
+
 // maxSecondsPerMinute is the most a single minute can hold across all groups.
 const maxSecondsPerMinute = 60
 
 // Key is the set of attributes a rollup row is grouped by.
 type Key struct {
-	Project  string
-	Language string
-	Editor   string
-	Category string
+	Project         string
+	Language        string
+	Editor          string
+	OperatingSystem string
+	Category        string
 }
 
 func (k Key) compare(o Key) int {
@@ -31,6 +35,7 @@ func (k Key) compare(o Key) int {
 		cmp.Compare(k.Project, o.Project),
 		cmp.Compare(k.Language, o.Language),
 		cmp.Compare(k.Editor, o.Editor),
+		cmp.Compare(k.OperatingSystem, o.OperatingSystem),
 		cmp.Compare(k.Category, o.Category),
 	)
 }
@@ -39,6 +44,8 @@ func (k Key) compare(o Key) int {
 type Heartbeat struct {
 	Time time.Time
 	Key  Key
+	// Imported is true for heartbeats from the Hackatime history import.
+	Imported bool
 }
 
 // Row is one user_minutes row: seconds credited to Key during Minute.
@@ -46,6 +53,10 @@ type Row struct {
 	Minute  time.Time
 	Key     Key
 	Seconds int16
+	// Imported is true when only imported heartbeats reach into Minute, so
+	// its time is Hackatime history that Logbook never received itself.
+	// Every row of a minute has the same value.
+	Imported bool
 }
 
 // Range is the half-open time interval [Start, End).
@@ -60,9 +71,10 @@ func (r Range) Contains(t time.Time) bool {
 }
 
 // Windows returns the sorted, merged, minute-aligned windows whose rollup rows
-// can change when heartbeats at the given times are added. Windows whose read
-// ranges would overlap are merged, so the read ranges of the result are
-// disjoint. It returns nil for no times.
+// can change when heartbeats at the given times are added, or turn from
+// imported into received. Windows whose read ranges would overlap are
+// merged, so the read ranges of the result are disjoint. It returns nil for
+// no times.
 func Windows(times []time.Time) []Range {
 	if len(times) == 0 {
 		return nil
@@ -124,23 +136,34 @@ func Compute(hbs []Heartbeat, windows []Range) []Row {
 	}
 	// Exact integer durations, so the result doesn't depend on summation order.
 	credit := map[time.Time]map[Key]time.Duration{}
+	// received marks the minutes a heartbeat that Logbook received itself
+	// (not imported) reaches into.
+	received := map[time.Time]bool{}
 	// hbs[0] has no known predecessor: it is either the user's first heartbeat
 	// (credited 0, as in Hackatime) or a context row whose own credit lies
-	// before every window.
+	// before every window. The same holds for heartbeats at its instant.
+	first := 0 // index of the first heartbeat at hbs[i].Time
 	for i := 1; i < len(hbs); i++ {
 		end := hbs[i].Time
-		gap := end.Sub(hbs[i-1].Time)
-		if gap <= 0 {
+		if end.After(hbs[i-1].Time) {
+			first = i
+		}
+		if first == 0 {
 			continue
 		}
-		start := end.Add(-min(gap, Timeout))
+		// Every heartbeat at one instant reaches back over the same span, but
+		// only the first one is credited it: the others have a zero gap.
+		start := end.Add(-min(end.Sub(hbs[first-1].Time), Timeout))
 		key := normalizeKey(hbs[i].Key)
 		for m := start.UTC().Truncate(time.Minute); m.Before(end); m = m.Add(time.Minute) {
 			if !inWindows(windows, m) {
 				continue
 			}
+			if !hbs[i].Imported {
+				received[m] = true
+			}
 			lo, hi := maxTime(start, m), minTime(end, m.Add(time.Minute))
-			if hi.After(lo) {
+			if i == first && hi.After(lo) {
 				if credit[m] == nil {
 					credit[m] = map[Key]time.Duration{}
 				}
@@ -157,7 +180,10 @@ func Compute(hbs []Heartbeat, windows []Range) []Row {
 
 	var rows []Row
 	for _, m := range minutes {
-		rows = append(rows, roundMinute(m, credit[m])...)
+		for _, r := range roundMinute(m, credit[m]) {
+			r.Imported = !received[m]
+			rows = append(rows, r)
+		}
 	}
 	return rows
 }
@@ -216,6 +242,9 @@ func roundMinute(minute time.Time, groups map[Key]time.Duration) []Row {
 func normalizeKey(k Key) Key {
 	if k.Project == "" {
 		k.Project = UnknownProject
+	}
+	if k.OperatingSystem == "" {
+		k.OperatingSystem = UnknownOperatingSystem
 	}
 	return k
 }

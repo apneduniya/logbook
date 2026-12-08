@@ -1,5 +1,5 @@
 {
-  "description": "Control for otel_mismatch: Claude Code's user active time roughly matches the credited time, so nothing is flagged.",
+  "description": "Control for otel_mismatch: Claude Code's user active time roughly matches the credited time, so nothing is flagged. Same under v1 and v2.",
   "date": "2026-11-20",
   "window": {
     "From": "10:00:00",

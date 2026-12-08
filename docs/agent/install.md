@@ -115,7 +115,7 @@ Every entry runs `<installed binary> run`. The file contents are built by pure f
   - `ProcessType Background`, which gives lower CPU and I/O priority;
   - stdout and stderr appended to `<data dir>/launchd.log`.
 - Install runs `launchctl bootstrap gui/<uid> <plist>`. If the job is already loaded (`launchctl print` succeeds) and the plist changed, it runs `launchctl bootout gui/<uid>/dev.boogles.logbook` first, then polls `launchctl print` every 250 ms (up to 5 s) until launchd has really dropped the job: `bootout` returns before that, and an early `bootstrap` fails with `Bootstrap failed: 5: Input/output error`. An unchanged, loaded job is left alone.
-- `Start` runs `launchctl kickstart -k gui/<uid>/dev.boogles.logbook`.
+- `Start` leaves a job that `Install` has just loaded alone: `RunAtLoad` already started it with the new binary. Restarting it at once would make launchd wait out `ThrottleInterval` before starting it again, which is why v0.2.0's install timed out and rolled back on macOS. A job that was already loaded with an unchanged plist (an upgrade in place) is restarted with `launchctl kickstart -k gui/<uid>/dev.boogles.logbook`.
 - Uninstall runs `bootout` and deletes the plist.
 
 **Linux.**
@@ -130,7 +130,7 @@ Every entry runs `<installed binary> run`. The file contents are built by pure f
 - Without a user systemd (WSL, minimal distros), it writes `$XDG_CONFIG_HOME/autostart/logbook.desktop` (`Type=Application`, `NoDisplay=true`, `Terminal=false`, `Exec` quoted per the Desktop Entry spec). `Start` runs `pkill -f '(^|/)logbook run$'` and then starts the daemon in a new session (`setsid`). Uninstall stops it the same way and deletes the file.
 - Installing one kind removes the other, so two daemons never run.
 
-Every `launchctl`, `systemctl`, `pkill` and `taskkill` call has a 15 s timeout.
+Every `launchctl`, `systemctl`, `pkill` and `taskkill` call has a 15 s timeout, except `launchctl kickstart -k`, which has 60 s: it returns only once the job runs again, and launchd waits until `ThrottleInterval` (30 s) has passed since the job last started.
 
 ## `logbook uninstall [--purge --yes]`
 
@@ -144,4 +144,4 @@ The data directory (config, local database, logs) is kept unless `--purge --yes`
 
 ## Releases
 
-`.github/workflows/release.yml` runs on `v*` tags. It runs the agent tests, then builds `logbook_{linux,darwin,windows}_{amd64,arm64}[.exe]` with `CGO_ENABLED=0 -trimpath -ldflags "-s -w -X main.version=<tag>"`, writes `checksums.txt` (`sha256sum` format), and publishes them with `gh release create --verify-tag --generate-notes`. The Go linker ad-hoc signs darwin/arm64 binaries, which Apple silicon requires.
+`.github/workflows/release.yml` runs on `v*` tags. It runs the agent tests, then builds `logbook_{linux,darwin,windows}_{amd64,arm64}[.exe]` with `CGO_ENABLED=0 -trimpath -ldflags "-s -w -X github.com/apneduniya/logbook/internal/agent/version.tag=<tag>"`, writes `checksums.txt` (`sha256sum` format), and publishes them with `gh release create --verify-tag --generate-notes`. The Go linker ad-hoc signs darwin/arm64 binaries, which Apple silicon requires.

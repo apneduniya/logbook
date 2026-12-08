@@ -111,13 +111,15 @@ func heartbeatTime(h wire.Heartbeat) time.Time {
 	return time.UnixMilli(h.Timestamp().UnixMilli()).UTC()
 }
 
-// minuteRows turns the engine's result into the rows to store, sorted by
-// minute and project. Minutes outside [s.from, s.to) and repeats of a
-// (minute, project) pair are dropped. So is an idle minute with no project,
-// no credit and no flags: it says only "nothing happened", which is what a
-// missing minute means too, and uploading it would cost the server a row
-// per device per minute.
-func minuteRows(s span, res struggle.Result) []localdb.CreditedMinute {
+// minuteRows turns the engine's result over in into the rows to store,
+// sorted by minute and project. Minutes outside [s.from, s.to) and repeats
+// of a (minute, project) pair are dropped. So is an idle minute with no
+// project, no credit and no flags: it says only "nothing happened", which is
+// what a missing minute means too, and uploading it would cost the server a
+// row per device per minute. An agent minute carries the harness whose turn
+// worked in it (harnessIndex).
+func minuteRows(s span, res struggle.Result, in struggle.Input) []localdb.CreditedMinute {
+	var harnesses *harnessIndex // built on the first agent minute
 	out := make([]localdb.CreditedMinute, 0, len(res.Minutes))
 	for _, m := range res.Minutes {
 		at := m.Minute.UTC().Truncate(time.Minute)
@@ -127,7 +129,14 @@ func minuteRows(s span, res struggle.Result) []localdb.CreditedMinute {
 		if m.Label == struggle.LabelIdle && m.Project == "" && m.Credited == 0 && len(m.Flags) == 0 {
 			continue
 		}
-		out = append(out, newRow(at, m.Project, string(m.Label), m.Credited, m.Cuts, m.Flags, res.RulesVersion))
+		harness := ""
+		if m.Label == struggle.LabelAgent {
+			if harnesses == nil {
+				harnesses = newHarnessIndex(in)
+			}
+			harness = harnesses.harness(at, m.Project)
+		}
+		out = append(out, newRow(at, m.Project, string(m.Label), m.Credited, m.Cuts, m.Flags, res.RulesVersion, harness))
 	}
 	slices.SortStableFunc(out, func(a, b localdb.CreditedMinute) int {
 		if c := a.Minute.Compare(b.Minute); c != 0 {
@@ -148,12 +157,14 @@ func minuteRows(s span, res struggle.Result) []localdb.CreditedMinute {
 // never split, and the removal sorts first (no credit). The engine never
 // emits that shape.
 func removal(at time.Time, project string) localdb.CreditedMinute {
-	return newRow(at, project, string(struggle.LabelIdle), 0, nil, nil, struggle.RulesVersion)
+	return newRow(at, project, string(struggle.LabelIdle), 0, nil, nil, struggle.RulesVersion, "")
 }
 
-func newRow(at time.Time, project, label string, credited int, cuts, flags []string, rules string) localdb.CreditedMinute {
+// newRow is a row to store, with its digest. aiHarness is "" except on an
+// agent minute whose harness is known.
+func newRow(at time.Time, project, label string, credited int, cuts, flags []string, rules, aiHarness string) localdb.CreditedMinute {
 	r := localdb.CreditedMinute{
-		Minute: at, Project: project, Label: label, Credited: credited,
+		Minute: at, Project: project, Label: label, AIHarness: aiHarness, Credited: credited,
 		Cuts: sortedCopy(cuts), Flags: sortedCopy(flags), RulesVersion: rules,
 	}
 	r.Digest = digest(r)
@@ -169,7 +180,7 @@ func sortedCopy(s []string) []string {
 // digest identifies a row's uploadable content.
 func digest(r localdb.CreditedMinute) string {
 	h := sha256.New()
-	for _, part := range []string{r.Label, strconv.Itoa(r.Credited), strings.Join(r.Cuts, ","),
+	for _, part := range []string{r.Label, r.AIHarness, strconv.Itoa(r.Credited), strings.Join(r.Cuts, ","),
 		strings.Join(r.Flags, ","), r.RulesVersion} {
 		h.Write([]byte(part))
 		h.Write([]byte{0})

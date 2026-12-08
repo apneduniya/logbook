@@ -1,11 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { ApiError } from './api.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Api, ApiError } from './api.ts';
 import {
+	accountQuery,
 	decisionError,
 	evidenceOf,
+	historyOf,
 	maskReviewLinks,
 	packetView,
 	submissionMeta,
+	submitterAnswer,
+	submitterCheckError,
 	trustOf,
 	viewerOf
 } from './review.ts';
@@ -237,10 +241,8 @@ describe('evidenceOf', () => {
 });
 
 describe('submissionMeta', () => {
-	it('lists who, what and when, with rules, devices and retention once ready', () => {
+	it('lists project context, dates, rules, devices and retention without identity', () => {
 		expect(submissionMeta(review()).map((r) => [r.k, r.v])).toEqual([
-			['Submitter', 'Fiona Park (fiona)'],
-			['Hackatime', 'user 4321'],
 			['Dates', '1–20 Nov 2026, UTC days'],
 			['Program', 'Terra'],
 			['Submitted', '21 Nov 2026, 08:05 UTC'],
@@ -249,13 +251,12 @@ describe('submissionMeta', () => {
 			['Raw logs kept until', '25 Nov 2027']
 		]);
 	});
-	it('states each fact once: no version row, no unlinked Hackatime, no repeated name', () => {
+	it('never prints the username or Hackatime ID', () => {
 		const user = { username: 'alice', display_name: 'Alice', hackatime_id: null };
 		const rows = submissionMeta(review({ user }));
 		expect(rows.map((r) => r.k)).not.toContain('Version');
-		expect(rows.map((r) => r.k)).not.toContain('Hackatime');
-		expect(rows[0]).toEqual({ k: 'Submitter', v: 'Alice' });
-		expect(submissionMeta(review({ user: { ...user, display_name: '' } }))[0].v).toBe('alice');
+		expect(JSON.stringify(rows)).not.toContain('alice');
+		expect(JSON.stringify(rows)).not.toContain('Hackatime');
 	});
 	it('has no packet rows while verifying', () => {
 		const rows = submissionMeta(review({ status: 'verifying' }, null));
@@ -270,11 +271,11 @@ describe('trustOf', () => {
 	const stamp = (s: string) => s;
 
 	it('has no warnings for a linked account in good standing', () => {
-		expect(trustOf(packet().trust, stamp).warnings).toEqual([]);
+		expect(trustOf(packet().trust!, stamp).warnings).toEqual([]);
 	});
 	it('warns when the account changed, and not also about unlinking', () => {
 		const t = trustOf(
-			{ ...packet().trust, hackatime_linked_now: true, hackatime_account_changed: true },
+			{ ...packet().trust!, hackatime_linked_now: true, hackatime_account_changed: true },
 			stamp
 		);
 		expect(t.warnings).toHaveLength(1);
@@ -283,7 +284,7 @@ describe('trustOf', () => {
 	it('warns when unlinked since and when banned now', () => {
 		const t = trustOf(
 			{
-				...packet().trust,
+				...packet().trust!,
 				now: 'red',
 				hackatime_linked_now: false,
 				hackatime_account_changed: false
@@ -294,7 +295,7 @@ describe('trustOf', () => {
 		expect(t.warnings.join(' ')).toMatch(/banned now/);
 	});
 	it('names the level only where it has a meaning, never blue as trusted', () => {
-		const t = trustOf({ ...packet().trust, at_submission: 'blue', now: 'red' }, stamp);
+		const t = trustOf({ ...packet().trust!, at_submission: 'blue', now: 'red' }, stamp);
 		expect(t.rows.map((r) => [r.k, r.v])).toEqual([
 			['At submission', 'blue'],
 			['Now', 'red · banned'],
@@ -380,5 +381,155 @@ describe('decisionError', () => {
 		expect(decisionError(new ApiError(429, 'x', 30)).message).toBe(
 			'Too many requests. Try again in 30 s.'
 		);
+	});
+});
+
+describe('historyOf', () => {
+	it('is null when the server sent no history', () => {
+		expect(historyOf(review())).toBeNull();
+	});
+
+	it('says an empty history plainly', () => {
+		const r = { ...review(), prior_submissions: [], prior_submissions_elsewhere: 0 };
+		expect(historyOf(r)).toEqual({ lines: [], elsewhere: 'None went to other programs.' });
+	});
+
+	it('prints each earlier submission to this program and counts the rest', () => {
+		const r: Review = {
+			...review(),
+			prior_submissions: [
+				{
+					from: '2026-10-01',
+					to: '2026-10-20',
+					status: 'ready',
+					counted_seconds: 36000,
+					decision: { value: 'adjusted', approved_seconds: 30000 },
+					created_at: '2026-10-21T08:00:00Z'
+				},
+				{
+					from: '2026-09-01',
+					to: '2026-09-02',
+					status: 'ready',
+					counted_seconds: 600,
+					decision: { value: 'rejected', approved_seconds: null },
+					created_at: '2026-09-03T08:00:00Z'
+				},
+				{
+					from: '2026-08-01',
+					to: '2026-08-01',
+					status: 'ready',
+					counted_seconds: 60,
+					decision: null,
+					created_at: '2026-08-02T08:00:00Z'
+				},
+				{
+					from: '2026-07-01',
+					to: '2026-07-01',
+					status: 'failed',
+					counted_seconds: 0,
+					decision: null,
+					created_at: '2026-07-02T08:00:00Z'
+				}
+			],
+			prior_submissions_elsewhere: 2
+		};
+		expect(historyOf(r)).toEqual({
+			lines: [
+				{ dates: '1–20 Oct 2026', counted: '10h 00m', outcome: 'ready · adjusted to 8h 20m' },
+				{ dates: '1–2 Sep 2026', counted: '10m', outcome: 'ready · rejected' },
+				{ dates: '1 Aug 2026', counted: '1m', outcome: 'ready · no decision yet' },
+				{ dates: '1 Jul 2026', counted: '0m', outcome: 'failed' }
+			],
+			elsewhere: '2 earlier submissions of this project went to other programs.'
+		});
+		expect(historyOf({ ...r, prior_submissions_elsewhere: 1 })?.elsewhere).toBe(
+			'1 earlier submission of this project went to other programs.'
+		);
+	});
+});
+
+describe('accountQuery', () => {
+	it('takes a username as typed and a Slack ID in any case', () => {
+		expect(accountQuery('username', ' orpheus ')).toEqual({
+			query: { username: 'orpheus' },
+			error: null
+		});
+		expect(accountQuery('slack_id', 'u0123abcd45')).toEqual({
+			query: { slack_id: 'U0123ABCD45' },
+			error: null
+		});
+	});
+
+	it('says what is wrong with anything else', () => {
+		expect(accountQuery('username', '  ').error).toBe('Enter a Logbook username.');
+		expect(accountQuery('username', 'or pheus').error).toMatch(/2 to 39 letters/);
+		expect(accountQuery('slack_id', '').error).toBe('Enter a Slack member ID.');
+		expect(accountQuery('slack_id', 'C0123ABCD45').error).toMatch(/looks like U0123ABCD45/);
+		expect(accountQuery('slack_id', 'orpheus').query).toBeNull();
+	});
+});
+
+describe('submitterAnswer', () => {
+	it('says only yes or no', () => {
+		expect(submitterAnswer({ username: 'orpheus' }, true)).toBe(
+			'Yes. orpheus made this submission.'
+		);
+		expect(submitterAnswer({ slack_id: 'U0123ABCD45' }, false)).toBe(
+			'No. The account with Slack ID U0123ABCD45 didn’t make this submission.'
+		);
+	});
+
+	it('says can’t tell, not no, when the submitter hasn’t linked a Slack ID', () => {
+		const answer = submitterAnswer({ slack_id: 'U0123ABCD45' }, null);
+		expect(answer).toMatch(/^Can’t tell\./);
+		expect(answer).toMatch(/check its Logbook username instead/);
+		expect(answer).not.toMatch(/didn’t make/);
+	});
+});
+
+describe('submitterCheckError', () => {
+	it('keeps the reviewer on the page when the sign-in ended', () => {
+		expect(submitterCheckError(new ApiError(401, 'not signed in'))).toMatch(/Sign in again/);
+	});
+
+	it('says when to try again', () => {
+		expect(submitterCheckError(new ApiError(429, 'too many requests', 30))).toBe(
+			'Too many checks. Try again in 30 s.'
+		);
+		expect(submitterCheckError(new ApiError(429, 'too many requests'))).toBe(
+			'Too many checks. Try again later.'
+		);
+	});
+
+	it('passes on the server’s reason as a sentence', () => {
+		expect(
+			submitterCheckError(
+				new ApiError(403, "only the program's owner and reviewers can check its submissions")
+			)
+		).toBe("Only the program's owner and reviewers can check its submissions.");
+		expect(submitterCheckError(new Error('boom'))).toBe('That didn’t work. Try again.');
+	});
+});
+
+describe('the review page’s own calls on a 401', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('keep the session, so an ended sign-in never sends a reviewer away from the link', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => Promise.resolve(Response.json({ error: 'not signed in' }, { status: 401 })))
+		);
+		const ended = vi.fn();
+		const api = new Api('https://api.test', ended);
+		await expect(api.mySubmissions(undefined, true)).rejects.toMatchObject({ status: 401 });
+		await expect(api.checkSubmitter(TOKEN, { username: 'orpheus' })).rejects.toMatchObject({
+			status: 401
+		});
+		expect(ended).not.toHaveBeenCalled();
+		// Elsewhere a 401 still ends the session.
+		await expect(api.mySubmissions()).rejects.toMatchObject({ status: 401 });
+		expect(ended).toHaveBeenCalledOnce();
 	});
 });

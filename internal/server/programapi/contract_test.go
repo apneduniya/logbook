@@ -120,6 +120,9 @@ func TestHackatimeContract(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reading golden (run with -update): %v", err)
 			}
+			// Git checks text fixtures out with CRLF on Windows. Newline style is
+			// not part of the Hackatime response contract.
+			want = bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n"))
 			if !bytes.Equal(got, want) {
 				t.Fatalf("response changed for %s\n--- got ---\n%s\n--- want ---\n%s", tc.name, got, want)
 			}

@@ -519,10 +519,10 @@ func TestComputeEdgeCases(t *testing.T) {
 	})
 }
 
-func TestPresenceFollowsIdleUnder60s(t *testing.T) {
+func TestPresenceStopsWhenRecentInputStops(t *testing.T) {
 	// One input at 10:00:10, then the editor stays focused. Samples every
-	// 5 s see idle < 60 s up to 10:01:09, so 10:00 and 10:01 are present and
-	// the 3-minute grace runs to 10:04.
+	// 5 s see idle < 30 s only through 10:00:35. There is no grace into
+	// later minutes.
 	in := Input{Window: Window{From: t0, To: at(10 * time.Minute)}}
 	input := at(10 * time.Second)
 	for x := t0.Add(-5 * time.Minute); x.Before(at(10 * time.Minute)); x = x.Add(5 * time.Second) {
@@ -539,8 +539,229 @@ func TestPresenceFollowsIdleUnder60s(t *testing.T) {
 			you = append(you, int(m.Minute.Sub(t0)/time.Minute))
 		}
 	}
-	if want := []int{0, 1, 2, 3, 4}; !slices.Equal(you, want) {
+	if want := []int{0}; !slices.Equal(you, want) {
 		t.Fatalf("you minutes %v, want %v", you, want)
+	}
+}
+
+// Each rule that v2 changed, on minute 10: the same input gives v1's label
+// and v2's.
+func TestRulesV1AndV2(t *testing.T) {
+	m := time.Minute
+	// samples is 5-second samples with the given focus, their idle time
+	// counted from the latest of the input instants (none: an hour).
+	samples := func(focus string, inputs ...time.Duration) []wire.ActivitySample {
+		var out []wire.ActivitySample
+		for x := -20 * m; x < 25*m; x += 5 * time.Second {
+			idle := 3600.0
+			for _, in := range inputs {
+				if in <= x {
+					idle = min(idle, (x - in).Seconds())
+				}
+			}
+			out = append(out, wire.ActivitySample{Time: at(x), IdleSeconds: idle, FocusKind: focus})
+		}
+		return out
+	}
+	typing := func(from, to time.Duration) []time.Duration {
+		var out []time.Duration
+		for x := from; x < to; x += 2 * time.Second {
+			out = append(out, x)
+		}
+		return out
+	}
+	edit := func(d time.Duration) Heartbeat {
+		return Heartbeat{Time: at(d), Project: "app", Entity: "/w/app/a.go", IsWrite: true}
+	}
+	// agentTurn is a turn from t0 to +20 with a tool call every 30 s.
+	agentTurn := func() []wire.AIEvent {
+		ev := func(d time.Duration, k wire.AIEventKind) wire.AIEvent {
+			return wire.AIEvent{Time: at(d), Kind: k, Harness: wire.HarnessClaudeCode, SessionID: "s", Project: "app"}
+		}
+		out := []wire.AIEvent{ev(0, wire.AIPromptSubmit)}
+		for x := 30 * time.Second; x < 20*m; x += 30 * time.Second {
+			out = append(out, ev(x, wire.AIToolStart), ev(x+time.Second, wire.AIToolEnd))
+		}
+		return append(out, ev(20*m, wire.AITurnEnd))
+	}
+	tests := []struct {
+		name   string
+		in     Input
+		v1, v2 Label
+	}{
+		{"browser, the person's last own signal 5 minutes earlier",
+			Input{Activity: samples("browser", typing(-20*m, 25*m)...), Heartbeats: []Heartbeat{edit(5 * m)}},
+			LabelYou, LabelIdle},
+		{"browser, the person's own signal in the minute",
+			Input{Activity: samples("browser", typing(-20*m, 25*m)...), Heartbeats: []Heartbeat{edit(5 * m), edit(10*m + 30*time.Second)}},
+			LabelYou, LabelYou},
+		{"agent busy, input until a minute earlier",
+			Input{Activity: samples("terminal", typing(-20*m, 9*m)...), AI: agentTurn()},
+			LabelYou, LabelAgent},
+		{"agent busy, input in the minute",
+			Input{Activity: samples("terminal", append(typing(-20*m, 9*m), 10*m+20*time.Second)...), AI: agentTurn()},
+			LabelYou, LabelYou},
+		{"idle 29 s at the minute's first sample",
+			Input{Activity: samples("editor", 9*m+31*time.Second), Heartbeats: []Heartbeat{edit(8 * m)}},
+			LabelYou, LabelYou},
+		{"idle 30 s at the minute's first sample",
+			Input{Activity: samples("editor", 9*m+30*time.Second), Heartbeats: []Heartbeat{edit(8 * m)}},
+			LabelYou, LabelIdle},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.in.Window = Window{From: at(10 * m), To: at(11 * m)}
+			for _, run := range []struct {
+				res  Result
+				want Label
+			}{{ComputeV1(tt.in), tt.v1}, {Compute(tt.in), tt.v2}} {
+				if got := labelAt(run.res, at(10*m)); got != run.want {
+					t.Errorf("rules %s: minute 10 is %s, want %s", run.res.RulesVersion, got, run.want)
+				}
+			}
+		})
+	}
+}
+
+// On a device without an idle source, presence comes from human heartbeats
+// that write or move. WakaTime plugins send one per file at most every 2
+// minutes while someone types without saving, so under v2 a moving heartbeat
+// counts for its own minute and the 2 after it; v1's 3-minute grace covered
+// the same gaps. A minute whose activity sample reports the person away
+// never takes presence from heartbeats.
+func TestLowSignalHeartbeatCadence(t *testing.T) {
+	tests := []struct {
+		name   string
+		every  time.Duration
+		away   bool // an idle source reports the person away the whole time
+		v1, v2 int  // credited minutes of the 30
+	}{
+		{"every minute", time.Minute, false, 30, 30},
+		{"the plugins' 2-minute cadence", 2 * time.Minute, false, 30, 30},
+		{"every 3 minutes", 3 * time.Minute, false, 30, 30},
+		{"every 4 minutes leaves gaps under v2", 4 * time.Minute, false, 30, 22},
+		{"an idle source wins over heartbeats", 2 * time.Minute, true, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := Input{Window: Window{From: t0, To: at(30 * time.Minute)}}
+			line := 10
+			for x := at(-10 * time.Minute); x.Before(at(40 * time.Minute)); x = x.Add(tt.every) {
+				line++
+				l := line
+				in.Heartbeats = append(in.Heartbeats, Heartbeat{Time: x, Project: "app", Entity: "/w/app/a.go", Lineno: &l})
+			}
+			if tt.away {
+				for x := at(-20 * time.Minute); x.Before(at(40 * time.Minute)); x = x.Add(5 * time.Second) {
+					in.Activity = append(in.Activity, wire.ActivitySample{Time: x, IdleSeconds: 3600, FocusKind: "editor"})
+				}
+			}
+			for _, run := range []struct {
+				res  Result
+				want int
+			}{{ComputeV1(in), tt.v1}, {Compute(in), tt.v2}} {
+				you := 0
+				for _, m := range run.res.Minutes {
+					if m.Credited == 60 {
+						you++
+						if !slices.Contains(m.Flags, FlagLowSignal) {
+							t.Errorf("rules %s: %s credited without low_signal", run.res.RulesVersion, m.Minute.Format("15:04"))
+						}
+					}
+				}
+				if you != run.want {
+					t.Errorf("rules %s: %d credited minutes, want %d", run.res.RulesVersion, you, run.want)
+				}
+			}
+		})
+	}
+}
+
+// A stalled activity sensor records no sample: a failed idle read emits
+// none and is retried after 30 s, and after repeated timeouts the agent
+// stops trying for 5 minutes. Under v2 a minute with no sample of its own
+// is low-signal, so while the person types through a stall, each of its
+// minutes takes presence from a moving heartbeat in it or the 2 minutes
+// before it and is flagged low_signal. v1 calls a minute low-signal only 2
+// minutes from every sample, and its grace covers shorter stalls; it must
+// not change. Minutes whose samples report the person away still decide by
+// their samples, and with the person away a stall minute whose heartbeats
+// don't move is cut as background_editor, as on a device without an idle
+// source.
+func TestSensorStall(t *testing.T) {
+	m := time.Minute
+	stallAt := 10 * m
+	tests := []struct {
+		name   string
+		stall  time.Duration
+		every  time.Duration // a moving heartbeat this often
+		away   bool          // the samples around the stall see no input
+		v1, v2 int           // credited minutes of the stall
+	}{
+		{"1 minute", m, 30 * time.Second, false, 1, 1},
+		{"2 minutes", 2 * m, 30 * time.Second, false, 2, 2},
+		{"3 minutes", 3 * m, 30 * time.Second, false, 3, 3},
+		{"4 minutes: v1's grace runs out", 4 * m, 30 * time.Second, false, 3, 4},
+		{"5 minutes, the probe chain's back-off", 5 * m, 30 * time.Second, false, 5, 5},
+		{"10 minutes", 10 * m, 30 * time.Second, false, 10, 10},
+		{"10 minutes, at the plugins' 2-minute cadence", 10 * m, 2 * m, false, 10, 10},
+		{"3 minutes, the person away", 3 * m, 30 * time.Second, true, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := Input{Window: Window{From: t0, To: at(30 * m)}}
+			idle := 1.0
+			if tt.away {
+				idle = 3600
+			}
+			for x := at(-20 * m); x.Before(at(40 * m)); x = x.Add(5 * time.Second) {
+				if !x.Before(at(stallAt)) && x.Before(at(stallAt+tt.stall)) {
+					continue // the sensor records nothing
+				}
+				in.Activity = append(in.Activity, wire.ActivitySample{Time: x, IdleSeconds: idle, FocusKind: "editor"})
+			}
+			line := 10
+			for x := at(-20 * m); x.Before(at(40 * m)); x = x.Add(tt.every) {
+				l := line
+				if !tt.away {
+					line++ // the person types; away, the editor only sends heartbeats
+				}
+				in.Heartbeats = append(in.Heartbeats, Heartbeat{Time: x, Project: "app", Entity: "/w/app/a.go", Lineno: &l})
+			}
+			for _, run := range []struct {
+				res  Result
+				want int
+			}{{ComputeV1(in), tt.v1}, {Compute(in), tt.v2}} {
+				credited := 0
+				for _, r := range run.res.Minutes {
+					inStall := !r.Minute.Before(at(stallAt)) && r.Minute.Before(at(stallAt+tt.stall))
+					if inStall && r.Credited == 60 {
+						credited++
+					}
+					// Under v2 low_signal marks exactly the credited minutes
+					// with no sample of their own.
+					if run.res.RulesVersion == RulesVersion && r.Credited > 0 && inStall != slices.Contains(r.Flags, FlagLowSignal) {
+						t.Errorf("rules v2: %s credited, in the stall %v, flags %v", r.Minute.Format("15:04"), inStall, r.Flags)
+					}
+				}
+				if credited != run.want {
+					t.Errorf("rules %s: %d of the stall's minutes credited, want %d", run.res.RulesVersion, credited, run.want)
+				}
+			}
+			if !tt.away {
+				return
+			}
+			cut := 0
+			for _, r := range Compute(in).Minutes {
+				inStall := !r.Minute.Before(at(stallAt)) && r.Minute.Before(at(stallAt+tt.stall))
+				if inStall && slices.Equal(r.Cuts, []string{CutBackgroundEditor}) {
+					cut++
+				}
+			}
+			if want := int(tt.stall / m); cut != want {
+				t.Errorf("rules v2: %d of the stall's minutes cut as background_editor, want %d", cut, want)
+			}
+		})
 	}
 }
 

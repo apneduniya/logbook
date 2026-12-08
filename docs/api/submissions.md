@@ -7,9 +7,9 @@ How a user submits a project's hours, how the server re-checks them, and what re
 As in [devices.md](devices.md): API-key auth for the agent, session auth (plus `X-CSRF-Token` on writes) for the browser, errors as `{"error": "message"}`. Times are RFC 3339 UTC; days are `YYYY-MM-DD` UTC.
 
 - A submission `{id}` that isn't a UUID, doesn't exist, or isn't the caller's is `404 {"error": "submission not found"}`.
-- **Rate limits** per user: `POST /api/v1/submissions` and `POST /api/v1/submissions/{id}/parts` share a burst of 10, refilled at 10 per hour. `GET /api/v1/me/submissions/plan`: a burst of 60, refilled at 1 per second. `POST /api/v1/review/{token}/decision`: a burst of 30, refilled at 30 per minute. `GET /api/v1/review/{token}`: per IP, a burst of 120, refilled at 120 per minute. `GET /api/v1/submissions*`: per token, a burst of 600, refilled at 600 per minute (ADR 0021). Over the limit: `429` with `Retry-After`.
+- **Rate limits** per user: `POST /api/v1/submissions` and `POST /api/v1/submissions/{id}/parts` share a burst of 10, refilled at 10 per hour. `GET /api/v1/me/submissions/plan`: a burst of 60, refilled at 1 per second. `POST /api/v1/review/{token}/decision`: a burst of 30, refilled at 30 per minute. `GET /api/v1/review/{token}`: per IP, a burst of 120, refilled at 120 per minute. `GET /api/v1/submissions*`: per token, a burst of 600, refilled at 600 per minute (ADR 0021). The submitter check: a burst of 120, refilled at 120 per hour, per member and per program app (see "The submitter check"). Over the limit: `429` with `Retry-After`.
 - **CORS:** the agent's routes (`/api/v1/me/submissions/plan`, `POST /api/v1/submissions*`) and the program's client-credentials routes (`GET /api/v1/submissions*`) answer no CORS; the review link, decisions and the user's and members' lists keep the web origin's CORS.
-- Every answer that can carry a review link (`/api/v1/me/submissions*`, the program lists, `POST /api/v1/submissions`) is `Cache-Control: no-store`. No log line records a review token: every request under `/api/v1/review/` (matched on the cleaned path, in any case) is logged as `/api/v1/review/{token}/…`, whether a route answered it or not (a CORS preflight, a `404`, a `405`, a redirect), and so is the path of a `5xx`'s error line (`httpapi.LoggedPath`).
+- Every answer that can carry a review link (`/api/v1/me/submissions*`, the program lists, `POST /api/v1/submissions`) is `Cache-Control: no-store`. No log line records a review token: every request under `/api/v1/review/` (matched on the cleaned path, in any case) is logged as `/api/v1/review/{token}/…`, whether a route answered it or not (a CORS preflight, a `404`, a `405`, a redirect), and so is the path of a `5xx`'s error line (`httpapi.LoggedPath`). The one exception is a request that matched one of the maker Admin panel's routes, which start with a literal segment (`/api/v1/review/oauth-apps…`, [programs.md](programs.md#oauth-app-verification-and-fraud-squad-requests)): it holds no token and is logged as it is.
 
 ## Status values
 
@@ -78,7 +78,7 @@ Auth: API key. `Content-Encoding: gzip` required; at most 32 MiB compressed and 
 - `part.device_id` is a lowercase UUID.
 - `blocks` follow ADR 0019 point 5: opened buckets with salt and lines, edge leaves, and subtree hashes. Each is its evidence `day` next to the proof's fields (`buckets`, `opened`, `edges`, `hashes`); at most one per day.
 - `part.minutes` lists the minutes this part backs, each `{minute, computed_at, snapshot}`: whole UTC minutes, at most once each, with `minute` in `[computed_at − 60 min, computed_at)` and `snapshot ≥ 0`. Each must be a frozen row of that device with exactly that key, or the part is malformed. The server freezes **all** rows from the plan (every device) and the project's capped seconds per minute when it creates the submission; a minute not listed in any part is `unbacked`.
-- The server checks synchronously, in this order: the body (gzip, size, JSON), `Upload.Validate`, the project, the range, the part's device (one of the caller's devices, revoked ones included: their evidence was signed before revocation), that every block's `day` has a stored evidence record with block fields, the program (a live public app), and the Hackatime trust gate. Then, in one repeatable-read transaction, it checks the range against every device with rows (as the plan does), freezes the rows, the capped seconds and the cap inputs, stores the part, writes the audit entry and queues the re-check. Proofs themselves are checked by the job.
+- The server checks synchronously, in this order: the body (gzip, size, JSON), `Upload.Validate`, the project, the range, the part's device (one of the caller's devices, revoked ones included: their evidence was signed before revocation), that every block's `day` has a stored evidence record with block fields, the program (a live public app a maker admin verified), and the Hackatime trust gate. Then, in one repeatable-read transaction, it checks the range against every device with rows (as the plan does), freezes the rows, the capped seconds and the cap inputs, stores the part, writes the audit entry and queues the re-check. Proofs themselves are checked by the job.
 - **Trust gate (ADR 0020):** a linked account's stored trust level decides. When it was last read more than 24 hours ago (or never), it is re-read from Hackatime first (the trust refresher, with a 10-second timeout, keeping `red` sticky); if Hackatime can't be reached the last known level decides. `red` is refused; every other level, and no link at all, may submit. The unmasked level is stored with the submission (`trust_at_submission`, `null` without a link).
 - The body may take up to 10 minutes to arrive (the server's usual 30-second read timeout is extended for uploads).
 - **Upload memory:** decoding a body holds several times its decompressed size (about 1.3 GB at the 256 MiB limit), so uploads (this route and `/parts`) pass a gate: one upload per user at a time (another while one runs is `429` with `Retry-After: 60`); the compressed body is read in full first; then it waits for one of 2 decode slots server-wide (`submissions.DecodeSlots`, shared with the re-check job: see "The re-check job"), and after a minute (`HandlerOptions.UploadWait`) it is refused with `503` and `Retry-After: 60`. A malformed body costs the same until it is decoded.
@@ -88,7 +88,7 @@ Auth: API key. `Content-Encoding: gzip` required; at most 32 MiB compressed and 
 | `202` | `{"id": "<uuid>", "status": "verifying", "review_url": "https://logbook.boogles.dev/r/<token>"}` | Accepted. Audited as `submission.create` (project, range, program, device and trust level; never the token). |
 | `400` | error | Bad JSON or gzip, data after the JSON value, a shape error (`Upload.Validate`), a range ending after a device's sealed day, an unknown device, or a block with no stored evidence record. |
 | `403` | `{"error": "your Hackatime account is banned, so you can't submit hours"}` | Linked Hackatime account is `red` (ADR 0020). |
-| `404` | `{"error": "program not found"}` | Unknown, deleted or non-public program. |
+| `404` | `{"error": "program not found"}` | Unknown, deleted, non-public or unverified program. |
 | `409` | `{"error": "no counted minutes in this range"}` | No row of the project in the range has credit. |
 | `413` | `{"error": "request body too large"}` | Over 32 MiB as sent or 256 MiB decompressed, found while the body streams. |
 | `415` | error | No `Content-Encoding: gzip`. |
@@ -144,22 +144,23 @@ Auth: session + CSRF. Withdraws: status becomes `withdrawn`, the review link ans
 
 Auth: none (the token is the credential). `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`.
 
+This ordinary first review is anonymous (ADR 0023). It includes project, dates, credited time, and the evidence needed to decide, but never the submitter's Logbook username, display name, Slack ID, Hackatime ID, Hackatime link state, or Hackatime trust level. Device names are replaced with generic labels and operating systems are omitted. The server still applies eligibility rules when a reviewer records a decision; a blocked approval gets a generic message. A program ties a link to its applicant with the submitter check, which answers only yes or no. Person-level investigation belongs to the separate audited Fraud Squad API and requires its approved `fraud_review` scope.
+
+**Changed on 8 Dec 2026 (ADR 0023):** the review link, the program's inbox and `GET /api/v1/submissions/{id}` no longer return `user` (`username`, `display_name`, `hackatime_id`) or the packet's `trust`, and device names are generic. An integration that read them binds links with the submitter check instead, and reads its applicant's Hackatime link through the applicant's own OAuth grant (`GET /api/v1/authenticated/me`, [programs.md](programs.md)).
+
 `200`:
 ```json
 {
   "submission": {"id": "…", "project": "terra-bot", "from": "…", "to": "…", "status": "ready",
-                 "user": {"username": "fiona", "display_name": "Fiona", "hackatime_id": 4321},
                  "program": {"slug": "terra", "name": "Terra"}, "created_at": "…", "version": 1},
   "packet": {
     "rules_version": "v1",
     "counted_seconds": 44640,
-    "trust": {"at_submission": "green", "now": "green", "checked_at": "…", "hackatime_linked": true,
-              "hackatime_linked_now": true, "hackatime_account_changed": false},
     "raw_seconds": 61200,
     "raw_ai_seconds": 9000,
     "one_third_rule_seconds": 55200,
     "minutes": {"verified": 744, "mismatch": 0, "unbacked": 0},
-    "devices": [{"name": "laptop", "os": "windows", "gaps": ["2026-11-07"]}],
+    "devices": [{"name": "Device 1", "os": "", "gaps": ["2026-11-07"]}],
     "made_of": {"editing": 21000, "with_ai": 17640, "other": 6000},
     "cuts": [{"code": "idle", "rule": "Nobody was at the keyboard and no AI agent was working", "seconds": 9000,
               "ranges": [["2026-11-03T15:02:00Z", "2026-11-03T15:20:00Z"]]}],
@@ -172,15 +173,26 @@ Auth: none (the token is the credential). `Cache-Control: no-store`, `Referrer-P
     "justification": "Tracked with Logbook (rules v1). 12.4 h counted of 17.0 h at the keyboard …",
     "raw_rows_deleted_after": "2027-11-25"
   },
-  "decision": {"value": "adjusted", "approved_seconds": 40000, "reason": "…", "by": "reviewer-username", "at": "…"}
+  "decision": {"value": "adjusted", "approved_seconds": 40000, "reason": "…", "by": "reviewer-username", "at": "…"},
+  "prior_submissions": [
+    {"from": "…", "to": "…", "status": "ready", "counted_seconds": 36000,
+     "decision": {"value": "adjusted", "approved_seconds": 30000}, "created_at": "…"}
+  ],
+  "prior_submissions_elsewhere": 1
 }
 ```
-The packet is `submission.Packet`, built by `submission.BuildPacket` (pure, so re-running the job gives the same packet). Field by field:
+**The submitter's history.** `prior_submissions` and `prior_submissions_elsewhere` are present once the submission is `ready` and addressed to a program (`[]` and `0` when there is none; absent otherwise):
+- `prior_submissions`: the same submitter's earlier submissions (created before this one) of the same project to **this same program**, not withdrawn, newest first: dates, status, counted seconds, the latest decision's value and approved seconds (`decision` is `null` without one), and when it was submitted. Never the other submission's review link, its reviewer, its decision reason, or any submitter identity.
+- `prior_submissions_elsewhere`: only how many earlier non-withdrawn submissions of the same project went to **other programs**. Their names, dates and decisions stay with those programs.
+- Submissions made outside Logbook can't appear: imported Hackatime heartbeats don't say where they were submitted.
+
+**The packet.** The review link and the program's `GET /api/v1/submissions/{id}` serve it without `trust` and with generic device labels (above); the submitter's own `GET /api/v1/me/submissions/{id}` serves it whole. The underlying packet is `submission.Packet`, built by `submission.BuildPacket` (pure, so re-running the job gives the same packet). Field by field:
 - `strip`: one character per minute of the UTC day, for every day of the range: `y` counted, `a` AI ran alone, `c` cut (counted label but 0 credit), `i` idle or nothing, `u` counted but unbacked, `m` mismatch. Precedence: `m` when any of the minute's frozen rows mismatches; else, when the minute is counted (capped seconds above 0, or a row with credit), `u` if a row with credit is unbacked and `y` otherwise; else `c` for a `you` row with no credit and a cut; else `a` for an `agent` row; else `i`.
-- `counted_seconds` and everything derived from it use the frozen **capped** seconds (ADR 0020). Each day also has its own `counted_seconds` and `raw_seconds`. `trust` levels are masked as Hackatime masks them publicly (`yellow` and `unknown` show as `blue`). `trust.now`, `checked_at` and `hackatime_linked_now` are read when the response is made; the stored packet has only `at_submission` and `hackatime_linked` (whether Hackatime was linked at submission). A submitter who has unlinked since shows `now` as `blue` (as any unlinked user) with `hackatime_linked_now: false`. The submission records the Hackatime account (its user id) linked when it was made; when Hackatime was linked then, `hackatime_account_changed` is set when served: `true` when the submitter is linked now to another Hackatime account, so `now` is that other account's level, not the level of the account they submitted under. It is absent when Hackatime wasn't linked at submission.
+- `counted_seconds` and everything derived from it use the frozen **capped** seconds (ADR 0020). Each day also has its own `counted_seconds` and `raw_seconds`.
+- `trust`, in the submitter's own response only: their Hackatime trust level, masked as Hackatime masks it publicly (`yellow` and `unknown` show as `blue`). The stored packet has `at_submission` and `hackatime_linked` (whether Hackatime was linked at submission). `now`, `checked_at` and `hackatime_linked_now` are read when the response is made. `hackatime_account_changed` is set only when Hackatime was linked at submission: `true` when the submitter is now linked to another Hackatime account, so `now` is that account's level.
 - `rules_version` is the frozen rows' rules version (several are joined with `, `).
 - `minutes` counts distinct submitted minutes, every label (cut and idle minutes too, since the re-check verifies cuts as well): a minute is `mismatch` when any of its rows (one per device) mismatches, else `unbacked` when any is unbacked, else `verified`.
-- `devices` are the devices with frozen rows. `gaps` are the range's days, from the device's first sealed day on, that it has no evidence record for (every day when it has sealed none).
+- `devices` are the devices with frozen rows. In the ordinary review response, each device is assigned a generic label and its operating system is omitted. `gaps` are the range's days, from the device's first sealed day on, that it has no evidence record for (every day when it has sealed none).
 - `justification` is built when the response is made (it contains the link) by `submission.Justification`; it isn't stored. Its form: "Tracked with Logbook (rules v1). 12.4 h counted of 17.0 h at the keyboard; the one-third AI rule would give 15.3 h. All 2,431 minutes re-computed on our server from signed device logs. Review: <link>", or, with mismatched or unbacked minutes, "1,000 of 2,236 minutes re-computed on our server from signed device logs; 2 differ from the device's result and 1,234 are not yet backed by evidence."
 - `raw_rows_deleted_after` is also set when served.
 - `one_third_rule_seconds` = `raw_seconds − raw_ai_seconds + raw_ai_seconds / 3`, rounded down. `raw_*` come from heartbeats for the same project and days, the same way `/api/v1/me/summary` counts time at the keyboard.
@@ -191,7 +203,7 @@ The packet is `submission.Packet`, built by `submission.BuildPacket` (pure, so r
 - `mismatches` lists at most 200, newest first (ties by device). `server` is the replay's row for the project, or `{"label": "idle", "credited": 0, "cuts": []}` when the replay has none.
 - Never in the packet: file paths, other projects, prompt hashes, session ids, device ids.
 
-The `submission` object: `version` identifies the packet: it starts at 1 and goes up by one with each part added (a re-check of the same version gives the same packet). `user.hackatime_id` is `null` when Hackatime isn't linked; `program` is `null` without one (a deleted program keeps its slug and name). It never carries the failure reason, the trust level unmasked or a device id.
+The `submission` object: `version` identifies the packet: it starts at 1 and goes up by one with each part added (a re-check of the same version gives the same packet). It contains no submitter identity or Hackatime account ID. `program` is `null` without one (a deleted program keeps its slug and name). It never carries the failure reason, an unmasked trust level, or a device ID.
 
 | Status | When |
 |---|---|
@@ -211,7 +223,7 @@ Auth: session + CSRF; the caller must be a member (owner or reviewer, ADR 0021) 
 ```
 - `approved`: no other field (`approved_seconds` or a non-blank `reason` is `400`). `adjusted`: `approved_seconds` from 0 to below the frozen `counted_seconds`, and a `reason`. `rejected`: a `reason`, no `approved_seconds`. A reason is trimmed, then 1–500 characters.
 - `version` is optional: the review's `submission.version` the reviewer read. When given and a part has been added since, the decision is `409` ("reload it"). The web UI sends it. Without it the decision applies to the packet as it is when recorded.
-- Before recording, the submitter's trust level is re-read from Hackatime when it is more than 24 hours old (the last known level decides if Hackatime can't be reached); approving or adjusting while it is `red` is refused, rejecting is allowed. Approving or adjusting is also refused when the submitter was linked at submission and isn't linked to that same Hackatime account now: they unlinked it, or linked another account (`hackatime_account_changed`). Either way a ban of the account they submitted under could no longer be checked: unlinking or switching accounts is refused only for a stored `red`, which can be up to a day old. Linking the original account again restores it. A submitter who wasn't linked at submission has no account to compare, so linking one later changes nothing here.
+- Eligibility is rechecked server-side before approval or adjustment, including refreshing Hackatime trust when needed: approving or adjusting is refused while the submitter's linked Hackatime account is banned, while they aren't linked to the Hackatime account they submitted under, or while their Logbook account is banned (ADR 0024). The Logbook ban is read in the transaction that records the decision, with the account's row locked, so a ban can't commit in between. A failed check returns one generic eligibility message; the review response does not disclose the submitter's Hackatime link, account, trust details or ban. Rejection remains available. Person-level investigation details are reserved for the separately approved and audited Fraud Squad API.
 - Adds a decision; the newest is the one shown. Every decision is kept (`submission_decisions`) and audited (`submission.decide`, by the reviewer, with the value, approved seconds, reason, counted seconds, program and the submitter's trust level).
 - Raw rows are then kept for a year after the newest decision.
 
@@ -221,20 +233,43 @@ Auth: session + CSRF; the caller must be a member (owner or reviewer, ADR 0021) 
 | `400` | The body breaks the rules above. |
 | `403` | Not a member, the submitter, a submission with no program (it takes no decisions), or a deleted program. |
 | `404` | Unknown token. |
-| `409` | Status isn't `ready`, the given `version` is no longer current, or approving/adjusting while the submitter's Hackatime account is banned now, or isn't the account they submitted under (unlinked or switched since submitting). |
+| `409` | Status isn't `ready`, the given `version` is no longer current, or current eligibility checks prevent approval or adjustment (`{"error": "current eligibility checks prevent approving or adjusting these hours; reject them or ask the submitter to contact program support"}`, whatever the reason). |
 | `410` | Withdrawn. |
 
 ## The program's inbox
 
-The submissions addressed to a program, newest first, as in `GET /api/v1/me/submissions` plus `user` (`{username, display_name, hackatime_id}`) and without `error`. Query: `status` (`verifying`, `ready`, `failed`, `withdrawn`), `decision` (`approved`, `adjusted`, `rejected`, or `none` for no decision yet), `limit` (1–500, default 100) and `offset` (0–1,000,000); anything else is `400`.
+The submissions addressed to a program, newest first, as in `GET /api/v1/me/submissions` but without submitter identity or `error`. The packet endpoint is anonymous like the review link: it omits Hackatime trust/link state and uses generic device labels. Query: `status` (`verifying`, `ready`, `failed`, `withdrawn`), `decision` (`approved`, `adjusted`, `rejected`, or `none` for no decision yet), `limit` (1–500, default 100) and `offset` (0–1,000,000); anything else is `400`.
 
 | Call | Auth | What |
 |---|---|---|
 | `GET /api/v1/me/apps/{id}/submissions` | session; a member (owner or reviewer) of the live app | `{"submissions": [...]}`. `404 {"error": "not found"}` for anyone else, as on every `/api/v1/me/apps/{id}…` call |
 | `GET /api/v1/submissions` | the app's own client-credentials token with scope `submissions` (`oauth.RequireScope`) | `{"submissions": [...]}` of that app only |
-| `GET /api/v1/submissions/{id}` | as above | One submission with `packet` (as served on the review link, justification included; `null` unless `ready`). `404` unless it is addressed to the token's app |
+| `GET /api/v1/submissions/{id}` | as above | One submission with `packet` (as served on the review link, justification included; `null` unless `ready`) and, once `ready`, the submitter's history as on the review link (`prior_submissions`, `prior_submissions_elsewhere`). `404` unless it is addressed to the token's app |
 
-Session cookies, API keys and user-granted tokens never pass the client-credentials routes (`401`, or `403 insufficient_scope` for a user's token), and a client token never passes the session routes.
+The lists carry no history. Session cookies, API keys and user-granted tokens never pass the client-credentials routes (`401`, or `403 insufficient_scope` for a user's token), and a client token never passes the session routes.
+
+## The submitter check
+
+Reviews are anonymous, so a program can't read who made a submission. It can ask whether a submission is a given account's, and hear only yes, no, or, for a Slack ID the submitter hasn't linked, can't tell (ADR 0023). That is how it ties a review link an applicant pasted into its form to that applicant: see [the YSWS guide](../integrations/ysws.md#bind-a-review-link-to-its-applicant).
+
+| Call | Auth | Asks about |
+|---|---|---|
+| `POST /api/v1/review/{token}/submitter-check` | session + CSRF; a member (owner or reviewer) of the submission's live program | the submission of a review link |
+| `POST /api/v1/submissions/{id}/submitter-check` | the program app's own client-credentials token with scope `submissions` | one submission addressed to that app |
+
+```json
+{"username": "orpheus"}
+```
+or
+```json
+{"slack_id": "U0123ABCD45"}
+```
+- Exactly one of `username` (a Logbook username, compared without case) or `slack_id` (a Slack member ID the account linked through Hack Club Auth, compared in upper case).
+- `200 {"match": true}` or `200 {"match": false}`; nothing else about the account. Asked by `slack_id` about a submission whose account hasn't linked a Slack ID, the answer is `200 {"match": null}`: Logbook can't tell. That is no evidence against the applicant: an account links its Slack ID only when its holder signs in through Hack Club Auth, so most older accounts and agent-only accounts have none. Ask again by Logbook username (from the applicant's OAuth connection) before refusing a link. Treat only `true` as a match.
+- `400` for a body without exactly one well-formed field. The review-link route: `401` signed out, `403` for anyone but the program's members (the submitter included) or a submission with no program, `404` for an unknown token, `410` once withdrawn. The client route: `401` without a token, `403 insufficient_scope` for a user's token, `404` unless the submission is addressed to the token's app.
+- **Rate limit:** a burst of 120, refilled at 120 per hour, per member and per program app. Every token of an app shares the app's budget, since an app can get new tokens at will. Over it: `429` with `Retry-After`.
+- **CORS:** the review-link route keeps the web origin's CORS, as the review link does; the program's route answers none, as its other client-credentials routes don't.
+- **Audit:** every answered check writes `submission.submitter_check` about the submission, by the member (or with no actor for the app's token), with `program_id`, `via` (`member` or `program token`), what was asked (`username` or `slack_id`) and `match` (`null` for can't tell). A program probing many accounts shows there.
 
 ## The re-check job (River, queue `submissions`)
 
@@ -252,8 +287,28 @@ How the server runs it (`submissions.Checker.Verify`, job kind `submission_verif
 - It works only on a `verifying` submission. Devices are those with frozen rows or a part, by id; each one's records come from the ledger (`ledger.Service.Days`, every stored day: records with block fields go to the verifier, every day counts for the packet's `gaps`).
 - The packet's inputs: the frozen capped seconds and cap inputs, the revealed rows of each part, raw seconds per UTC day of the project from `user_minutes` (label `you`, and its `ai coding` category for `raw_ai_seconds`), the project's `repo_url`, and the trust level stored at submission, masked.
 - Memory: it reads, decodes and verifies one part at a time, in device order, and drops each decoded part before reading the next; only its row results and revealed rows are kept for the packet. Each part is read and decoded within one of the same decode slots uploads use (`submissions.DecodeSlots`, 2 server-wide, passed to both `Options.DecodeSlots` and `CheckerOptions.DecodeSlots`), so at most 2 parts are decoded at once across uploads and re-checks. The job waits for a slot for as long as it may run instead of failing. The result is the same as checking every part at once.
-- A `failed` reason is one of three plain sentences: `The evidence from "<device name>" doesn't match its signed records.` (a part failed step 1 or 2, or its rules version can't run), `The evidence sent with it was deleted before it could be checked.` (retention or a withdrawal removed a part's raw rows), or `The counted time sent with it doesn't add up when Logbook recounts it.` (the cap or the packet doesn't recompute). What exactly failed (the block, minute, hash or key) is logged at info level as `submission failed its check` with the submission id, never stored or shown. Database or ledger errors are retried by River instead.
+- A `failed` reason is one of three plain sentences: `The evidence from "<device name>" doesn't match its signed records.` (a part failed step 1 or 2, or its rules version can't run), `The evidence sent with it was deleted before it could be checked.` (retention or a withdrawal removed a part's raw rows), or `The counted time sent with it doesn't add up when Logbook recounts it.` (the cap or the packet doesn't recompute). What exactly failed (the block, minute, hash or key) is logged at info level as `submission failed its check` with the submission id, never stored or shown. A recount failure is logged at error level instead, as `submission recount failed on the server's own frozen data`: its inputs are rows, capped seconds and cap inputs the server froze itself, so it points at the server, not the submitter. Database or ledger errors are retried by River instead.
+- **Integrity reports (ADR 0024):** a part that doesn't match its device's signed records (`signed_evidence_mismatch`), and a `ready` packet with mismatched minutes (`minute_mismatch`, with their count), open one report about the submission for the maker Admin panel ("Integrity reports and bans" below). A recount failure never does. Checking the same `parts_version` again never opens a second report or reopens a closed one; a new part (a new `parts_version`) whose check finds a mismatch again reopens it. A report about an account that is banned by then (a submission still being checked when its submitter was banned) is stored closed, `ban_applied`, as the ban closed the account's other reports; the account's row is locked while the report is written, as a ban locks it before closing reports, so the two can't cross and leave one open. A report is a flag for a person to review, never a ban by itself.
 - Each part added bumps the submission's `parts_version`. A run writes its result (every frozen row's `result`, `reason` and the server's row on a mismatch; the packet; the counts) only while the submission is still `verifying` at the version it read, so a run overtaken by a newer part or by a withdrawal changes nothing; the newer part's own job writes. Jobs aren't unique, so two runs of one version write the same result.
+
+## Integrity reports and bans
+
+The maker Admin panel's routes (ADR 0024, web UI `/apps/review`). Auth: session (plus `X-CSRF-Token` on writes) of a maker admin: an account with the `admin` role, which only the server's command line grants, or one whose linked Slack ID is in `LOGBOOK_ADMIN_PANEL_SLACK_IDS`. Anyone else gets `401` signed out and `403 {"error": "this account cannot access the Logbook admin panel"}` signed in, before anything is read or changed. Every answer is `Cache-Control: no-store`.
+
+| Call | What |
+|---|---|
+| `GET /api/v1/review/integrity-reports` | `{"reports": [...]}`, the open reports, oldest first: `{"id", "submission_id", "user_id", "username", "slack_id" ("" when none), "project", "mismatch_minutes", "finding" ("minute_mismatch" or "signed_evidence_mismatch"), "created_at", "from", "to", "program" ("" when none), "submission_status", "failure", "mismatches", "review_url"}`. With it, the evidence a maker admin judges the report by: the submission's days, program and status now; `failure`, the reason a failed check gave, which names the device whose evidence didn't match its signed records (`""` unless failed); `mismatches`, the packet's newest mismatched minutes as the review link lists them (`[{"minute", "device": {"label", "credited", "cuts"}, "server": {…}}]`, empty unless the packet is ready); and `review_url`, the submission's review link, which shows the rest as program reviewers see it (`null` once withdrawn). What exactly failed (hashes, keys, blocks) stays in the server's log |
+| `POST /api/v1/review/integrity-reports/{id}/dismiss` | `{"note": "…"}` (1–500 characters, required): closes an open report as `dismissed` with the note. `200 {"status": "dismissed"}`; `404` unless it is open; `403` for a report about the caller's own account, which another maker admin decides. Audited `integrity_report.dismiss` about the account |
+| `GET /api/v1/review/bans` | `{"accounts": [...]}`, the banned accounts, newest first: `{"id", "username", "slack_id", "ban_reason", "banned_at"}` |
+| `POST /api/v1/review/users/ban` | Bans an account (below). `200 {"account": {…as in the list}}` |
+| `POST /api/v1/review/users/unban` | `{"username": "…"}` or `{"slack_id": "…"}`: lifts a ban. `200 {"status": "unbanned"}` |
+
+**Banning.** The body names the account with exactly one of `username`, `slack_id` (a Slack member ID, any case) or `report_id` (an open integrity report: the account it is about, which needn't have a Slack ID), and gives a `reason` (1–500 characters), which the account holder sees.
+- In one transaction, with the account's row locked before anything else of it: the account is marked banned with the reason; its API keys and OAuth grants are revoked, its unused authorization codes burned and its OAuth user tokens revoked; every open report about it is closed as `ban_applied` with the reason as its note. Audited `user.ban` with the username, Slack ID, reason, report id and how many reports it closed.
+- From then on its session reaches only `GET`/`DELETE /api/v1/session` and `POST /auth/logout` (`403 {"error": "this Logbook account is restricted"}` elsewhere), its keys and tokens are refused, and approving or adjusting its pending submissions is refused with the generic eligibility `409`. A ban doesn't touch the program apps the account owns: they serve other people.
+- `400` without exactly one well-formed account or without a reason; `404 {"error": "user not found"}` for an unknown username or Slack ID, `404` for a report that isn't open, including one dismissed while the ban ran (nothing changes); `403 {"error": "admin accounts cannot be banned here"}` for an account with the `admin` role or a configured maker admin's Slack ID, however it is named; `409 {"error": "user is already banned"}`.
+
+**Unbanning** clears the ban (audited `user.unban`) but restores nothing a ban revoked: the account holder makes new API keys and allows their apps again. `400` without exactly one of `username` or `slack_id` (a report can't name the account here), `404` for an unknown account, `409 {"error": "user is not banned"}`.
 
 ## Retention
 
@@ -287,6 +342,8 @@ A periodic job (`submission_raw_retention`, every 6 hours, queue `submissions`) 
 - `CheckBundle` verifies each part as the job does, marks rows of devices with no part `unbacked`, and checks the cap (`submission.CheckCap`, which the re-check runs too, so the server and `logbook verify` refuse the same bundles): the frozen rows are unique per device and minute and among the cap inputs with the same credit; every cap input lies at a minute of a frozen row and credits 0 to 60 s; every cap input of the submitted project is a frozen row (so the project's credit in a minute comes only from frozen rows, each `verified`, `mismatch` or `unbacked` on its own, and the minute's capped seconds never exceed what they credit); and `capped` is exactly the cap recomputed from the inputs (`submission.Cap`, the `credited_project_minutes` rule: a project's credit summed over devices, and when the minute's total over every project and device is above 60, `credit × 60 / total` rounded down), so every capped minute has a frozen row. It reports the packet's `minutes` counts and `counted_seconds`.
 
 ## Storage
+
+Migration `00016_account_integrity_bans.sql` adds the ban (`banned_at`, `ban_reason`, `banned_by`) to `users`, and `integrity_reports`: one per submission (finding, mismatch minutes, the `parts_version` it was found at, status `open`, `dismissed` or `ban_applied`, and who closed it, when and with what note).
 
 Migration `00008_submissions.sql`:
 - `submissions`: id, user, project, range (`from_day`, `to_day`), program (`program_app_id`, set to `null` only if the app's row is ever removed), status, `error`, token SHA-256 (unique, the lookup) and AES-256-GCM token (the server key, the submission id as associated data), unmasked trust level at submission (`null` without a link), packet (`jsonb`, no link in it), minute counts, `counted_seconds`, `raw_seconds`, `parts_version`, and the created, verified, latest decision and withdrawn times. Indexed by (user, created) and (program, created).

@@ -102,7 +102,8 @@ func TestDecisionRules(t *testing.T) {
 }
 
 // A submitter banned on Hackatime after submitting can only be rejected;
-// the decision refreshes a stale trust level first.
+// the decision refreshes a stale trust level first, without exposing it to
+// ordinary reviewers.
 func TestDecisionWhenBannedNow(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -120,11 +121,47 @@ func TestDecisionWhenBannedNow(t *testing.T) {
 	w.decide(w.rita, token, fmt.Sprintf(`{"value": "adjusted", "approved_seconds": %d, "reason": "x"}`, counted-1), http.StatusConflict)
 	w.decide(w.rita, token, `{"value": "rejected", "reason": "banned on Hackatime"}`, http.StatusOK)
 
-	// The review page shows the level now, masked, with when it was read.
+	// The ordinary review response does not reveal trust details.
 	r := decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if r.Packet.Trust.AtSubmission != "green" || r.Packet.Trust.Now != "red" || !r.Packet.Trust.CheckedAt.Equal(now) {
-		t.Fatalf("trust = %+v", r.Packet.Trust)
+	if r.Packet.Trust.AtSubmission != "" || r.Packet.Trust.Now != "" || r.Packet.Trust.CheckedAt != nil {
+		t.Fatalf("anonymous review included trust = %+v", r.Packet.Trust)
 	}
+}
+
+// While the submitter's Logbook account is banned, approving or adjusting
+// their hours is refused with the generic eligibility answer, which never
+// says why; rejecting stays allowed (ADR 0024).
+func TestDecisionWhenBannedOnLogbook(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	created, token := w.submit("terra")
+	w.verify(created.ID)
+	counted := w.counted(created.ID)
+	w.exec(`UPDATE users SET banned_at = $2, ban_reason = 'Modified client' WHERE id = $1`, w.alice, now)
+
+	for _, body := range []string{
+		`{"value": "approved"}`,
+		fmt.Sprintf(`{"value": "adjusted", "approved_seconds": %d, "reason": "x"}`, counted-60),
+	} {
+		got := string(w.decide(w.rita, token, body, http.StatusConflict))
+		if !strings.Contains(got, "current eligibility checks") || strings.Contains(strings.ToLower(got), "ban") {
+			t.Fatalf("refusal = %s", got)
+		}
+	}
+	if n := w.count(`SELECT count(*) FROM submission_decisions`); n != 0 {
+		t.Fatalf("%d decisions stored", n)
+	}
+	w.decide(w.rita, token, `{"value": "rejected", "reason": "Account restricted"}`, http.StatusOK)
+	// The review link shows nothing of the ban.
+	body := string(w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
+	if strings.Contains(body, "Modified client") || strings.Contains(body, "banned") {
+		t.Fatalf("the review link shows the ban: %s", body)
+	}
+
+	// Once unbanned, the hours can be approved again.
+	w.exec(`UPDATE users SET banned_at = NULL, ban_reason = '' WHERE id = $1`, w.alice)
+	w.clock = w.clock.Add(time.Minute)
+	w.decide(w.rita, token, `{"value": "approved"}`, http.StatusOK)
 }
 
 // A submission without a program takes no decisions; a program's deleted
@@ -180,8 +217,8 @@ func TestDecisionOnAStalePacket(t *testing.T) {
 }
 
 // A submitter who was linked at submission and unlinked Hackatime since
-// can't be approved: a ban can no longer be checked. The review page says
-// they aren't linked now; rejecting is still allowed.
+// can't be approved: a ban can no longer be checked. The response stays
+// generic; rejecting is still allowed.
 func TestDecisionAfterUnlinking(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -190,11 +227,11 @@ func TestDecisionAfterUnlinking(t *testing.T) {
 	w.exec(`DELETE FROM hackatime_links WHERE user_id = $1`, w.alice)
 
 	r := decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if tr := r.Packet.Trust; !tr.HackatimeLinked || tr.HackatimeLinkedNow == nil || *tr.HackatimeLinkedNow {
-		t.Fatalf("trust = %+v", tr)
+	if tr := r.Packet.Trust; tr.HackatimeLinked || tr.AtSubmission != "" || tr.HackatimeLinkedNow != nil {
+		t.Fatalf("anonymous review included trust = %+v", tr)
 	}
 	body := w.decide(w.rita, token, `{"value": "approved"}`, http.StatusConflict)
-	if !strings.Contains(string(body), "unlinked Hackatime") {
+	if !strings.Contains(string(body), "current eligibility checks") || strings.Contains(string(body), "Hackatime") {
 		t.Fatalf("refusal = %s", body)
 	}
 	w.decide(w.rita, token, fmt.Sprintf(`{"value": "adjusted", "approved_seconds": %d, "reason": "x"}`, w.counted(created.ID)-1),
@@ -205,16 +242,14 @@ func TestDecisionAfterUnlinking(t *testing.T) {
 	w.link(w.alice, 4321, "green", now)
 	w.decide(w.fiona, token, `{"value": "approved"}`, http.StatusOK)
 	r = decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if tr := r.Packet.Trust; tr.HackatimeLinkedNow == nil || !*tr.HackatimeLinkedNow {
-		t.Fatalf("trust after linking again = %+v", tr)
-	}
+	assertProgramTrustOmitted(t, r.Packet.Trust)
 }
 
 // A submitter whose Hackatime account was banned after submitting can't
 // dodge the ban by linking another account: approving or adjusting is
 // refused while the link isn't to the account they submitted under, and
-// the review page says the account changed. Rejecting is still allowed;
-// linking the original account again restores approvals.
+// the program review stays anonymous about the account change. Rejecting is
+// still allowed; linking the original account again restores approvals.
 func TestDecisionAfterSwitchingHackatimeAccount(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -224,9 +259,7 @@ func TestDecisionAfterSwitchingHackatimeAccount(t *testing.T) {
 		t.Fatal("the submission doesn't record the Hackatime account it was made under")
 	}
 	r := decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if tr := r.Packet.Trust; tr.HackatimeAccountChanged == nil || *tr.HackatimeAccountChanged {
-		t.Fatalf("trust before switching = %+v", tr)
-	}
+	assertProgramTrustOmitted(t, r.Packet.Trust)
 
 	// Account 4321 is banned; within a day, alice links a green account
 	// 9999 instead (allowed while the stored level isn't red yet).
@@ -234,12 +267,9 @@ func TestDecisionAfterSwitchingHackatimeAccount(t *testing.T) {
 		WHERE user_id = $1`, w.alice, now)
 
 	r = decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if tr := r.Packet.Trust; tr.HackatimeAccountChanged == nil || !*tr.HackatimeAccountChanged ||
-		tr.HackatimeLinkedNow == nil || !*tr.HackatimeLinkedNow || tr.Now != "green" {
-		t.Fatalf("trust after switching = %+v", tr)
-	}
+	assertProgramTrustOmitted(t, r.Packet.Trust)
 	body := w.decide(w.rita, token, `{"value": "approved"}`, http.StatusConflict)
-	if !strings.Contains(string(body), "another Hackatime account") {
+	if !strings.Contains(string(body), "current eligibility checks") || strings.Contains(string(body), "Hackatime") {
 		t.Fatalf("refusal = %s", body)
 	}
 	w.decide(w.rita, token, fmt.Sprintf(`{"value": "adjusted", "approved_seconds": %d, "reason": "x"}`, w.counted(created.ID)-1),
@@ -250,9 +280,7 @@ func TestDecisionAfterSwitchingHackatimeAccount(t *testing.T) {
 	w.exec(`UPDATE hackatime_links SET hackatime_user_id = 4321 WHERE user_id = $1`, w.alice)
 	w.decide(w.fiona, token, `{"value": "approved"}`, http.StatusOK)
 	r = decode[review](t, w.expect(call{target: "/api/v1/review/" + token}, http.StatusOK))
-	if tr := r.Packet.Trust; tr.HackatimeAccountChanged == nil || *tr.HackatimeAccountChanged {
-		t.Fatalf("trust back on the original account = %+v", tr)
-	}
+	assertProgramTrustOmitted(t, r.Packet.Trust)
 }
 
 // A submitter who wasn't linked at submission has no account to compare:

@@ -117,20 +117,20 @@ func humanHeartbeatIn(hbs []heartbeat, a, b time.Time) bool {
 
 // markAutomated flags the turns started by a prompt with no OS input in the
 // automatedLookback before it (e.g. /loop, scheduled tasks, SDK runs).
-// Prompts on low-signal stretches (no activity samples near them) are not
-// judged: missing data is not evidence of automation.
+// Prompts with no activity sample near them are not judged: missing data is
+// not evidence of automation.
 //
-// A prompt is judged only from the samples taken within lowSignalRadius of
-// it. A sample taken much later can still report input from before the
-// prompt (a sensor catching up after a stall), but reading it would let an
-// event far beyond Lookahead change a final minute.
+// A prompt is judged only from the samples taken within sampleReach of it.
+// A sample taken much later can still report input from before the prompt
+// (a sensor catching up after a stall), but reading it would let an event
+// far beyond Lookahead change a final minute.
 func markAutomated(turns []turn, samples []sample) {
 	for k := range turns {
 		t := &turns[k]
 		if !t.prompt {
 			continue
 		}
-		near := samplesIn(samples, t.start.Add(-lowSignalRadius), t.start.Add(lowSignalRadius))
+		near := samplesIn(samples, t.start.Add(-sampleReach), t.start.Add(sampleReach))
 		if len(near) == 0 {
 			continue
 		}

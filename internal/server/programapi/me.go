@@ -7,7 +7,10 @@ import (
 )
 
 // MeBody is authenticated/me (Api::V1::Authenticated::MeController): id is
-// the public id. slack_id is always null (Logbook doesn't know it);
+// the public id. slack_id is always null: Logbook shows a linked Slack ID
+// only to its holder and maker admins, and a program that wants to know
+// whether a submission is its applicant's asks the submitter check (ADR
+// 0023) with logbook.username or its own Slack sign-in instead;
 // github_username is the one Hackatime reported when the user linked it.
 // Logbook has no "verified confidential apps", so the trust level is always
 // the masked one.

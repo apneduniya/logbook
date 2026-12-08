@@ -13,10 +13,15 @@ import type {
 	Decision,
 	DecisionInput,
 	Device,
+	FraudApplication,
 	Grant,
 	HackatimeLink,
 	InboxQuery,
+	IntegrityReport,
+	BanTarget,
+	BannedAccount,
 	NewApiKey,
+	OAuthAppReview,
 	Profile,
 	ProfilePatch,
 	Project,
@@ -27,6 +32,7 @@ import type {
 	Session,
 	SubmissionDetail,
 	SubmissionSummary,
+	SubmitterQuery,
 	Summary,
 	Today
 } from './types.ts';
@@ -70,14 +76,18 @@ export class Api {
 	readonly origin: string;
 	#csrf = '';
 	#onUnauthorized: () => void;
+	#onForbidden: () => void;
 
 	/**
 	 * @param origin the API origin (LOGBOOK_API_URL)
 	 * @param onUnauthorized called when a signed-in call gets 401 (the session ended)
+	 * @param onForbidden called when a signed-in call gets 403, which is also
+	 *   how every call of an account banned since the page loaded is refused
 	 */
-	constructor(origin: string, onUnauthorized: () => void) {
+	constructor(origin: string, onUnauthorized: () => void, onForbidden: () => void = () => {}) {
 		this.origin = origin;
 		this.#onUnauthorized = onUnauthorized;
+		this.#onForbidden = onForbidden;
 	}
 
 	/** The URL of an API path, for full-page navigations (sign-in, Hackatime link). */
@@ -132,10 +142,11 @@ export class Api {
 			Number.isFinite(retry) && retry > 0 ? retry : null
 		);
 		// A 401 means the session ended, except on the check that asks whether
-		// there is one (GET /api/v1/session answers 401 when signed out).
-		if (res.status === 401 && !keepSession && !(method === 'GET' && path === '/api/v1/session')) {
-			this.#onUnauthorized();
-		}
+		// there is one (GET /api/v1/session answers 401 when signed out). A 403
+		// may mean the account was banned meanwhile; the session check says.
+		const sessionCheck = method === 'GET' && path === '/api/v1/session';
+		if (res.status === 401 && !keepSession && !sessionCheck) this.#onUnauthorized();
+		if (res.status === 403 && !keepSession && !sessionCheck) this.#onForbidden();
 		throw err;
 	}
 
@@ -293,14 +304,33 @@ export class Api {
 		return r.decision;
 	}
 
+	/**
+	 * A program member's check of whose submission this is (ADR 0023): true
+	 * when it is the account query names, false when it isn't, and null when
+	 * Logbook can't tell (a Slack ID the submitter hasn't linked). A 401
+	 * doesn't end the app's session, so the review link stays open.
+	 */
+	async checkSubmitter(token: string, query: SubmitterQuery): Promise<boolean | null> {
+		const r = await this.#call<{ match: boolean | null }>(
+			'POST',
+			`/api/v1/review/${encodeURIComponent(token)}/submitter-check`,
+			query,
+			undefined,
+			true
+		);
+		return r.match;
+	}
+
 	// The submitter's own submissions
 
-	async mySubmissions(signal?: AbortSignal): Promise<SubmissionSummary[]> {
+	/** @param keepSession see #call: a 401 is the caller's to handle. */
+	async mySubmissions(signal?: AbortSignal, keepSession = false): Promise<SubmissionSummary[]> {
 		const r = await this.#call<{ submissions: SubmissionSummary[] }>(
 			'GET',
 			'/api/v1/me/submissions',
 			undefined,
-			signal
+			signal,
+			keepSession
 		);
 		return r.submissions;
 	}
@@ -319,6 +349,21 @@ export class Api {
 	/** Withdraws before a decision (409 once decided). Withdrawing again is a no-op. */
 	withdrawSubmission(id: string): Promise<void> {
 		return this.#call('DELETE', `/api/v1/me/submissions/${encodeURIComponent(id)}`);
+	}
+
+	/**
+	 * A single-use grant for one step of a submission the page starts through
+	 * the agent on this computer (docs/api/submission-grants.md). The agent
+	 * redeems it with its own API key within five minutes.
+	 */
+	submissionGrant(body: {
+		action: 'preview' | 'confirm';
+		project: string;
+		from: string;
+		to: string;
+		program: string;
+	}): Promise<{ grant: string; expires_at: string }> {
+		return this.#call('POST', '/api/v1/me/submission-grants', body);
 	}
 
 	// Apps, which are also programs (docs/api/programs.md)
@@ -342,6 +387,157 @@ export class Api {
 		return this.#call('GET', `/api/v1/me/apps/${encodeURIComponent(id)}`, undefined, signal);
 	}
 
+	/** The app owner's latest Fraud Squad application, if any. */
+	async fraudApplication(id: string, signal?: AbortSignal): Promise<FraudApplication | null> {
+		const r = await this.#call<{ application: FraudApplication | null }>(
+			'GET',
+			`/api/v1/me/apps/${encodeURIComponent(id)}/fraud-application`,
+			undefined,
+			signal
+		);
+		return r.application;
+	}
+
+	/** Owner only. Creates a separate staff-reviewed Fraud Squad request. */
+	submitFraudApplication(
+		id: string,
+		input: { organization: string; purpose: string; slack_ids: string[] }
+	): Promise<{ application: FraudApplication }> {
+		return this.#call('POST', `/api/v1/me/apps/${encodeURIComponent(id)}/fraud-application`, input);
+	}
+
+	/** True when this account has maker Admin panel access. */
+	async adminPanelAccess(signal?: AbortSignal): Promise<boolean> {
+		const r = await this.#call<{ can_access_admin_panel: boolean }>(
+			'GET',
+			'/api/v1/review/access',
+			undefined,
+			signal
+		);
+		return r.can_access_admin_panel;
+	}
+
+	async reviewOAuthApps(signal?: AbortSignal): Promise<OAuthAppReview[]> {
+		const r = await this.#call<{ apps: OAuthAppReview[] }>(
+			'GET',
+			'/api/v1/review/oauth-apps',
+			undefined,
+			signal
+		);
+		return r.apps;
+	}
+
+	/** Verified apps, whose verification or Fraud Squad access a maker admin can revoke. */
+	async verifiedOAuthApps(signal?: AbortSignal): Promise<OAuthAppReview[]> {
+		const r = await this.#call<{ apps: OAuthAppReview[] }>(
+			'GET',
+			'/api/v1/review/oauth-apps?status=verified',
+			undefined,
+			signal
+		);
+		return r.apps;
+	}
+
+	async reviewFraudApplications(signal?: AbortSignal): Promise<FraudApplication[]> {
+		const r = await this.#call<{ applications: FraudApplication[] }>(
+			'GET',
+			'/api/v1/review/fraud-applications',
+			undefined,
+			signal
+		);
+		return r.applications;
+	}
+
+	async integrityReports(signal?: AbortSignal): Promise<IntegrityReport[]> {
+		const r = await this.#call<{ reports: IntegrityReport[] }>(
+			'GET',
+			'/api/v1/review/integrity-reports',
+			undefined,
+			signal
+		);
+		return r.reports;
+	}
+
+	async bannedAccounts(signal?: AbortSignal): Promise<BannedAccount[]> {
+		const r = await this.#call<{ accounts: BannedAccount[] }>(
+			'GET',
+			'/api/v1/review/bans',
+			undefined,
+			signal
+		);
+		return r.accounts;
+	}
+
+	/** Bans the account target names; its keys, grants, codes and tokens are revoked for good. */
+	banUser(target: BanTarget, reason: string): Promise<{ account: BannedAccount }> {
+		return this.#call('POST', '/api/v1/review/users/ban', { ...target, reason });
+	}
+
+	unbanUser(target: { username: string } | { slack_id: string }): Promise<void> {
+		return this.#call('POST', '/api/v1/review/users/unban', target);
+	}
+
+	dismissIntegrityReport(id: string, note: string): Promise<void> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/integrity-reports/${encodeURIComponent(id)}/dismiss`,
+			{
+				note
+			}
+		);
+	}
+
+	/**
+	 * Verifies or rejects the version of an app the maker admin reviewed
+	 * (OAuthAppReview.version); 409 when the app changed since.
+	 */
+	decideOAuthApp(
+		id: string,
+		status: 'verified' | 'rejected',
+		note: string,
+		version: string
+	): Promise<{ status: string }> {
+		return this.#call('POST', `/api/v1/review/oauth-apps/${encodeURIComponent(id)}/decision`, {
+			status,
+			note,
+			version
+		});
+	}
+
+	/**
+	 * Takes a verified app back to rejected: every grant, code and token of
+	 * it stops working, client credentials and Fraud Squad access included.
+	 * The note is shown to its owner.
+	 */
+	revokeOAuthAppVerification(id: string, note: string): Promise<{ status: string }> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/oauth-apps/${encodeURIComponent(id)}/revoke-verification`,
+			{ note }
+		);
+	}
+
+	/** Ends an app's Fraud Squad access; it keeps its verification. The note is shown to its owner. */
+	revokeFraudAccess(id: string, note: string): Promise<{ status: string }> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/oauth-apps/${encodeURIComponent(id)}/revoke-fraud-access`,
+			{ note }
+		);
+	}
+
+	decideFraudApplication(
+		id: string,
+		status: 'approved' | 'rejected',
+		note: string
+	): Promise<{ status: string }> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/fraud-applications/${encodeURIComponent(id)}/decision`,
+			{ status, note }
+		);
+	}
+
 	/** Registers an app. The answer carries `client_secret` once, for a confidential app. */
 	createApp(input: AppCreate): Promise<AppWithSecret> {
 		return this.#call('POST', '/api/v1/me/apps', input);
@@ -350,6 +546,11 @@ export class Api {
 	/** Owner only. */
 	updateApp(id: string, patch: AppPatch): Promise<App> {
 		return this.#call('PATCH', `/api/v1/me/apps/${encodeURIComponent(id)}`, patch);
+	}
+
+	/** Owner only. Explicitly puts an app into the maker-admin verification queue. */
+	requestAppVerification(id: string): Promise<App> {
+		return this.#call('POST', `/api/v1/me/apps/${encodeURIComponent(id)}/verification-request`);
 	}
 
 	/** Owner only. Revokes every token, code, pending request and grant of the app. */

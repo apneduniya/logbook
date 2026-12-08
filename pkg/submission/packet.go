@@ -2,6 +2,7 @@ package submission
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/url"
@@ -47,6 +48,29 @@ type Packet struct {
 	// RawRowsDeletedAfter is the day the revealed rows are deleted, set
 	// when served.
 	RawRowsDeletedAfter string `json:"raw_rows_deleted_after,omitempty"`
+	// omitTrust is set only on packets served to program reviewers. Keep the
+	// field value available internally while excluding it from their JSON.
+	omitTrust bool `json:"-"`
+}
+
+// OmitTrust hides Hackatime trust details when this packet is encoded for an
+// anonymous program review.
+func (p *Packet) OmitTrust() { p.omitTrust = true }
+
+// MarshalJSON omits Hackatime trust details from anonymous program review
+// packets while retaining the same Packet type for internal processing.
+func (p Packet) MarshalJSON() ([]byte, error) {
+	type packetAlias Packet
+	b, err := json.Marshal(packetAlias(p))
+	if err != nil || !p.omitTrust {
+		return b, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return nil, err
+	}
+	delete(fields, "trust")
+	return json.Marshal(fields)
 }
 
 // Trust is the submitter's Hackatime trust level, masked as Hackatime
@@ -55,7 +79,7 @@ type Packet struct {
 // HackatimeLinkedNow and HackatimeAccountChanged are set when the packet
 // is served. HackatimeAccountChanged is true when the submitter is linked
 // now to another Hackatime account than at submission: Now is that
-// account's level.
+// account's level. Program-facing review responses omit this structure.
 type Trust struct {
 	AtSubmission            string     `json:"at_submission"`
 	Now                     string     `json:"now,omitempty"`

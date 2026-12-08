@@ -514,6 +514,52 @@ func (q *Queries) SubmissionInsert(ctx context.Context, arg SubmissionInsertPara
 	return err
 }
 
+const submissionIntegrityReportCreate = `-- name: SubmissionIntegrityReportCreate :exec
+INSERT INTO integrity_reports (submission_id, user_id, parts_version, mismatch_minutes, finding, created_at,
+                               status, reviewer_note, reviewed_at)
+VALUES ($1, $2, $3,
+        $4, $5, $6::timestamptz,
+        CASE WHEN $7::boolean THEN 'ban_applied' ELSE 'open' END,
+        CASE WHEN $7::boolean THEN 'The account was already banned when this report was opened.' ELSE '' END,
+        CASE WHEN $7::boolean THEN $6::timestamptz END)
+ON CONFLICT (submission_id) DO UPDATE
+SET parts_version = EXCLUDED.parts_version,
+    mismatch_minutes = EXCLUDED.mismatch_minutes,
+    finding = EXCLUDED.finding,
+    status = EXCLUDED.status, reviewer_note = EXCLUDED.reviewer_note, reviewed_by = NULL,
+    reviewed_at = EXCLUDED.reviewed_at,
+    created_at = EXCLUDED.created_at
+WHERE integrity_reports.parts_version < EXCLUDED.parts_version
+`
+
+type SubmissionIntegrityReportCreateParams struct {
+	SubmissionID    uuid.UUID
+	UserID          uuid.UUID
+	PartsVersion    int32
+	MismatchMinutes int32
+	Finding         string
+	CreatedAt       time.Time
+	Banned          bool
+}
+
+// One report per submission. A newer packet version reopens a dismissed
+// report; checking the same packet never creates repeat inbox noise. A
+// report about an account that is banned already is stored closed
+// (ban_applied): the inbox holds only reports a maker admin can act on.
+// The caller read banned under the account's lock (SubmissionSubmitterBanned).
+func (q *Queries) SubmissionIntegrityReportCreate(ctx context.Context, arg SubmissionIntegrityReportCreateParams) error {
+	_, err := q.db.Exec(ctx, submissionIntegrityReportCreate,
+		arg.SubmissionID,
+		arg.UserID,
+		arg.PartsVersion,
+		arg.MismatchMinutes,
+		arg.Finding,
+		arg.CreatedAt,
+		arg.Banned,
+	)
+	return err
+}
+
 const submissionLatestDecisions = `-- name: SubmissionLatestDecisions :many
 SELECT DISTINCT ON (d.submission_id)
        d.submission_id, d.value, d.approved_seconds, d.reason, d.decided_at,
@@ -1024,6 +1070,68 @@ func (q *Queries) SubmissionPlanRows(ctx context.Context, arg SubmissionPlanRows
 	return items, nil
 }
 
+const submissionPriorOfProject = `-- name: SubmissionPriorOfProject :many
+SELECT id, user_id, project, from_day, to_day, program_app_id, status, error, token_hash, token_enc, trust_at_submission, hackatime_user_id, packet, verified_minutes, mismatch_minutes, unbacked_minutes, counted_seconds, raw_seconds, parts_version, created_at, verified_at, decided_at, withdrawn_at FROM submissions
+WHERE user_id = $1
+  AND project = $2
+  AND program_app_id IS NOT NULL
+  AND status <> 'withdrawn'
+  AND created_at < $3::timestamptz
+ORDER BY created_at DESC, id
+`
+
+type SubmissionPriorOfProjectParams struct {
+	UserID  uuid.UUID
+	Project string
+	Before  time.Time
+}
+
+// The user's earlier submissions of one project that were addressed to a
+// program and not withdrawn, newest first: the history a review shows.
+func (q *Queries) SubmissionPriorOfProject(ctx context.Context, arg SubmissionPriorOfProjectParams) ([]Submission, error) {
+	rows, err := q.db.Query(ctx, submissionPriorOfProject, arg.UserID, arg.Project, arg.Before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Submission{}
+	for rows.Next() {
+		var i Submission
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Project,
+			&i.FromDay,
+			&i.ToDay,
+			&i.ProgramAppID,
+			&i.Status,
+			&i.Error,
+			&i.TokenHash,
+			&i.TokenEnc,
+			&i.TrustAtSubmission,
+			&i.HackatimeUserID,
+			&i.Packet,
+			&i.VerifiedMinutes,
+			&i.MismatchMinutes,
+			&i.UnbackedMinutes,
+			&i.CountedSeconds,
+			&i.RawSeconds,
+			&i.PartsVersion,
+			&i.CreatedAt,
+			&i.VerifiedAt,
+			&i.DecidedAt,
+			&i.WithdrawnAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const submissionProgramLock = `-- name: SubmissionProgramLock :one
 SELECT id FROM oauth_apps WHERE id = $1 AND deleted_at IS NULL FOR SHARE
 `
@@ -1090,7 +1198,7 @@ func (q *Queries) SubmissionPrograms(ctx context.Context, ids []uuid.UUID) ([]Su
 
 const submissionPublicProgram = `-- name: SubmissionPublicProgram :one
 SELECT id, slug, name FROM oauth_apps
-WHERE slug = $1 AND public AND deleted_at IS NULL
+WHERE slug = $1 AND public AND verification_status = 'verified' AND deleted_at IS NULL
 `
 
 type SubmissionPublicProgramRow struct {
@@ -1099,7 +1207,8 @@ type SubmissionPublicProgramRow struct {
 	Name string
 }
 
-// A live public app by slug: what a submission may be addressed to.
+// A live public app a maker admin verified, by slug: what a submission may
+// be addressed to (oauth.sql PublicPrograms lists the same apps).
 func (q *Queries) SubmissionPublicProgram(ctx context.Context, slug string) (SubmissionPublicProgramRow, error) {
 	row := q.db.QueryRow(ctx, submissionPublicProgram, slug)
 	var i SubmissionPublicProgramRow
@@ -1283,45 +1392,40 @@ func (q *Queries) SubmissionSetResults(ctx context.Context, arg SubmissionSetRes
 	return err
 }
 
-const submissionSubmitters = `-- name: SubmissionSubmitters :many
-SELECT u.id, u.username::text AS username, u.display_name, h.hackatime_user_id
-FROM users u
-LEFT JOIN hackatime_links h ON h.user_id = u.id
-WHERE u.id = ANY($1::uuid[])
+const submissionSubmitterBanned = `-- name: SubmissionSubmitterBanned :one
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE
 `
 
-type SubmissionSubmittersRow struct {
-	ID              uuid.UUID
-	Username        string
-	DisplayName     string
-	HackatimeUserID pgtype.Int8
+// Whether a submitter has a Logbook ban, read with the account's row
+// locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
+// waits for a decision or an integrity report being recorded, or the
+// decision or report sees the ban.
+func (q *Queries) SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, submissionSubmitterBanned, id)
+	var banned bool
+	err := row.Scan(&banned)
+	return banned, err
 }
 
-// What reviewers see of submitters: username, display name and Hackatime
-// user id (null when not linked).
-func (q *Queries) SubmissionSubmitters(ctx context.Context, ids []uuid.UUID) ([]SubmissionSubmittersRow, error) {
-	rows, err := q.db.Query(ctx, submissionSubmitters, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SubmissionSubmittersRow{}
-	for rows.Next() {
-		var i SubmissionSubmittersRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Username,
-			&i.DisplayName,
-			&i.HackatimeUserID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+const submissionSubmitterNames = `-- name: SubmissionSubmitterNames :one
+SELECT u.username::text AS username, u.slack_id
+FROM submissions s
+JOIN users u ON u.id = s.user_id
+WHERE s.id = $1
+`
+
+type SubmissionSubmitterNamesRow struct {
+	Username string
+	SlackID  string
+}
+
+// The submitter's username and linked Slack ID (” when none), for a
+// program's submitter check (ADR 0023). Never served to reviewers.
+func (q *Queries) SubmissionSubmitterNames(ctx context.Context, id uuid.UUID) (SubmissionSubmitterNamesRow, error) {
+	row := q.db.QueryRow(ctx, submissionSubmitterNames, id)
+	var i SubmissionSubmitterNamesRow
+	err := row.Scan(&i.Username, &i.SlackID)
+	return i, err
 }
 
 const submissionUserDevice = `-- name: SubmissionUserDevice :one
@@ -1367,6 +1471,56 @@ type SubmissionWithdrawParams struct {
 func (q *Queries) SubmissionWithdraw(ctx context.Context, arg SubmissionWithdrawParams) error {
 	_, err := q.db.Exec(ctx, submissionWithdraw, arg.WithdrawnAt, arg.ID)
 	return err
+}
+
+const submissionsByIDs = `-- name: SubmissionsByIDs :many
+SELECT id, user_id, project, from_day, to_day, program_app_id, status, error, token_hash, token_enc, trust_at_submission, hackatime_user_id, packet, verified_minutes, mismatch_minutes, unbacked_minutes, counted_seconds, raw_seconds, parts_version, created_at, verified_at, decided_at, withdrawn_at FROM submissions WHERE id = ANY($1::uuid[])
+`
+
+// The submissions with these ids, for the review links of the maker Admin
+// panel's integrity inbox.
+func (q *Queries) SubmissionsByIDs(ctx context.Context, ids []uuid.UUID) ([]Submission, error) {
+	rows, err := q.db.Query(ctx, submissionsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Submission{}
+	for rows.Next() {
+		var i Submission
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Project,
+			&i.FromDay,
+			&i.ToDay,
+			&i.ProgramAppID,
+			&i.Status,
+			&i.Error,
+			&i.TokenHash,
+			&i.TokenEnc,
+			&i.TrustAtSubmission,
+			&i.HackatimeUserID,
+			&i.Packet,
+			&i.VerifiedMinutes,
+			&i.MismatchMinutes,
+			&i.UnbackedMinutes,
+			&i.CountedSeconds,
+			&i.RawSeconds,
+			&i.PartsVersion,
+			&i.CreatedAt,
+			&i.VerifiedAt,
+			&i.DecidedAt,
+			&i.WithdrawnAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const submissionsOfProgram = `-- name: SubmissionsOfProgram :many

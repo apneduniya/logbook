@@ -66,15 +66,25 @@ type Project struct {
 	Name string `json:"name"`
 	// TotalSeconds is raw (heartbeat) time labelled "you".
 	TotalSeconds int64 `json:"total_seconds"`
-	// CreditedSeconds is the agent's credited time, capped at 60 s per minute
-	// across devices (ADR 0014); null when the user has never registered a
-	// device.
-	CreditedSeconds *int64     `json:"credited_seconds"`
-	LastActivity    *time.Time `json:"last_activity"`
-	Languages       []Language `json:"languages"`
-	RepoURL         string     `json:"repo_url"`
-	Hidden          bool       `json:"hidden"`
-	Archived        bool       `json:"archived"`
+	// HackatimeSeconds is the part of TotalSeconds in minutes Logbook didn't
+	// track itself: imported minutes, which only heartbeats from the
+	// Hackatime import reach into (see package ingest/rollup), that none of
+	// the user's devices credited time in or labelled agent. LogbookSeconds
+	// is the rest. They add up to TotalSeconds, so a dashboard can add
+	// HackatimeSeconds to credited and agent time without counting a minute
+	// twice.
+	HackatimeSeconds int64 `json:"hackatime_seconds"`
+	LogbookSeconds   int64 `json:"logbook_seconds"`
+	// CreditedSeconds is human time credited by the agent, capped at 60 s per
+	// minute across devices (ADR 0014); null when the user has never registered a device.
+	CreditedSeconds *int64 `json:"credited_seconds"`
+	// AISeconds is agent-only time, one minute per agent-labelled minute.
+	AISeconds    int64      `json:"ai_seconds"`
+	LastActivity *time.Time `json:"last_activity"`
+	Languages    []Language `json:"languages"`
+	RepoURL      string     `json:"repo_url"`
+	Hidden       bool       `json:"hidden"`
+	Archived     bool       `json:"archived"`
 }
 
 // Patch holds the settings to change; nil fields are left as they are.
@@ -269,6 +279,7 @@ func merge(totals []db.ProjectsMinuteTotalsRow, settings []db.Project, credited 
 	for _, t := range totals {
 		p := get(t.Project)
 		p.TotalSeconds += t.Seconds
+		p.HackatimeSeconds += t.ImportedSeconds
 		if t.Seconds > 0 {
 			p.Languages = append(p.Languages, Language{Name: t.Language, Seconds: t.Seconds})
 		}
@@ -284,12 +295,14 @@ func merge(totals []db.ProjectsMinuteTotalsRow, settings []db.Project, credited 
 		p := get(c.Project)
 		v := c.Seconds
 		p.CreditedSeconds = &v
+		p.AISeconds = c.AiSeconds
 		if last := c.LastMinute.Add(time.Minute); p.LastActivity == nil || last.After(*p.LastActivity) {
 			p.LastActivity = &last
 		}
 	}
 	out := make([]Project, 0, len(byName))
 	for _, p := range byName {
+		p.LogbookSeconds = p.TotalSeconds - p.HackatimeSeconds
 		if credited != nil && p.CreditedSeconds == nil {
 			p.CreditedSeconds = new(int64)
 		}

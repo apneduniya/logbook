@@ -12,14 +12,25 @@ import (
 // slices. Events outside the window are context only. Minutes come sorted by
 // (minute, project); idle minutes with no project are left out.
 func Compute(in Input) Result {
+	return compute(in, rulesV2)
+}
+
+// ComputeV1 is Compute under rules v1, the engine released v0.2.0 agents
+// run. It exists only to replay minutes that carry rules version v1, and
+// gives exactly the results those agents computed and signed.
+func ComputeV1(in Input) Result {
+	return compute(in, rulesV1)
+}
+
+func compute(in Input, rules ruleSet) Result {
 	p := prepare(in)
-	res := Result{RulesVersion: RulesVersion, Minutes: []Minute{}}
+	res := Result{RulesVersion: rules.version, Minutes: []Minute{}}
 	if !p.to.After(p.from) {
 		return res
 	}
 	turns := buildTurns(p.ai, p.horizon)
 	markAutomated(turns, p.samples)
-	tl := newTimeline(p, turns)
+	tl := newTimeline(p, turns, rules)
 
 	rows := make([][]Minute, tl.n) // per minute, sorted by project
 	for i := tl.first; i < tl.last; i++ {

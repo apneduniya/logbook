@@ -108,6 +108,8 @@ type CurrentUser struct {
 	ID       uuid.UUID
 	Username string
 	Role     string
+	SlackID  string
+	Banned   bool
 	// Via is "session", "api_key" or "oauth" (an OAuth access token; see
 	// OAuthTokenFrom for its app and scopes).
 	Via string

@@ -266,12 +266,33 @@ func (q *Queries) ProfileUpdate(ctx context.Context, arg ProfileUpdateParams) (P
 }
 
 const projectsCreditedTotals = `-- name: ProjectsCreditedTotals :many
-SELECT v.project, coalesce(sum(v.seconds), 0)::bigint AS seconds,
-       max(v.minute)::timestamptz AS last_minute
-FROM credited_project_minutes v
-WHERE v.user_id = $1
-  AND ($2::text IS NULL OR v.project = $2::text)
-GROUP BY v.project
+WITH human AS (
+    SELECT v.project, coalesce(sum(v.seconds), 0)::bigint AS seconds,
+           max(v.minute)::timestamptz AS last_minute
+    FROM credited_project_minutes v
+    WHERE v.user_id = $1
+      AND ($2::text IS NULL OR v.project = $2::text)
+    GROUP BY v.project
+), ai AS (
+    SELECT c.project, (count(DISTINCT c.minute) * 60)::bigint AS ai_seconds,
+           max(c.minute)::timestamptz AS last_minute
+    FROM credited_minutes c
+    WHERE c.user_id = $1
+      AND c.label = 'agent'
+      AND ($2::text IS NULL OR c.project = $2::text)
+    GROUP BY c.project
+), projects AS (
+    SELECT project FROM human
+    UNION
+    SELECT project FROM ai
+)
+SELECT projects.project,
+       coalesce(human.seconds, 0)::bigint AS seconds,
+       coalesce(ai.ai_seconds, 0)::bigint AS ai_seconds,
+       greatest(human.last_minute, ai.last_minute)::timestamptz AS last_minute
+FROM projects
+LEFT JOIN human USING (project)
+LEFT JOIN ai USING (project)
 `
 
 type ProjectsCreditedTotalsParams struct {
@@ -282,11 +303,12 @@ type ProjectsCreditedTotalsParams struct {
 type ProjectsCreditedTotalsRow struct {
 	Project    string
 	Seconds    int64
+	AiSeconds  int64
 	LastMinute time.Time
 }
 
-// All-time capped credited seconds per project (ADR 0014), and the last
-// minute any device reported for it.
+// All-time human-credit seconds and agent-only minutes per project, plus the
+// last minute any device reported for it.
 func (q *Queries) ProjectsCreditedTotals(ctx context.Context, arg ProjectsCreditedTotalsParams) ([]ProjectsCreditedTotalsRow, error) {
 	rows, err := q.db.Query(ctx, projectsCreditedTotals, arg.UserID, arg.Project)
 	if err != nil {
@@ -296,7 +318,12 @@ func (q *Queries) ProjectsCreditedTotals(ctx context.Context, arg ProjectsCredit
 	items := []ProjectsCreditedTotalsRow{}
 	for rows.Next() {
 		var i ProjectsCreditedTotalsRow
-		if err := rows.Scan(&i.Project, &i.Seconds, &i.LastMinute); err != nil {
+		if err := rows.Scan(
+			&i.Project,
+			&i.Seconds,
+			&i.AiSeconds,
+			&i.LastMinute,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -308,13 +335,23 @@ func (q *Queries) ProjectsCreditedTotals(ctx context.Context, arg ProjectsCredit
 }
 
 const projectsMinuteTotals = `-- name: ProjectsMinuteTotals :many
-SELECT project, language,
-       coalesce(sum(seconds) FILTER (WHERE label = 'you'), 0)::bigint AS seconds,
-       max(minute)::timestamptz AS last_minute
-FROM user_minutes
-WHERE user_id = $1
-  AND ($2::text IS NULL OR project = $2::text)
-GROUP BY project, language
+WITH counted AS (
+    SELECT DISTINCT c.minute
+    FROM credited_minutes c
+    WHERE c.user_id = $1
+      AND (c.credited > 0 OR c.label = 'agent')
+)
+SELECT m.project, m.language,
+       coalesce(sum(m.seconds) FILTER (WHERE m.label = 'you'), 0)::bigint AS seconds,
+       coalesce(sum(m.seconds) FILTER (
+           WHERE m.label = 'you' AND m.imported AND counted.minute IS NULL
+       ), 0)::bigint AS imported_seconds,
+       max(m.minute)::timestamptz AS last_minute
+FROM user_minutes m
+LEFT JOIN counted ON counted.minute = m.minute
+WHERE m.user_id = $1
+  AND ($2::text IS NULL OR m.project = $2::text)
+GROUP BY m.project, m.language
 `
 
 type ProjectsMinuteTotalsParams struct {
@@ -323,13 +360,23 @@ type ProjectsMinuteTotalsParams struct {
 }
 
 type ProjectsMinuteTotalsRow struct {
-	Project    string
-	Language   string
-	Seconds    int64
-	LastMinute time.Time
+	Project         string
+	Language        string
+	Seconds         int64
+	ImportedSeconds int64
+	LastMinute      time.Time
 }
 
-// Per (project, language): credited seconds and last activity of any label.
+// Per (project, language): raw seconds, the part of them in minutes Logbook
+// didn't track itself, and the last minute of any label. Logbook didn't
+// track a minute when only heartbeats from the Hackatime import reach into
+// it (imported) and none of the user's devices, for any project, credited
+// time in it or labelled it agent: those minutes already count as credited
+// or agent time. The user's counted minutes are read once, through
+// credited_minutes_user_minute_idx, and joined by hash; DISTINCT keeps a
+// minute that several rows count from repeating the minute's rows. For a
+// user with 40,000 minute rows (33,000 imported) this took 40 to 90 ms,
+// where a NOT EXISTS per imported row, one index probe each, took 150 ms.
 func (q *Queries) ProjectsMinuteTotals(ctx context.Context, arg ProjectsMinuteTotalsParams) ([]ProjectsMinuteTotalsRow, error) {
 	rows, err := q.db.Query(ctx, projectsMinuteTotals, arg.UserID, arg.Project)
 	if err != nil {
@@ -343,6 +390,7 @@ func (q *Queries) ProjectsMinuteTotals(ctx context.Context, arg ProjectsMinuteTo
 			&i.Project,
 			&i.Language,
 			&i.Seconds,
+			&i.ImportedSeconds,
 			&i.LastMinute,
 		); err != nil {
 			return nil, err
@@ -506,15 +554,17 @@ func (q *Queries) ProjectsSettingsUpsert(ctx context.Context, arg ProjectsSettin
 
 const statsBreakdown = `-- name: StatsBreakdown :many
 WITH m AS (
-    SELECT project, language, editor, category, label,
+    SELECT project, language, editor, operating_system, category, label,
            (minute AT TIME ZONE $1::text)::date AS day,
+           EXTRACT(ISODOW FROM minute AT TIME ZONE $1::text)::int AS weekday,
+           EXTRACT(HOUR FROM minute AT TIME ZONE $1::text)::int AS hour,
            sum(seconds)::bigint AS seconds
     FROM user_minutes
     WHERE user_id = $2
       AND minute >= $3
       AND minute < $4
       AND ($5::text IS NULL OR project = $5::text)
-    GROUP BY 1, 2, 3, 4, 5, 6
+    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
 )
 SELECT 'label'::text AS dimension, m.label::text AS key, sum(m.seconds)::bigint AS seconds
 FROM m GROUP BY m.label
@@ -528,11 +578,17 @@ UNION ALL
 SELECT 'editor'::text, m.editor::text, sum(m.seconds)::bigint
 FROM m WHERE m.label = 'you' GROUP BY m.editor
 UNION ALL
+SELECT 'operating_system'::text, m.operating_system::text, sum(m.seconds)::bigint
+FROM m WHERE m.label = 'you' GROUP BY m.operating_system
+UNION ALL
 SELECT 'category'::text, m.category::text, sum(m.seconds)::bigint
 FROM m WHERE m.label = 'you' GROUP BY m.category
 UNION ALL
 SELECT 'day'::text, to_char(m.day, 'YYYY-MM-DD'), sum(m.seconds)::bigint
 FROM m WHERE m.label = 'you' GROUP BY m.day
+UNION ALL
+SELECT 'rhythm'::text, ((m.weekday - 1) * 24 + m.hour)::text, sum(m.seconds)::bigint
+FROM m WHERE m.label = 'you' GROUP BY m.weekday, m.hour
 `
 
 type StatsBreakdownParams struct {
@@ -599,8 +655,20 @@ lm AS (
     GROUP BY c.minute
 ),
 labelled AS (
-    SELECT CASE WHEN lm.has_you THEN 'you' WHEN lm.has_agent THEN 'agent' ELSE 'idle' END AS label
+    SELECT lm.minute,
+           CASE WHEN lm.has_you THEN 'you' WHEN lm.has_agent THEN 'agent' ELSE 'idle' END AS label
     FROM lm
+),
+ai_editor AS (
+    SELECT DISTINCT ON (c.minute) c.minute, c.ai_harness
+    FROM credited_minutes c
+    WHERE c.user_id = $1
+      AND c.minute >= $2
+      AND c.minute < $3
+      AND c.label = 'agent'
+      AND c.ai_harness <> ''
+      AND ($4::text IS NULL OR c.project = $4::text)
+    ORDER BY c.minute, c.updated_at DESC, c.ai_harness
 )
 SELECT 'credited'::text AS dimension, ''::text AS key, coalesce(sum(cp.seconds), 0)::bigint AS seconds
 FROM cp
@@ -611,11 +679,34 @@ UNION ALL
 SELECT 'day'::text, to_char((cp.minute AT TIME ZONE $5::text)::date, 'YYYY-MM-DD'), sum(cp.seconds)::bigint
 FROM cp GROUP BY (cp.minute AT TIME ZONE $5::text)::date
 UNION ALL
+SELECT 'ai_project'::text, c.project::text, count(DISTINCT c.minute) * 60::bigint
+FROM credited_minutes c
+WHERE c.user_id = $1
+  AND c.minute >= $2
+  AND c.minute < $3
+  AND c.label = 'agent'
+  AND ($4::text IS NULL OR c.project = $4::text)
+GROUP BY c.project
+UNION ALL
+SELECT 'ai_day'::text,
+       to_char((c.minute AT TIME ZONE $5::text)::date, 'YYYY-MM-DD'),
+       (count(DISTINCT c.minute) * 60)::bigint
+FROM credited_minutes c
+WHERE c.user_id = $1
+  AND c.minute >= $2
+  AND c.minute < $3
+  AND c.label = 'agent'
+  AND ($4::text IS NULL OR c.project = $4::text)
+GROUP BY (c.minute AT TIME ZONE $5::text)::date
+UNION ALL
 SELECT 'label'::text, labelled.label::text, (count(*) * 60)::bigint
 FROM labelled GROUP BY labelled.label
 UNION ALL
 SELECT 'multi_device'::text, ''::text, count(*)::bigint
 FROM lm WHERE lm.you_devices >= 2
+UNION ALL
+SELECT 'ai_editor'::text, ai_editor.ai_harness::text, (count(*) * 60)::bigint
+FROM ai_editor GROUP BY ai_editor.ai_harness
 `
 
 type StatsCreditedBreakdownParams struct {

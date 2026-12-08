@@ -25,17 +25,37 @@ const (
 )
 
 var (
-	slugRe = regexp.MustCompile(`^[a-z0-9-]{2,40}$`)
+	slugRe    = regexp.MustCompile(`^[a-z0-9-]{2,40}$`)
+	slackIDRe = regexp.MustCompile(`^U[A-Z0-9]{8,12}$`)
 	// pkceRe is RFC 7636's unreserved characters for code_verifier and
 	// code_challenge.
 	pkceRe = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
 )
 
 // scopeOrder is the canonical order scopes are stored and returned in.
-var scopeOrder = []string{ScopeProfile, ScopeRead, ScopeSubmissions}
+var scopeOrder = []string{ScopeProfile, ScopeRead, ScopeSubmissions, ScopeFraudReview}
 
 // userScopes are the scopes a user can grant through the authorize flow.
 var userScopes = []string{ScopeProfile, ScopeRead}
+
+// appScopes validates the scopes an owner can configure on an OAuth app.
+// Fraud review is deliberately excluded; it is added only after a separate
+// staff-reviewed application.
+func appScopes(in []string) ([]string, error) {
+	if len(in) == 0 {
+		in = []string{ScopeProfile}
+	}
+	for _, scope := range in {
+		if scope != ScopeProfile && scope != ScopeRead {
+			return nil, fmt.Errorf("%w: app scopes may contain only profile and read", ErrInvalid)
+		}
+	}
+	scopes := canonicalScopes(in)
+	if len(scopes) == 0 || !slices.Contains(scopes, ScopeProfile) {
+		return nil, fmt.Errorf("%w: profile scope is required", ErrInvalid)
+	}
+	return scopes, nil
+}
 
 // parseScopes splits a space-separated scope parameter, keeps only scopes
 // in allowed, and returns them deduplicated in canonical order. An empty

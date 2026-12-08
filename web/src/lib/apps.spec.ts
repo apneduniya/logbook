@@ -33,6 +33,9 @@ const app: App = {
 	redirect_uris: ['https://stardance.example/cb'],
 	homepage_url: 'https://stardance.example',
 	public: true,
+	scopes: ['profile', 'read'],
+	verification_status: 'verified',
+	verification_note: '',
 	confidential: true,
 	role: 'owner',
 	owner_username: 'fiona',
@@ -142,7 +145,8 @@ describe('toCreate and redirectList', () => {
 			slug: 'stardance',
 			redirect_uris: ['https://a.example/cb', 'https://b.example/cb'],
 			public: false,
-			confidential: false
+			confidential: false,
+			scopes: ['profile']
 		});
 		expect(toCreate(form({ homepage: 'https://s.example' })).homepage_url).toBe(
 			'https://s.example'

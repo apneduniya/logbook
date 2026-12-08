@@ -31,9 +31,10 @@ GROUP BY d.id
 ORDER BY d.id;
 
 -- name: SubmissionPublicProgram :one
--- A live public app by slug: what a submission may be addressed to.
+-- A live public app a maker admin verified, by slug: what a submission may
+-- be addressed to (oauth.sql PublicPrograms lists the same apps).
 SELECT id, slug, name FROM oauth_apps
-WHERE slug = sqlc.arg(slug) AND public AND deleted_at IS NULL;
+WHERE slug = sqlc.arg(slug) AND public AND verification_status = 'verified' AND deleted_at IS NULL;
 
 -- name: SubmissionPrograms :many
 -- The slug and name of apps by id, deleted ones included: a submission
@@ -231,6 +232,28 @@ UPDATE submissions SET
     verified_at      = sqlc.arg(verified_at)::timestamptz
 WHERE id = sqlc.arg(id);
 
+-- name: SubmissionIntegrityReportCreate :exec
+-- One report per submission. A newer packet version reopens a dismissed
+-- report; checking the same packet never creates repeat inbox noise. A
+-- report about an account that is banned already is stored closed
+-- (ban_applied): the inbox holds only reports a maker admin can act on.
+-- The caller read banned under the account's lock (SubmissionSubmitterBanned).
+INSERT INTO integrity_reports (submission_id, user_id, parts_version, mismatch_minutes, finding, created_at,
+                               status, reviewer_note, reviewed_at)
+VALUES (sqlc.arg(submission_id), sqlc.arg(user_id), sqlc.arg(parts_version),
+        sqlc.arg(mismatch_minutes), sqlc.arg(finding), sqlc.arg(created_at)::timestamptz,
+        CASE WHEN sqlc.arg(banned)::boolean THEN 'ban_applied' ELSE 'open' END,
+        CASE WHEN sqlc.arg(banned)::boolean THEN 'The account was already banned when this report was opened.' ELSE '' END,
+        CASE WHEN sqlc.arg(banned)::boolean THEN sqlc.arg(created_at)::timestamptz END)
+ON CONFLICT (submission_id) DO UPDATE
+SET parts_version = EXCLUDED.parts_version,
+    mismatch_minutes = EXCLUDED.mismatch_minutes,
+    finding = EXCLUDED.finding,
+    status = EXCLUDED.status, reviewer_note = EXCLUDED.reviewer_note, reviewed_by = NULL,
+    reviewed_at = EXCLUDED.reviewed_at,
+    created_at = EXCLUDED.created_at
+WHERE integrity_reports.parts_version < EXCLUDED.parts_version;
+
 -- name: SubmissionSetFailed :exec
 UPDATE submissions SET
     status           = 'failed',
@@ -246,6 +269,17 @@ WHERE id = sqlc.arg(id);
 
 -- name: SubmissionsOfUser :many
 SELECT * FROM submissions WHERE user_id = $1 ORDER BY created_at DESC, id;
+
+-- name: SubmissionPriorOfProject :many
+-- The user's earlier submissions of one project that were addressed to a
+-- program and not withdrawn, newest first: the history a review shows.
+SELECT * FROM submissions
+WHERE user_id = sqlc.arg(user_id)
+  AND project = sqlc.arg(project)
+  AND program_app_id IS NOT NULL
+  AND status <> 'withdrawn'
+  AND created_at < sqlc.arg(before)::timestamptz
+ORDER BY created_at DESC, id;
 
 -- name: SubmissionOfUser :one
 SELECT * FROM submissions WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
@@ -287,13 +321,25 @@ LEFT JOIN users u ON u.id = d.decided_by
 WHERE d.submission_id = ANY(sqlc.arg(ids)::uuid[])
 ORDER BY d.submission_id, d.decided_at DESC, d.id DESC;
 
--- name: SubmissionSubmitters :many
--- What reviewers see of submitters: username, display name and Hackatime
--- user id (null when not linked).
-SELECT u.id, u.username::text AS username, u.display_name, h.hackatime_user_id
-FROM users u
-LEFT JOIN hackatime_links h ON h.user_id = u.id
-WHERE u.id = ANY(sqlc.arg(ids)::uuid[]);
+-- name: SubmissionSubmitterBanned :one
+-- Whether a submitter has a Logbook ban, read with the account's row
+-- locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
+-- waits for a decision or an integrity report being recorded, or the
+-- decision or report sees the ban.
+SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE;
+
+-- name: SubmissionsByIDs :many
+-- The submissions with these ids, for the review links of the maker Admin
+-- panel's integrity inbox.
+SELECT * FROM submissions WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: SubmissionSubmitterNames :one
+-- The submitter's username and linked Slack ID ('' when none), for a
+-- program's submitter check (ADR 0023). Never served to reviewers.
+SELECT u.username::text AS username, u.slack_id
+FROM submissions s
+JOIN users u ON u.id = s.user_id
+WHERE s.id = $1;
 
 -- name: SubmissionDecisionInsert :one
 INSERT INTO submission_decisions (submission_id, value, approved_seconds, reason, decided_by, decided_at)

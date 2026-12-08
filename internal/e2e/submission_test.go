@@ -407,6 +407,10 @@ func TestSubmitReviewAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Verified, as a maker admin would: only verified apps take submissions.
+	if _, err := a.st.Pool.Exec(ctx, `UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, app.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.oauth.AddMember(ctx, fiona, app.ID, "rita"); err != nil {
 		t.Fatal(err)
 	}
@@ -692,7 +696,7 @@ func wantPacket(t *testing.T, s *subServer, id string, p *submission.Packet, des
 		names = append(names, d.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"desktop", "laptop"}) {
+	if !slices.Equal(names, []string{"Device 1", "Device 2"}) {
 		t.Fatalf("devices = %v", names)
 	}
 

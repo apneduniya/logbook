@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// commandTimeout bounds every launchctl, systemctl, pkill and taskkill call.
+// commandTimeout bounds every launchctl, systemctl, pkill and taskkill
+// call, except `launchctl kickstart -k` (kickstartTimeout).
 const commandTimeout = 15 * time.Second
 
 // Runner runs a command and returns its combined output.
@@ -26,9 +27,10 @@ type Spawner interface {
 // ExecRunner runs real commands, each with a timeout.
 type ExecRunner struct{}
 
-// Run implements Runner.
+// Run implements Runner. The command is stopped at ctx's deadline, or
+// after commandTimeout when ctx has none.
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // callers in this package pass fixed program names (launchctl, systemctl, pkill, taskkill)
 	hideWindow(cmd)
@@ -39,11 +41,26 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 	return string(out), nil
 }
 
-// run calls r with a fresh timeout context. The public interface has no
-// ctx (the install command's contract), so the timeout lives here. The
-// output is already part of the error when the command fails.
+// withDefaultTimeout adds commandTimeout to a ctx without a deadline. A
+// deadline the caller set is kept, even when it is longer.
+func withDefaultTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, commandTimeout)
+}
+
+// run calls r with commandTimeout.
 func run(r Runner, name string, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	return runFor(r, commandTimeout, name, args...)
+}
+
+// runFor calls r with a fresh context that ends after timeout. The public
+// interface has no ctx (the install command's contract), so the timeout
+// lives here. The output is already part of the error when the command
+// fails.
+func runFor(r Runner, timeout time.Duration, name string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	_, err := r.Run(ctx, name, args...)
 	return err

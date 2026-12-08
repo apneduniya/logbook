@@ -98,6 +98,76 @@ func (k *Keys) AuditRead(ctx context.Context, a Admin, subjects []uuid.UUID, rec
 	return nil
 }
 
+// FraudActor is who a Fraud Squad OAuth token acts for: the investigator
+// who granted it, the app holding it and the token itself.
+type FraudActor struct {
+	UserID, AppID, TokenID uuid.UUID
+}
+
+// AuditFraudRead audits one request made with a Fraud Squad OAuth token: a
+// fraud_api_reads row holding the request, its parameters (capped and
+// ordered as AuditRead's, with flags when anything was cut) and the users
+// it read, and a fraud_squad.read audit_log row about each of those users,
+// so user/audit_log lists the read with the others. The users' rows carry
+// the parameters too, unless the request read more than maxParamCopies
+// users; every row names the fraud_api_reads row it belongs to.
+func (k *Keys) AuditFraudRead(ctx context.Context, a FraudActor, subjects []uuid.UUID, rec ReadRecord) error {
+	path, method := cutUTF8(rec.Path, maxAuditValue), cutUTF8(rec.Method, maxAuditMethod)
+	pathCut := len(path) < len(rec.Path) || len(method) < len(rec.Method)
+	params, paramsCut := auditParams(rec.Params)
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return fmt.Errorf("encoding audit parameters: %w", err)
+	}
+	if rec.Status < 0 || rec.Status > 999 {
+		return fmt.Errorf("audit status %d is not an HTTP status", rec.Status)
+	}
+	if subjects == nil {
+		subjects = []uuid.UUID{} // an empty array, not NULL
+	}
+	users := make([]string, len(subjects))
+	for i, s := range subjects {
+		users[i] = s.String()
+	}
+	err = k.st.InTx(ctx, func(q *db.Queries) error {
+		id, err := q.AdminFraudReadInsert(ctx, db.AdminFraudReadInsertParams{
+			ActorUserID: a.UserID, OauthAppID: a.AppID, OauthTokenID: a.TokenID,
+			Method: method, Path: path, PathTruncated: pathCut,
+			Params: encoded, ParamsTruncated: paramsCut, Subjects: subjects, Status: int32(rec.Status), //nolint:gosec // checked above
+		})
+		if err != nil {
+			return err
+		}
+		if len(users) == 0 {
+			return nil
+		}
+		data := map[string]any{"method": method, "path": path, "app": a.AppID, "token": a.TokenID, "fraud_read": id}
+		if pathCut {
+			data["path_truncated"] = true
+		}
+		if rec.Status != 0 {
+			data["status"] = rec.Status
+		}
+		if len(users) <= maxParamCopies {
+			data["params"] = params
+			if paramsCut {
+				data["params_truncated"] = true
+			}
+		} else {
+			data["users"] = len(users)
+		}
+		b, err := json.Marshal(data)
+		if err != nil {
+			return fmt.Errorf("encoding audit data: %w", err)
+		}
+		return q.AdminFraudAuditReads(ctx, db.AdminFraudAuditReadsParams{ActorUserID: a.UserID, Data: b, SubjectIds: users})
+	})
+	if err != nil {
+		return fmt.Errorf("writing Fraud Squad audit: %w", err)
+	}
+	return nil
+}
+
 // readNames are the parameters the admin API reads. An audit row records
 // them before any other, so other parameters can't crowd them out.
 var readNames = []string{

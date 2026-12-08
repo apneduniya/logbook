@@ -33,8 +33,12 @@ import (
 const webURL = "https://web.test"
 
 // appHeader stands in for a client-credentials token: the app it names
-// is the caller (stubScope).
-const appHeader = "X-Test-App"
+// is the caller (stubScope). tokenHeader, when set, is the token's id; it
+// is the app's id otherwise.
+const (
+	appHeader   = "X-Test-App"
+	tokenHeader = "X-Test-Token"
+)
 
 // stubScope stands in for oauth.Service.RequireScope("submissions"): it
 // puts a client-credentials token of the app in appHeader on the context.
@@ -45,7 +49,11 @@ func stubScope(next http.Handler) http.Handler {
 			httpapi.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing access token"})
 			return
 		}
-		ctx := httpapi.WithOAuthToken(r.Context(), httpapi.OAuthToken{ID: app, AppID: app, Scopes: []string{oauth.ScopeSubmissions}})
+		id := app
+		if t, err := uuid.Parse(r.Header.Get(tokenHeader)); err == nil {
+			id = t
+		}
+		ctx := httpapi.WithOAuthToken(r.Context(), httpapi.OAuthToken{ID: id, AppID: app, Scopes: []string{oauth.ScopeSubmissions}})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -156,12 +164,13 @@ func (e *env) resetLimits() {
 }
 
 // call is one request: user signs it (uuid.Nil for none), app names a
-// client-credentials token, gz compresses body.
+// client-credentials token (token its id, if not the app's), gz
+// compresses body.
 type call struct {
-	method, target string
-	user, app      uuid.UUID
-	body           []byte
-	gz             bool
+	method, target   string
+	user, app, token uuid.UUID
+	body             []byte
+	gz               bool
 	// encoding is sent as Content-Encoding with body as it is.
 	encoding string
 }
@@ -184,6 +193,9 @@ func (e *env) do(c call) *httptest.ResponseRecorder {
 	}
 	if c.app != uuid.Nil {
 		r.Header.Set(appHeader, c.app.String())
+	}
+	if c.token != uuid.Nil {
+		r.Header.Set(tokenHeader, c.token.String())
 	}
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, r)
@@ -265,6 +277,8 @@ func (e *env) program(owner uuid.UUID, slug string, public bool, reviewers ...st
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	// Verified, as a maker admin would: only verified apps take submissions.
+	e.exec(`UPDATE oauth_apps SET verification_status = 'verified' WHERE id = $1`, a.ID)
 	for _, r := range reviewers {
 		if _, err := e.oauth.AddMember(ctx, owner, a.ID, r); err != nil {
 			e.t.Fatal(err)

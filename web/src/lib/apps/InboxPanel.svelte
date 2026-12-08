@@ -1,12 +1,13 @@
 <!--
   A program's inbox (docs/api/submissions.md, "The program's inbox"): the
-  submissions addressed to the app, newest first, as SubmissionRows with the
-  submitter column. A Segmented filter picks what to list ("To review" is
-  ready with no decision yet); each row opens its review page, and "Copy
-  link" copies the review link for the program's own tracker. It loads by
-  itself, so changing the filter doesn't reload the page; while it loads the
-  old rows stay at full strength and the tools row says "Loading…". On
-  phones the six filters wrap onto two rows.
+  submissions addressed to the app, newest first, as anonymous SubmissionRows.
+  A Segmented filter picks what to list ("To review" is
+  ready with no decision yet); each row opens its review page, "Copy
+  link" copies the review link for the program's own tracker, and "Check"
+  opens the submitter check under the row, one row at a time (ADR 0023). It
+  loads by itself, so changing the filter doesn't reload the page; while it
+  loads the old rows stay at full strength and the tools row says
+  "Loading…". On phones the six filters wrap onto two rows.
 
   Props: appId, slug (for the empty state's command).
 -->
@@ -27,6 +28,7 @@
 	import Segmented from '#lib/components/Segmented.svelte';
 	import SubmissionListHead from '#lib/components/SubmissionListHead.svelte';
 	import SubmissionRow from '#lib/components/SubmissionRow.svelte';
+	import SubmissionSubmitterCheck from '#lib/components/SubmissionSubmitterCheck.svelte';
 	import type { SubmissionSummary } from '#lib/types.ts';
 
 	let { appId, slug }: { appId: string; slug: string } = $props();
@@ -40,6 +42,8 @@
 	let loadingMore = $state(false);
 	/** Bumped by "Try again" to run the load once more. */
 	let attempt = $state(0);
+	/** The submission whose submitter check is open, if any. */
+	let checking = $state<string | null>(null);
 
 	function message(err: unknown): string {
 		return err instanceof ApiError ? err.userMessage : 'Couldn’t load the inbox.';
@@ -90,9 +94,14 @@
 		}
 	}
 
+	/** The review link's token, when the submission still has a link. */
+	function token(s: SubmissionSummary): string | undefined {
+		return reviewPath(s.review_url)?.slice('/r/'.length);
+	}
+
 	function href(s: SubmissionSummary): string | undefined {
-		const p = reviewPath(s.review_url);
-		return p ? resolve('/r/[token]', { token: p.slice('/r/'.length) }) : undefined;
+		const t = token(s);
+		return t ? resolve('/r/[token]', { token: t }) : undefined;
 	}
 
 	const count = $derived(
@@ -103,6 +112,10 @@
 </script>
 
 <Panel title="Inbox" meta={count} padded={false} class="inbox">
+	<p class="hint purpose">
+		This inbox contains project-hour submissions addressed to this program. Owners and reviewers can
+		inspect the evidence and approve, adjust, or reject each submission.
+	</p>
 	<div class="tools">
 		<div class="seg">
 			<Segmented
@@ -129,7 +142,8 @@
 			<p class="px">{inboxEmpty(filter)}</p>
 			<p class="hint">
 				{#if filter === 'all'}
-					Submissions arrive when people run
+					People can submit from a project’s page by choosing this program, previewing the evidence,
+					and confirming. The command-line option is also available:
 					<code class="mono">logbook submit &lt;project&gt; … --program {slug}</code>.
 				{:else if filter === 'review'}
 					Every ready submission has a decision. New ones show up here once Logbook has checked
@@ -141,19 +155,38 @@
 		</div>
 	{:else}
 		<div class="list" aria-busy={loading}>
-			<SubmissionListHead submitter actions />
+			<SubmissionListHead actions />
 			{#each rows as s (s.id)}
-				<SubmissionRow submission={s} href={href(s)} submitter>
+				{@const t = token(s)}
+				{#snippet check()}
+					{#if t}<SubmissionSubmitterCheck token={t} autofocus />{/if}
+				{/snippet}
+				<SubmissionRow
+					submission={s}
+					href={href(s)}
+					detail={checking === s.id && t ? check : undefined}
+				>
 					{#snippet actions()}
 						{#if s.review_url}
 							<CopyField
 								bare
 								value={s.review_url}
-								label={s.user
-									? `Review link for ${s.project} by ${s.user.username}`
-									: `Review link for ${s.project}`}
+								label={`Review link for ${s.project}`}
 								button="Copy link"
 							/>
+						{/if}
+						{#if t}
+							<button
+								class="btn"
+								type="button"
+								aria-expanded={checking === s.id}
+								aria-label={checking === s.id
+									? `Close the submitter check of ${s.project}`
+									: `Check the submitter of ${s.project}`}
+								onclick={() => (checking = checking === s.id ? null : s.id)}
+							>
+								{checking === s.id ? 'Close' : 'Check'}
+							</button>
 						{/if}
 					{/snippet}
 				</SubmissionRow>
@@ -177,6 +210,10 @@
 		align-items: center;
 		gap: 12px 20px;
 		min-width: 0;
+		padding: 12px 14px;
+		border-bottom: 1px solid var(--color-rule);
+	}
+	.purpose {
 		padding: 12px 14px;
 		border-bottom: 1px solid var(--color-rule);
 	}

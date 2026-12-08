@@ -22,6 +22,13 @@ jobs:
           go-version-file: go.mod
       - name: Test
         run: go test -count=1 ./internal/agent/... ./pkg/... ./cmd/logbook/...
+      - name: Check the rules version is frozen
+        # The agent signs minutes with struggle.RulesVersion, and the server
+        # re-checks them with that engine for as long as they exist. So the
+        # version must be in struggle.ShippedRulesVersions, its golden files
+        # pinned by digest (checked by the tests above), before any release
+        # carries it (docs/deploy.md, step 8).
+        run: go test -count=1 -run '^TestReleaseRulesVersionShipped$' ./pkg/struggle -release
       - name: Check the daemon command exists
         # Every autostart entry runs `logbook run`, and install refuses to
         # set one up without it. Never publish a build that lacks it.

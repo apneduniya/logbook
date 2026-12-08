@@ -75,9 +75,10 @@ func NewChecker(st *store.Store, ev Evidence, opts CheckerOptions) *Checker {
 // outcome is what one re-check found: a failure reason, or every frozen
 // row's result and the packet.
 type outcome struct {
-	failed  string
-	results []submission.RowResult
-	packet  submission.Packet
+	failed           string
+	integrityFinding string
+	results          []submission.RowResult
+	packet           submission.Packet
 }
 
 // Verify re-checks a submission that is verifying (docs/api/submissions.md
@@ -185,14 +186,14 @@ func (c *Checker) check(ctx context.Context, sub db.Submission) (outcome, error)
 			return c.fail(ctx, sub.ID, failDeleted, "a part's raw rows were deleted", "device", id), nil
 		}
 		if failed != "" {
-			return c.fail(ctx, sub.ID, failPart(dev.Name), failed, "device", id), nil
+			return c.suspect(ctx, sub.ID, failPart(dev.Name), failed, "signed_evidence_mismatch", "device", id), nil
 		}
 		in.Results = append(in.Results, checked.Results...)
 		in.Revealed = append(in.Revealed, submission.DeviceRows{DeviceID: id.String(), Rows: checked.Revealed})
 	}
 	if err := submission.CheckCap(sub.Project, all, capped, inputs); err != nil {
 		if errors.Is(err, submission.ErrMalformed) {
-			return c.fail(ctx, sub.ID, failCounts, reason(err)), nil
+			return c.recountFailed(ctx, sub.ID, reason(err)), nil
 		}
 		return outcome{}, err
 	}
@@ -208,7 +209,7 @@ func (c *Checker) check(ctx context.Context, sub db.Submission) (outcome, error)
 	}
 	p, err := submission.BuildPacket(in)
 	if errors.Is(err, submission.ErrMalformed) {
-		return c.fail(ctx, sub.ID, failCounts, reason(err)), nil
+		return c.recountFailed(ctx, sub.ID, reason(err)), nil
 	}
 	if err != nil {
 		return outcome{}, fmt.Errorf("building packet: %w", err)
@@ -235,6 +236,26 @@ func (c *Checker) fail(ctx context.Context, id uuid.UUID, plain, detail string, 
 	c.log.InfoContext(ctx, "submission failed its check",
 		append([]any{"submission", id, "reason", plain, "detail", detail}, attrs...)...)
 	return outcome{failed: plain}
+}
+
+// suspect is fail for a part whose evidence doesn't match its device's
+// signed records: the outcome also opens an integrity report for maker
+// admins to review (ADR 0024).
+func (c *Checker) suspect(ctx context.Context, id uuid.UUID, plain, detail, finding string, attrs ...any) outcome {
+	out := c.fail(ctx, id, plain, detail, attrs...)
+	out.integrityFinding = finding
+	return out
+}
+
+// recountFailed is the outcome when the cap or the packet doesn't
+// recompute. Every input of that recount is what the server froze itself
+// from its own tables, in one snapshot, so a failure means the server's SQL
+// and Go disagree, never that the submitter's client did anything: it is
+// logged at error level for operators and opens no integrity report.
+func (c *Checker) recountFailed(ctx context.Context, id uuid.UUID, detail string) outcome {
+	c.log.ErrorContext(ctx, "submission recount failed on the server's own frozen data",
+		"submission", id, "reason", failCounts, "detail", detail)
+	return outcome{failed: failCounts}
 }
 
 // reason is a malformed-submission error without its generic prefix.
@@ -396,6 +417,9 @@ func (c *Checker) save(ctx context.Context, sub db.Submission, out outcome) erro
 			if err := q.SubmissionSetFailed(ctx, db.SubmissionSetFailedParams{ID: sub.ID, Error: out.failed, VerifiedAt: now}); err != nil {
 				return fmt.Errorf("marking submission failed: %w", err)
 			}
+			if out.integrityFinding != "" {
+				return report(ctx, q, sub, out.integrityFinding, 0, now)
+			}
 			return nil
 		}
 		if err := q.SubmissionSetResults(ctx, db.SubmissionSetResultsParams{SubmissionID: sub.ID, Rows: results}); err != nil {
@@ -410,8 +434,32 @@ func (c *Checker) save(ctx context.Context, sub db.Submission, out outcome) erro
 		}); err != nil {
 			return fmt.Errorf("marking submission ready: %w", err)
 		}
+		if p.Minutes.Mismatch > 0 {
+			return report(ctx, q, sub, "minute_mismatch", int32(p.Minutes.Mismatch), now) //nolint:gosec // submissions cover fewer than 92 days
+		}
 		return nil
 	})
+}
+
+// report records the integrity report about sub's packet version (ADR
+// 0024). The submitter's account is locked first (SubmissionSubmitterBanned),
+// as a ban locks it before it closes the account's open reports: a ban
+// either committed before, and the report is stored closed as ban_applied,
+// or waits for this transaction and then closes the report it opened. So a
+// report about an account that is banned never waits in the inbox, where
+// banning from it could only fail.
+func report(ctx context.Context, q *db.Queries, sub db.Submission, finding string, mismatch int32, now time.Time) error {
+	banned, err := q.SubmissionSubmitterBanned(ctx, sub.UserID)
+	if err != nil {
+		return fmt.Errorf("reading the submitter's Logbook ban: %w", err)
+	}
+	if err := q.SubmissionIntegrityReportCreate(ctx, db.SubmissionIntegrityReportCreateParams{
+		SubmissionID: sub.ID, UserID: sub.UserID, PartsVersion: sub.PartsVersion,
+		MismatchMinutes: mismatch, Finding: finding, CreatedAt: now, Banned: banned,
+	}); err != nil {
+		return fmt.Errorf("creating integrity review report: %w", err)
+	}
+	return nil
 }
 
 // ExpireRaw deletes the stored parts of submissions whose latest decision,

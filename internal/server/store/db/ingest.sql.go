@@ -105,14 +105,15 @@ func (q *Queries) LastHeartbeatTime(ctx context.Context, userID uuid.UUID) (time
 }
 
 const listRollupHeartbeats = `-- name: ListRollupHeartbeats :many
-SELECT h.time, h.fields_hash, h.project, h.language, h.editor, h.category
+SELECT h.time, h.fields_hash, h.source, h.project, h.language, h.editor, h.operating_system, h.category
 FROM (
     -- Two set-returning functions in one SELECT list are zipped row by row.
     SELECT unnest($1::timestamptz[]) AS lo,
            unnest($2::timestamptz[]) AS hi
 ) r
 CROSS JOIN LATERAL (
-    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.category
+    SELECT hb.time, hb.fields_hash, hb.source, hb.project, hb.language, hb.editor, hb.operating_system,
+           hb.category
     FROM heartbeats hb
     WHERE hb.user_id = $3::uuid
       AND hb.time >= r.lo
@@ -125,12 +126,13 @@ CROSS JOIN LATERAL (
     OFFSET 0
 ) h
 UNION
-SELECT p.time, p.fields_hash, p.project, p.language, p.editor, p.category
+SELECT p.time, p.fields_hash, p.source, p.project, p.language, p.editor, p.operating_system, p.category
 FROM (
     SELECT unnest($1::timestamptz[]) AS lo
 ) r2
 CROSS JOIN LATERAL (
-    SELECT hb.time, hb.fields_hash, hb.project, hb.language, hb.editor, hb.category
+    SELECT hb.time, hb.fields_hash, hb.source, hb.project, hb.language, hb.editor, hb.operating_system,
+           hb.category
     FROM heartbeats hb
     WHERE hb.user_id = $3::uuid
       AND hb.time < r2.lo
@@ -147,12 +149,14 @@ type ListRollupHeartbeatsParams struct {
 }
 
 type ListRollupHeartbeatsRow struct {
-	Time       time.Time
-	FieldsHash []byte
-	Project    string
-	Language   string
-	Editor     string
-	Category   string
+	Time            time.Time
+	FieldsHash      []byte
+	Source          string
+	Project         string
+	Language        string
+	Editor          string
+	OperatingSystem string
+	Category        string
 }
 
 // Reads the heartbeats a rollup recompute needs. The ranges are inclusive and
@@ -174,9 +178,11 @@ func (q *Queries) ListRollupHeartbeats(ctx context.Context, arg ListRollupHeartb
 		if err := rows.Scan(
 			&i.Time,
 			&i.FieldsHash,
+			&i.Source,
 			&i.Project,
 			&i.Language,
 			&i.Editor,
+			&i.OperatingSystem,
 			&i.Category,
 		); err != nil {
 			return nil, err
@@ -234,18 +240,23 @@ WITH fresh AS (
         unnest($5::text[]) AS project,
         unnest($6::text[]) AS language,
         unnest($7::text[]) AS editor,
-        unnest($8::text[]) AS category,
-        unnest($9::smallint[]) AS seconds
+        unnest($8::text[]) AS operating_system,
+        unnest($9::text[]) AS category,
+        unnest($10::smallint[]) AS seconds,
+        unnest($11::boolean[]) AS imported
 ),
 upserted AS (
-    INSERT INTO user_minutes (user_id, minute, project, language, editor, category, label, seconds)
-    SELECT $3::uuid, f.minute, f.project, f.language, f.editor, f.category, 'you', f.seconds
+    INSERT INTO user_minutes (
+        user_id, minute, project, language, editor, operating_system, category, label, seconds, imported
+    )
+    SELECT $3::uuid, f.minute, f.project, f.language, f.editor, f.operating_system,
+           f.category, 'you', f.seconds, f.imported
     FROM fresh f
-    ON CONFLICT (user_id, minute, project, language, editor, category, label)
-    DO UPDATE SET seconds = EXCLUDED.seconds
+    ON CONFLICT (user_id, minute, project, language, editor, operating_system, category, label)
+    DO UPDATE SET seconds = EXCLUDED.seconds, imported = EXCLUDED.imported
     -- Skip unchanged rows: most minutes of a recomputed window keep their
     -- value, and rewriting them would only produce dead tuples and WAL.
-    WHERE user_minutes.seconds IS DISTINCT FROM EXCLUDED.seconds
+    WHERE (user_minutes.seconds, user_minutes.imported) IS DISTINCT FROM (EXCLUDED.seconds, EXCLUDED.imported)
 )
 DELETE FROM user_minutes um
 USING (
@@ -259,20 +270,22 @@ WHERE um.user_id = $3::uuid
   AND NOT EXISTS (
       SELECT 1 FROM fresh f
       WHERE f.minute = um.minute AND f.project = um.project AND f.language = um.language
-        AND f.editor = um.editor AND f.category = um.category
+        AND f.editor = um.editor AND f.operating_system = um.operating_system AND f.category = um.category
   )
 `
 
 type ReplaceUserMinutesParams struct {
-	WindowStarts []time.Time
-	WindowEnds   []time.Time
-	UserID       uuid.UUID
-	Minutes      []time.Time
-	Projects     []string
-	Languages    []string
-	Editors      []string
-	Categories   []string
-	Seconds      []int16
+	WindowStarts     []time.Time
+	WindowEnds       []time.Time
+	UserID           uuid.UUID
+	Minutes          []time.Time
+	Projects         []string
+	Languages        []string
+	Editors          []string
+	OperatingSystems []string
+	Categories       []string
+	Seconds          []int16
+	Imported         []bool
 }
 
 // Makes the 'you' rows inside the given windows equal to the supplied set in
@@ -287,20 +300,22 @@ func (q *Queries) ReplaceUserMinutes(ctx context.Context, arg ReplaceUserMinutes
 		arg.Projects,
 		arg.Languages,
 		arg.Editors,
+		arg.OperatingSystems,
 		arg.Categories,
 		arg.Seconds,
+		arg.Imported,
 	)
 	return err
 }
 
 const sumUserMinutesByGroup = `-- name: SumUserMinutesByGroup :many
-SELECT project, language, editor, category, sum(seconds)::bigint AS seconds
+SELECT project, language, editor, operating_system, category, sum(seconds)::bigint AS seconds
 FROM user_minutes
 WHERE user_id = $1
   AND label = 'you'
   AND minute >= $2
   AND minute < $3
-GROUP BY project, language, editor, category
+GROUP BY project, language, editor, operating_system, category
 `
 
 type SumUserMinutesByGroupParams struct {
@@ -310,11 +325,12 @@ type SumUserMinutesByGroupParams struct {
 }
 
 type SumUserMinutesByGroupRow struct {
-	Project  string
-	Language string
-	Editor   string
-	Category string
-	Seconds  int64
+	Project         string
+	Language        string
+	Editor          string
+	OperatingSystem string
+	Category        string
+	Seconds         int64
 }
 
 // Totals a user's 'you' seconds in [start_time, end_time) per rollup group.
@@ -331,12 +347,58 @@ func (q *Queries) SumUserMinutesByGroup(ctx context.Context, arg SumUserMinutesB
 			&i.Project,
 			&i.Language,
 			&i.Editor,
+			&i.OperatingSystem,
 			&i.Category,
 			&i.Seconds,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const upgradeImportedHeartbeats = `-- name: UpgradeImportedHeartbeats :many
+UPDATE heartbeats h
+SET source = $1::text
+FROM jsonb_to_recordset($3::jsonb) AS b(time timestamptz, fields_hash text)
+WHERE h.user_id = $2::uuid
+  AND h.fields_hash = decode(b.fields_hash, 'hex')
+  AND h.time = b.time
+  AND h.source = 'import'
+  AND $1::text IN ('editor', 'agent')
+RETURNING h.time
+`
+
+type UpgradeImportedHeartbeatsParams struct {
+	Source string
+	UserID uuid.UUID
+	Rows   []byte
+}
+
+// Gives the batch's source (editor or agent) to stored heartbeats from the
+// Hackatime import that the batch holds again (same fields hash and time):
+// Logbook has now received them itself. InsertHeartbeats skips them as
+// duplicates, so without this their minutes would stay imported. rows is
+// the array InsertHeartbeats takes. Returns the time of each heartbeat it
+// changed. Each batch row is one primary-key probe on (user_id, time), in
+// the one partition that holds its time.
+func (q *Queries) UpgradeImportedHeartbeats(ctx context.Context, arg UpgradeImportedHeartbeatsParams) ([]time.Time, error) {
+	rows, err := q.db.Query(ctx, upgradeImportedHeartbeats, arg.Source, arg.UserID, arg.Rows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []time.Time{}
+	for rows.Next() {
+		var time time.Time
+		if err := rows.Scan(&time); err != nil {
+			return nil, err
+		}
+		items = append(items, time)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

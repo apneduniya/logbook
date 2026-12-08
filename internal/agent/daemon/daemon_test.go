@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -194,7 +196,8 @@ func (e *env) localStatus(t *testing.T) status.Snapshot {
 
 func TestEndToEndUploadAndMirror(t *testing.T) {
 	e := newEnv(t)
-	stop := e.start(t)
+	// As if the website called this test's address.
+	stop := e.start(t, func(o *Options) { o.websiteAddr = e.cfg.LocalAddr })
 	e.postLikeWakatimeCLI(t, 3)
 
 	for _, up := range []*fakeUpstream{e.logbook, e.hackatime} {
@@ -215,9 +218,47 @@ func TestEndToEndUploadAndMirror(t *testing.T) {
 	if !s.DaemonRunning || s.Logbook.Queue.Pending != 0 || s.Hackatime.Queue.Pending != 0 || s.Logbook.Worker.LastSuccess.IsZero() {
 		t.Fatalf("status = %+v", s)
 	}
+	// The web app offers submitting from the page only to an agent that
+	// says it can.
+	if !slices.Equal(s.Capabilities, []string{"browser_submit"}) || s.BrowserSubmitProblem != "" {
+		t.Fatalf("capabilities = %q, problem %q", s.Capabilities, s.BrowserSubmitProblem)
+	}
 	if err := stop(); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
+}
+
+// The website calls only the default address, so an agent on another
+// port, or one that isn't signed in, doesn't list browser_submit, and its
+// status says why.
+func TestBrowserSubmitOnlyWhereTheWebsiteCanUseIt(t *testing.T) {
+	e := newEnv(t)
+	e.start(t) // on a free port, not the website's
+	s := e.localStatus(t)
+	if len(s.Capabilities) != 0 || !strings.Contains(s.BrowserSubmitProblem, "listens on "+e.cfg.LocalAddr) {
+		t.Fatalf("on another port: capabilities = %q, problem %q", s.Capabilities, s.BrowserSubmitProblem)
+	}
+
+	e = newEnv(t)
+	e.start(t, func(o *Options) { o.websiteAddr = e.cfg.LocalAddr })
+	if s := e.localStatus(t); !slices.Equal(s.Capabilities, []string{"browser_submit"}) {
+		t.Fatalf("signed in: capabilities = %q, problem %q", s.Capabilities, s.BrowserSubmitProblem)
+	}
+	// Without a key it can't submit. The daemon reloads the config when its
+	// mtime changes, which a later time makes sure of.
+	signedOut := e.cfg
+	signedOut.APIKey = ""
+	if err := config.Save(e.dir, signedOut); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(config.Path(e.dir), later, later); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the signed-out status", func() bool {
+		s := e.localStatus(t)
+		return len(s.Capabilities) == 0 && s.BrowserSubmitProblem == "it isn't signed in"
+	})
 }
 
 func TestRestartResumesQueues(t *testing.T) {

@@ -59,15 +59,22 @@ func (h *Handler) Register(mux *http.ServeMux) {
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) error {
-	s := h.s
-	if !s.hca.configured() {
+	if !h.s.hca.configured() {
 		return httpapi.Errorf(http.StatusServiceUnavailable, errHCANotConfigured, "sign-in is not configured")
 	}
+	return h.startHCA(w, r, safeNext(r.URL.Query().Get("next")), false)
+}
+
+// startHCA sends the browser to HCA's authorize page with a fresh state
+// cookie, asking for the Slack ID unless noSlack is set.
+func (h *Handler) startHCA(w http.ResponseWriter, r *http.Request, next string, noSlack bool) error {
+	s := h.s
 	st := oauthState{
 		State:    randomToken(32),
 		Verifier: oauth2.GenerateVerifier(),
-		Next:     safeNext(r.URL.Query().Get("next")),
+		Next:     next,
 		Expires:  s.now().Add(stateTTL).Unix(),
+		NoSlack:  noSlack,
 	}
 	v, err := s.encodeState(st)
 	if err != nil {
@@ -75,7 +82,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.setStateCookie(w, v)
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, s.hca.authURL(st.State, st.Verifier), http.StatusFound)
+	http.Redirect(w, r, s.hca.authURL(st.State, st.Verifier, noSlack), http.StatusFound)
 	return nil
 }
 
@@ -101,6 +108,13 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) error {
 	if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(st.State)) != 1 {
 		h.failSignIn(w, r, authErrInvalidState, "state mismatch")
 		return nil
+	}
+	if q.Get("error") == "invalid_scope" && !st.NoSlack {
+		// The HCA app doesn't allow slack_id yet (a deploy step, docs/deploy.md).
+		// Sign in without it rather than not at all; the account has no
+		// Slack ID until the app allows it and the user signs in again.
+		slog.WarnContext(r.Context(), "Hack Club Auth refused the slack_id scope; signing in without it")
+		return h.startHCA(w, r, st.Next, true)
 	}
 	if q.Get("error") != "" {
 		h.failSignIn(w, r, authErrDenied, "provider returned an error")
@@ -201,6 +215,7 @@ func (h *Handler) devLoginJSON(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpapi.WriteJSON(w, http.StatusOK, sessionResponse{
 		User: toUserJSON(out.user), CSRFToken: out.sess.csrfToken, ExpiresAt: out.sess.expiresAt,
+		AdminPanelAccess: h.s.adminPanelAccess(out.user),
 	})
 	return nil
 }
@@ -249,25 +264,29 @@ type userJSON struct {
 	Username      string    `json:"username"`
 	DisplayName   string    `json:"display_name"`
 	Email         string    `json:"email"`
+	SlackID       string    `json:"slack_id"`
 	AvatarURL     string    `json:"avatar_url"`
 	Timezone      string    `json:"timezone"`
 	ProfilePublic bool      `json:"profile_public"`
 	Role          string    `json:"role"`
+	Banned        bool      `json:"banned"`
+	BanReason     string    `json:"ban_reason"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 
 func toUserJSON(u db.User) userJSON {
 	return userJSON{
 		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Email: u.Email,
-		AvatarURL: u.AvatarUrl, Timezone: u.Timezone, ProfilePublic: u.ProfilePublic,
-		Role: u.Role, CreatedAt: u.CreatedAt,
+		SlackID: u.SlackID, AvatarURL: u.AvatarUrl, Timezone: u.Timezone, ProfilePublic: u.ProfilePublic,
+		Role: u.Role, Banned: u.BannedAt != nil, BanReason: u.BanReason, CreatedAt: u.CreatedAt,
 	}
 }
 
 type sessionResponse struct {
-	User      userJSON  `json:"user"`
-	CSRFToken string    `json:"csrf_token"`
-	ExpiresAt time.Time `json:"expires_at"`
+	User             userJSON  `json:"user"`
+	CSRFToken        string    `json:"csrf_token"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	AdminPanelAccess bool      `json:"admin_panel_access"`
 }
 
 func (h *Handler) session(w http.ResponseWriter, r *http.Request) error {
@@ -279,7 +298,10 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpapi.WriteJSON(w, http.StatusOK, sessionResponse{User: toUserJSON(u), CSRFToken: sess.csrfToken, ExpiresAt: sess.expiresAt})
+	httpapi.WriteJSON(w, http.StatusOK, sessionResponse{
+		User: toUserJSON(u), CSRFToken: sess.csrfToken, ExpiresAt: sess.expiresAt,
+		AdminPanelAccess: h.s.adminPanelAccess(u),
+	})
 	return nil
 }
 
