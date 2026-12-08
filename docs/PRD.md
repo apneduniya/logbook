@@ -127,3 +127,4 @@ Hardware, opt-in timelapse, journaling, leaderboards, Slack status.
 
 - Production hosting: AWS credits for the pilot, then whatever HQ prefers.
 - Final product name and domain. "Logbook" is the working name; dev runs on a boogles.dev subdomain.
+- A cutoff date for rules v1. The server accepts v1 minutes from any device, because v0.2.0 agents keep computing v1 until people upgrade. A modified agent can use that to count with v1's more generous presence rule (`docs/STRUGGLE-RULES.md`, "Rules versions").
