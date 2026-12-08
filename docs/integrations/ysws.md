@@ -64,7 +64,7 @@ The YSWS form can save its own project record, the selected Logbook project name
 
 ## Send the project through Logbook's review pipeline
 
-Participants can submit from Logbook's project page without opening a terminal: choose the date range and program, review the local agent's evidence preview, then confirm. The browser asks the agent running on that same computer to build the signed evidence packet. The agent uploads only after confirmation and returns a review link. The CLI below remains available for scriptable workflows:
+Participants can submit from Logbook's project page without opening a terminal: choose the date range and program, review the local agent's evidence preview, then confirm. The browser asks the agent running on that same computer to build the signed evidence packet. The agent uploads only after confirmation and returns a review link. This needs agent v0.3.0 or later and Chrome, Edge or Firefox; with an older agent, or in Safari, the page shows the command below instead, and it works everywhere:
 
 ```sh
 logbook submit <logbook-project> --from YYYY-MM-DD --to YYYY-MM-DD --program <program-slug>

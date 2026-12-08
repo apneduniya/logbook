@@ -58,23 +58,29 @@ Listens on `cfg.LocalAddr`, which must be `127.0.0.1:<port>` or `localhost:<port
 
 - come from a loopback remote address;
 - carry `Host: 127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding defence);
-- not carry an `Origin` other than `http://127.0.0.1:<port>`/`http://localhost:<port>`, nor `Sec-Fetch-Site: cross-site|same-site` (CSRF defence). The two browser submission routes are the only exception: they require the exact paired Logbook web origin and an explicit user-action header.
-
-The website sends the project and date range; the agent keeps its API key and signed evidence local, returns a preview, and uploads only after the user confirms. The CLI submission path remains available.
+- not carry an `Origin` other than `http://127.0.0.1:<port>`/`http://localhost:<port>`, nor `Sec-Fetch-Site: cross-site|same-site` (CSRF defence).
 
 Otherwise it gets `403 {"error": ...}`.
+
+The one exception is the Logbook website paired with the agent's server, for submitting from a project page (ADR 0009, "Browser submissions"; [submit.md](submit.md#from-the-website)). Its origin is `config.WebOrigin(server_url)`: the API host without its `api.` label (`https://api.logbook.boogles.dev` pairs with `https://logbook.boogles.dev`), or for local development the Vite port `5173` in place of `8080`. With exactly that `Origin`, and still only from loopback with a loopback `Host`:
+
+- `GET /local/v1/status` answers only `{"version", "capabilities"}`, with CORS;
+- `POST /local/v1/submissions/preview` and `/confirm` answer with CORS, and so do their preflights (`OPTIONS`, for `Content-Type` and `X-Logbook-Grant` only; `Access-Control-Allow-Private-Network: true` when the browser asks). They take no request without that `Origin` (`403`). Each request must carry a grant from the server in `X-Logbook-Grant` (`401` without one), which the agent redeems with its API key before it runs anything;
+- every other route refuses it (`403`).
+
+The `Origin` check only keeps other websites out: any local program can send any `Origin`. What stops a local program (another account on the computer, a sandboxed app, a container on the host network) is the grant. Only the user's web session can get one ([submission-grants.md](../api/submission-grants.md)), and the server redeems it only for an agent with the same account's key. The API key and the evidence stay in the agent.
 
 | Route | Auth | Behaviour |
 |---|---|---|
 | `POST /api/v1/users/current/heartbeats(.bulk)`, same under `/api/hackatime/v1` | the Logbook API key, as wakatime-cli sends it (`Basic base64(key)`, also `Bearer`, `api_key=`) | Same request and response shapes as the server (`docs/api/ingest.md`): single → `201` (`/api/v1`) or `202` (`/api/hackatime/v1`); bulk → `201` with one `[body, status]` per item, `400` for invalid items. Valid heartbeats are queued and answered immediately; nothing waits on the network. `X-Machine-Name` and the `User-Agent` are folded into the heartbeat body (the server's attribution rule) so they survive the upload. If the database write fails the answer is `500`, so wakatime-cli keeps the heartbeats in its own offline queue. |
 | `GET .../users/current/statusbar/today` | API key | Proxied to `<server>/api/v1/users/current/statusbar/today` with a 3 s timeout and a 30 s cache (failures are cached too, so a dropped network doesn't slow every poll). Only one upstream request is in flight; other polls meanwhile get the last answer or the local estimate at once. If the server can't be reached, rejects the key or answers badly, the agent answers `200` with a WakaTime-shaped body computed from today's local heartbeat log (gaps up to 2 minutes, like the server) and the text suffixed with `(offline)` or `(re-login needed)`. |
 | `POST /local/v1/events` | `X-Logbook-Token` = `cfg.LocalToken`, constant-time compare | JSON array of `wire.LocalEvent`, ≤ 1 MiB and ≤ 500 events. Invalid events are counted and skipped; valid ones are stored in one transaction. Answer: `200 {"accepted": n, "rejected": m}`. |
-| `POST /local/v1/submissions/preview` | Exact paired Logbook web origin; explicit intent header | Builds and returns the evidence summary without uploading. |
-| `POST /local/v1/submissions/confirm` | Exact paired Logbook web origin; explicit intent header after preview | Rebuilds the request from the selected project and range, then uploads using the local device registration. |
+| `POST /local/v1/submissions/preview` | the paired web origin, and a grant for `preview` in `X-Logbook-Grant` | `{"project", "from", "to", "program"}`, at most 16 KiB, no other fields. Redeems the grant, builds this device's part in memory as `logbook submit` would (nothing is uploaded or written), keeps only the body's SHA-256 and answers `{"preview_id", "summary"}` ([submit.md](submit.md#from-the-website)). |
+| `POST /local/v1/submissions/confirm` | the paired web origin, and a grant for `confirm` | The same fields and the `preview_id`. Redeems the grant, uses up the preview, builds the part again and uploads it only when the body is exactly the one previewed (`409` otherwise). Answers `{"id", "status", "review_url", "add_command"}`. |
 | `POST /v1/metrics` | `X-Logbook-Token` = the OTLP token (derived from the local token, see [harness.md](harness.md#claude-code-telemetry-active-time)) | OTLP/HTTP JSON metrics from Claude Code. Keeps `claude_code.active_time.total` only (see below). `200` with `{}` or an OTLP `partialSuccess` naming rejected datapoints; `415` for protobuf (logged once) or an encoding other than gzip; `413` over 1 MiB (also after gunzip); `503` if storing fails, which the exporter retries. |
 | `POST /v1/logs` | same | Accepted and discarded (`200 {}`). The installer never sends logs here. |
 | `GET /` | none | Status page: server-rendered HTML, inline CSS, no scripts, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. |
-| `GET /local/v1/status` | none | `status.Snapshot` as JSON. |
+| `GET /local/v1/status` | none | `status.Snapshot` as JSON, with the agent's `version` and `capabilities` (`browser_submit` while the daemon runs: it takes submissions from the website). The paired web origin gets only those two fields. |
 
 The status page and JSON never contain the Logbook key, the Hackatime key or the local token.
 
@@ -156,7 +162,7 @@ Per-writer segment files were rejected: they would also avoid the rename conflic
 |---|---|
 | `logbook run [--quiet] [--debug]` | Runs the daemon in the foreground. Logs (`log/slog` text) go to `agent.log` and, unless `--quiet`, best-effort to stderr. |
 | `logbook login --key <key>\|- [--server <url>]` | Reads the key (from stdin with `-`, keeping it out of shell history), checks it with `GET /api/v1/users/current/statusbar/today`, and only then saves it, creating the config with `config.Default()` if needed. Other config fields are kept. Never prints the key. If `.wakatime.cfg` points at the agent but still holds a different key, says to run `logbook install` (the local API would answer editors 401 until then). |
-| `logbook status [--json]` | Asks the daemon; if it's down, reads the database directly. |
+| `logbook status [--json]` | Asks the daemon; if it's down, reads the database directly. Prints the agent's version, and whether the running agent takes submissions from the website (`Version: v0.3.0 (can submit hours from the Logbook website)`). |
 | `logbook doctor [--json]` | Checks config, key validity (server), clock skew against the server's `Date` header (warns above 2 min), whether the daemon answers, whether `~/.wakatime.cfg` (or `$WAKATIME_HOME/.wakatime.cfg`) has `api_url` pointing at the agent (`http://127.0.0.1:<port>/api/v1` or `/api/hackatime/v1`, after stripping a trailing slash and legacy endpoint suffixes the way wakatime-cli does) and the same `api_key`, queue health (re-login needed, dropped rows, items older than 1 h) and the spool size. Prints a fix for every problem and exits 1 if any check fails. |
 | `logbook submit <project> --from D1 --to D2 [...]` | Builds this device's evidence part for a project's minutes, shows what it reveals, and uploads it after confirmation. See [submit.md](submit.md). |
 | `logbook verify <bundle>` | Checks a submission's verification bundle offline with `pkg/` code only; exits 1 if any check fails. See [submit.md](submit.md#logbook-verify). |
