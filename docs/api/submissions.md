@@ -88,7 +88,7 @@ Auth: API key. `Content-Encoding: gzip` required; at most 32 MiB compressed and 
 | `202` | `{"id": "<uuid>", "status": "verifying", "review_url": "https://logbook.boogles.dev/r/<token>"}` | Accepted. Audited as `submission.create` (project, range, program, device and trust level; never the token). |
 | `400` | error | Bad JSON or gzip, data after the JSON value, a shape error (`Upload.Validate`), a range ending after a device's sealed day, an unknown device, or a block with no stored evidence record. |
 | `403` | `{"error": "your Hackatime account is banned, so you can't submit hours"}` | Linked Hackatime account is `red` (ADR 0020). |
-| `404` | `{"error": "program not found"}` | Unknown, deleted or non-public program. |
+| `404` | `{"error": "program not found"}` | Unknown, deleted, non-public or unverified program. |
 | `409` | `{"error": "no counted minutes in this range"}` | No row of the project in the range has credit. |
 | `413` | `{"error": "request body too large"}` | Over 32 MiB as sent or 256 MiB decompressed, found while the body streams. |
 | `415` | error | No `Content-Encoding: gzip`. |
