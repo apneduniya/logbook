@@ -51,9 +51,11 @@
 	function updateAppearance(preference: { theme: string; mode: AppearanceMode }) {
 		selectedTheme = preference.theme;
 		selectedMode = preference.mode;
-		saveAppearance(preference);
+		// Shown first: a browser that refuses storage still gets the look.
 		applyAppearance(preference);
-		appearanceMsg = 'Saved for this browser.';
+		appearanceMsg = saveAppearance(preference)
+			? 'Saved for this browser.'
+			: 'This browser didn’t let Logbook save it, so it lasts until you reload.';
 	}
 
 	function previewTheme(id: string) {
