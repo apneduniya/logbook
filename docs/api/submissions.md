@@ -298,7 +298,7 @@ The maker Admin panel's routes (ADR 0024, web UI `/apps/review`). Auth: session 
 | Call | What |
 |---|---|
 | `GET /api/v1/review/integrity-reports` | `{"reports": [...]}`, the open reports, oldest first: `{"id", "submission_id", "user_id", "username", "slack_id" ("" when none), "project", "mismatch_minutes", "finding" ("minute_mismatch" or "signed_evidence_mismatch"), "created_at"}`. A summary only, never the detector's details |
-| `POST /api/v1/review/integrity-reports/{id}/dismiss` | `{"note": "…"}` (1–500 characters, required): closes an open report as `dismissed` with the note. `200 {"status": "dismissed"}`; `404` unless it is open. Audited `integrity_report.dismiss` about the account |
+| `POST /api/v1/review/integrity-reports/{id}/dismiss` | `{"note": "…"}` (1–500 characters, required): closes an open report as `dismissed` with the note. `200 {"status": "dismissed"}`; `404` unless it is open; `403` for a report about the caller's own account, which another maker admin decides. Audited `integrity_report.dismiss` about the account |
 | `GET /api/v1/review/bans` | `{"accounts": [...]}`, the banned accounts, newest first: `{"id", "username", "slack_id", "ban_reason", "banned_at"}` |
 | `POST /api/v1/review/users/ban` | Bans an account (below). `200 {"account": {…as in the list}}` |
 | `POST /api/v1/review/users/unban` | `{"username": "…"}` or `{"slack_id": "…"}`: lifts a ban. `200 {"status": "unbanned"}` |

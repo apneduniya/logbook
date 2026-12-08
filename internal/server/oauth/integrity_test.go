@@ -361,3 +361,33 @@ func TestDismissReport(t *testing.T) {
 		t.Fatalf("audit = %+v", a)
 	}
 }
+
+// A report about a maker admin's own account is the one signal the other
+// maker admins get about it, so its subject can't dismiss it: another maker
+// admin decides, as for apps and Fraud Squad applications
+// (r2-integrity-self-dismiss).
+func TestMakerAdminCantDismissTheirOwnReport(t *testing.T) {
+	t.Parallel()
+	p := newPanel(t)
+	for _, tc := range []struct {
+		name          string
+		subject, peer uuid.UUID
+	}{
+		{"a configured maker admin", p.panelist, p.admin},
+		{"an account with the admin role", p.admin, p.panelist},
+	} {
+		report := p.report(tc.subject, "signed_evidence_mismatch")
+		target := "/api/v1/review/integrity-reports/" + report.String() + "/dismiss"
+		p.expect(http.MethodPost, target, tc.subject, `{"note": "False positive"}`, http.StatusForbidden)
+		if s := p.reportStatus(report); s != "open" {
+			t.Fatalf("%s: their own dismissal left the report %s", tc.name, s)
+		}
+		p.expect(http.MethodPost, target, tc.peer, `{"note": "Checked: a corrupt disk"}`, http.StatusOK)
+		if s := p.reportStatus(report); s != "dismissed" {
+			t.Fatalf("%s: another maker admin's dismissal left the report %s", tc.name, s)
+		}
+	}
+	if a := seedtest.Audit(t, p.st, p.panelist); len(a) != 1 || a[0].SubjectID != p.admin.String() {
+		t.Fatalf("panelist's audit = %+v, want only the dismissal about the admin", a)
+	}
+}

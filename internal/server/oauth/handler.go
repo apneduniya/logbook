@@ -493,7 +493,7 @@ func mapError(err error) error {
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrNoFraudAccess.Error())
 	case errors.Is(err, ErrOwnDecision):
 		return httpapi.Errorf(http.StatusForbidden, err,
-			"another maker admin must decide: this app, application or roster involves you")
+			"another maker admin must decide: this app, application, roster or report involves you")
 	case errors.Is(err, ErrCannotBanAdmin):
 		return httpapi.Errorf(http.StatusForbidden, err, "%s", ErrCannotBanAdmin.Error())
 	}

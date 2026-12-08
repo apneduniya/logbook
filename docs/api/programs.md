@@ -33,7 +33,7 @@ New OAuth apps start `unverified` and do not enter the review queue automaticall
 
 Configure maker Admin panel identities with `LOGBOOK_ADMIN_PANEL_SLACK_IDS`, a comma-separated list of linked Hack Club Slack IDs; accounts with the `admin` role are maker admins too. Those users see **Admin** and can verify/reject OAuth apps or decide separate Fraud Squad access applications. This is not Fraud Squad membership: deciding an application does not add the admin to its roster or grant them the `fraud_review` scope; each person on the roster consents to the approved app themselves.
 
-A maker admin can't decide for themselves. Verifying or rejecting an app they own or review for, and approving or rejecting a Fraud Squad application they sent, for an app they belong to, or naming their own Slack ID, is `403`. Another maker admin decides those.
+A maker admin can't decide for themselves. Verifying or rejecting an app they own or review for, approving or rejecting a Fraud Squad application they sent, for an app they belong to, or naming their own Slack ID, and dismissing an integrity report about their own account ([submissions.md](submissions.md#integrity-reports-and-bans)), is `403`. Another maker admin decides those.
 
 `App`:
 ```json

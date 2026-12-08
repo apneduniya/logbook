@@ -244,7 +244,9 @@ func (s *Service) UnbanUser(ctx context.Context, reviewer uuid.UUID, who BanTarg
 }
 
 // DismissIntegrityReport closes a report after an admin decides no ban is
-// warranted. A note is retained for the audit trail.
+// warranted. A note is retained for the audit trail. A maker admin can't
+// dismiss a report about their own account (ErrOwnDecision): it is the one
+// signal the other maker admins get about it, so another one decides.
 func (s *Service) DismissIntegrityReport(ctx context.Context, reviewer, reportID uuid.UUID, note string) error {
 	note, err := cleanApplicationText(note, 500, "review note")
 	if err != nil {
@@ -252,6 +254,18 @@ func (s *Service) DismissIntegrityReport(ctx context.Context, reviewer, reportID
 	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		// A report's account never changes, so reading it unlocked is
+		// enough; the dismissal below checks the report is still open.
+		subject, err := q.IntegrityReportOpenUser(ctx, reportID)
+		if store.IsNotFound(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("reading integrity report: %w", err)
+		}
+		if subject == reviewer {
+			return ErrOwnDecision
+		}
 		report, err := q.IntegrityReportDismiss(ctx, db.IntegrityReportDismissParams{
 			ID: reportID, ReviewedBy: pgUUID(reviewer), ReviewedAt: now, ReviewerNote: note,
 		})
