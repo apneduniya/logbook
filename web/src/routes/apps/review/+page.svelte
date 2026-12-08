@@ -1,10 +1,11 @@
 <!--
   The maker Admin panel (docs/web.md "/apps/review", ADR 0024): integrity
-  reports, bans, OAuth app verification and Fraud Squad applications. Every
-  action asks once inline before it acts (ConfirmButton), and a ban or a
-  dismissal asks for its reason the same way (ReasonConfirm); a failure
-  shows by the action that made it. While one action of a row asks, the
-  row's other actions step aside.
+  reports, bans, OAuth app verification, verified apps (whose verification
+  or Fraud Squad access can be revoked) and Fraud Squad applications. Every
+  action asks once inline before it acts (ConfirmButton), and a ban, a
+  dismissal and a revocation ask for their reason the same way
+  (ReasonConfirm); a failure shows by the action that made it. While one
+  action of a row asks, the row's other actions step aside.
 -->
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
@@ -17,7 +18,17 @@
 	import ReasonConfirm from '#lib/components/ReasonConfirm.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import type { BanTarget } from '#lib/types.ts';
-	import { accountName, appAsk, banAsk, findingSummary, fraudAsk, unbanAsk } from './panel.ts';
+	import {
+		accountName,
+		appAsk,
+		banAsk,
+		findingSummary,
+		fraudAsk,
+		hasFraudAccess,
+		revokeFraudAsk,
+		revokeVerificationAsk,
+		unbanAsk
+	} from './panel.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -32,6 +43,7 @@
 		{ value: 'slack_id', label: 'Slack ID' }
 	];
 	const REASON_HINT = 'Shown to the account holder on their restriction notice.';
+	const OWNER_HINT = 'Shown to the app’s owner.';
 
 	function opened(key: string) {
 		return (open: boolean) => {
@@ -75,6 +87,16 @@
 		await invalidateAll();
 	}
 
+	async function revokeVerification(id: string, note: string) {
+		await app.api.revokeOAuthAppVerification(id, note);
+		await invalidateAll();
+	}
+
+	async function revokeFraud(id: string, note: string) {
+		await app.api.revokeFraudAccess(id, note);
+		await invalidateAll();
+	}
+
 	const day = (instant: string) => new Date(instant).toLocaleDateString();
 </script>
 
@@ -84,7 +106,8 @@
 	<a class="link lbl" href={resolve('/apps')}>← Apps</a>
 	<h1 class="px">Admin panel</h1>
 	<p class="hint">
-		Review account integrity reports, manage bans, verify OAuth apps, and decide Fraud Squad access.
+		Review account integrity reports, manage bans, verify OAuth apps or take a verification back,
+		and decide Fraud Squad access.
 	</p>
 </div>
 
@@ -248,6 +271,52 @@
 									name={`Reject ${item.name}`}
 									run={() => decideApp(item.id, 'rejected')}
 									onopenchange={opened(`reject:${item.id}`)}
+								/>
+							{/if}
+						</div>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</Panel>
+
+	<Panel title="Verified apps" meta={String(data.verifiedApps.length)} padded={false}>
+		{#if data.verifiedApps.length === 0}
+			<p class="empty hint">No OAuth apps are verified.</p>
+		{:else}
+			<ul class="items">
+				{#each data.verifiedApps as item (item.id)}
+					<li class="item">
+						<div>
+							<h2>{item.name}</h2>
+							<p class="lbl">{item.slug} · owned by {item.owner_username} ({item.owner_email})</p>
+						</div>
+						<p class="hint">Scopes: {item.scopes.join(', ')}</p>
+						{#if item.fraud_slack_ids.length > 0}
+							<div class="ids">
+								<span class="lbl">Fraud Squad roster</span>
+								{#each item.fraud_slack_ids as id (id)}<code>{id}</code>{/each}
+							</div>
+						{/if}
+						<div class="actions">
+							{#if shown(`unverify:${item.id}`, item.id)}
+								<ReasonConfirm
+									label="Revoke verification"
+									ask={revokeVerificationAsk(item.name)}
+									confirm="Revoke"
+									reasonHint={OWNER_HINT}
+									run={({ reason }: { reason: string }) => revokeVerification(item.id, reason)}
+									onopenchange={opened(`unverify:${item.id}`)}
+								/>
+							{/if}
+							{#if hasFraudAccess(item) && shown(`unfraud:${item.id}`, item.id)}
+								<ReasonConfirm
+									label="End Fraud Squad access"
+									ask={revokeFraudAsk(item.name, item.fraud_slack_ids.length)}
+									confirm="End access"
+									reasonHint={OWNER_HINT}
+									run={({ reason }: { reason: string }) => revokeFraud(item.id, reason)}
+									onopenchange={opened(`unfraud:${item.id}`)}
 								/>
 							{/if}
 						</div>

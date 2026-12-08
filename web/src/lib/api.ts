@@ -406,6 +406,17 @@ export class Api {
 		return r.apps;
 	}
 
+	/** Verified apps, whose verification or Fraud Squad access a maker admin can revoke. */
+	async verifiedOAuthApps(signal?: AbortSignal): Promise<OAuthAppReview[]> {
+		const r = await this.#call<{ apps: OAuthAppReview[] }>(
+			'GET',
+			'/api/v1/review/oauth-apps?status=verified',
+			undefined,
+			signal
+		);
+		return r.apps;
+	}
+
 	async reviewFraudApplications(signal?: AbortSignal): Promise<FraudApplication[]> {
 		const r = await this.#call<{ applications: FraudApplication[] }>(
 			'GET',
@@ -464,6 +475,28 @@ export class Api {
 			status,
 			note
 		});
+	}
+
+	/**
+	 * Takes a verified app back to rejected: every grant, code and token of
+	 * it stops working, client credentials and Fraud Squad access included.
+	 * The note is shown to its owner.
+	 */
+	revokeOAuthAppVerification(id: string, note: string): Promise<{ status: string }> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/oauth-apps/${encodeURIComponent(id)}/revoke-verification`,
+			{ note }
+		);
+	}
+
+	/** Ends an app's Fraud Squad access; it keeps its verification. The note is shown to its owner. */
+	revokeFraudAccess(id: string, note: string): Promise<{ status: string }> {
+		return this.#call(
+			'POST',
+			`/api/v1/review/oauth-apps/${encodeURIComponent(id)}/revoke-fraud-access`,
+			{ note }
+		);
 	}
 
 	decideFraudApplication(

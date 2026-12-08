@@ -8,13 +8,15 @@ export const load: PageLoad = async ({ parent }) => {
 	if (!app.session) redirect(307, '/?next=%2Fapps%2Freview');
 	if (!app.session.admin_panel_access) error(403, 'This account cannot access the admin panel.');
 	try {
-		const [apps, fraudApplications, integrityReports, bannedAccounts] = await Promise.all([
-			app.api.reviewOAuthApps(),
-			app.api.reviewFraudApplications(),
-			app.api.integrityReports(),
-			app.api.bannedAccounts()
-		]);
-		return { apps, fraudApplications, integrityReports, bannedAccounts };
+		const [apps, verifiedApps, fraudApplications, integrityReports, bannedAccounts] =
+			await Promise.all([
+				app.api.reviewOAuthApps(),
+				app.api.verifiedOAuthApps(),
+				app.api.reviewFraudApplications(),
+				app.api.integrityReports(),
+				app.api.bannedAccounts()
+			]);
+		return { apps, verifiedApps, fraudApplications, integrityReports, bannedAccounts };
 	} catch (err) {
 		loadFailed(err);
 	}

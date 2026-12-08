@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { accountName, appAsk, banAsk, findingSummary, fraudAsk, unbanAsk } from './panel.ts';
+import {
+	accountName,
+	appAsk,
+	banAsk,
+	findingSummary,
+	fraudAsk,
+	hasFraudAccess,
+	revokeFraudAsk,
+	revokeVerificationAsk,
+	unbanAsk
+} from './panel.ts';
 
 describe('findingSummary', () => {
 	it('counts the minutes that differ', () => {
@@ -48,5 +58,27 @@ describe('confirmations', () => {
 		expect(fraudAsk('Fraud Squad', 1, 'approved')).toMatch(/1 person can then read/);
 		expect(fraudAsk('Fraud Squad', 3, 'approved')).toMatch(/3 people can then read/);
 		expect(fraudAsk('Fraud Squad', 3, 'rejected')).toBe('Reject Fraud Squad’s application?');
+	});
+
+	it('says revoking a verification ends everything issued through the app', () => {
+		const ask = revokeVerificationAsk('Stardance');
+		expect(ask).toMatch(/^Revoke Stardance’s verification\?/);
+		expect(ask).toMatch(/client credentials and Fraud Squad access included/);
+	});
+
+	it('says ending Fraud Squad access leaves the app verified', () => {
+		expect(revokeFraudAsk('Stardance', 1)).toMatch(
+			/^End Stardance’s Fraud Squad access\? .* 1 person on/
+		);
+		expect(revokeFraudAsk('Stardance', 2)).toMatch(
+			/2 people on its roster\. The app keeps its verification/
+		);
+	});
+});
+
+describe('hasFraudAccess', () => {
+	it('is the fraud_review scope, which Fraud Squad approval adds', () => {
+		expect(hasFraudAccess({ scopes: ['profile', 'read', 'fraud_review'] })).toBe(true);
+		expect(hasFraudAccess({ scopes: ['profile', 'read'] })).toBe(false);
 	});
 });

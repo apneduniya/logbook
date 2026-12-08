@@ -492,6 +492,8 @@ export interface OAuthAppReview {
 	verification_note: string;
 	owner_username: string;
 	owner_email: string;
+	/** The app's approved Fraud Squad roster. */
+	fraud_slack_ids: string[];
 	created_at: string;
 }
 

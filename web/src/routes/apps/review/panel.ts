@@ -2,7 +2,7 @@
 // how a report reads, how an account is named, and what each action asks
 // before it acts. Pure, so it is unit-tested; the page makes the calls.
 
-import type { IntegrityReport } from '#lib/types.ts';
+import type { IntegrityReport, OAuthAppReview } from '#lib/types.ts';
 
 /** A report's finding in plain words, without the detector's details. */
 export function findingSummary(r: Pick<IntegrityReport, 'finding' | 'mismatch_minutes'>): string {
@@ -33,6 +33,22 @@ export function appAsk(name: string, status: 'verified' | 'rejected'): string {
 	return status === 'verified'
 		? `Verify ${name}? It can then ask people for read access, and take submissions if it is public.`
 		: `Reject ${name}? Every grant and token it holds is revoked.`;
+}
+
+/** Whether a verified app has Fraud Squad access that a maker admin can end. */
+export function hasFraudAccess(a: Pick<OAuthAppReview, 'scopes'>): boolean {
+	return a.scopes.includes('fraud_review');
+}
+
+/** What revoking an app's verification asks before it acts. */
+export function revokeVerificationAsk(name: string): string {
+	return `Revoke ${name}’s verification? Every grant, code and token it holds stops working, its client credentials and Fraud Squad access included, until it is verified again.`;
+}
+
+/** What ending an app's Fraud Squad access asks before it acts. */
+export function revokeFraudAsk(name: string, people: number): string {
+	const who = `${people.toLocaleString('en-US')} ${people === 1 ? 'person' : 'people'}`;
+	return `End ${name}’s Fraud Squad access? Its tokens with investigation access stop working for the ${who} on its roster. The app keeps its verification and its users’ other access.`;
 }
 
 /** What deciding a Fraud Squad application asks before it acts. */
