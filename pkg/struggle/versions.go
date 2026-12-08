@@ -27,7 +27,7 @@ func Engine(v string) (compute func(Input) Result, ok bool) {
 // release build whose RulesVersion isn't here fails
 // (TestReleaseRulesVersionShipped).
 func ShippedRulesVersions() []string {
-	return []string{RulesVersionV1}
+	return []string{RulesVersionV1, RulesVersionV2}
 }
 
 // Shipped reports whether rules version v is one of ShippedRulesVersions.

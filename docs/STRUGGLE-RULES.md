@@ -1,6 +1,6 @@
 # Crediting rules (struggle engine), rules v2
 
-Rules v2, accepted by the owner on 2026-12-08 (first drafted 20 Nov 2026). Implemented by `pkg/struggle` (`struggle.Compute`); the decision record is ADR 0010. Agents released before then (v0.2.0) run rules v1, which the server keeps only to re-check their minutes: see [Rules versions](#rules-versions).
+Rules v2, accepted by the owner on 2026-12-08 (first drafted 20 Nov 2026). Implemented by `pkg/struggle` (`struggle.Compute`); the decision record is ADR 0010. Agents from v0.3.0 run rules v2. Agents released before then (v0.2.0) run rules v1, which the server keeps only to re-check their minutes: see [Rules versions](#rules-versions).
 
 Logbook doesn't try to measure "struggle" directly; nobody can. It starts from the time a person is actually present and working, labels every minute, and **removes only what is clearly not productive struggle**. Every cut gives its reason. These rules are public and versioned, and the same version is re-run on the server for every submission, so anyone can check them.
 
@@ -75,7 +75,7 @@ The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) 
 
 ## Implementation notes (rules v2)
 
-`pkg/struggle` implements the rules above. Where the text above leaves room, the code decides as follows; ADR 0012 records the output contract. Golden scenarios pin every rule: each scenario in `pkg/struggle/testdata` is rendered under v2 (`testdata/v2`, rewritten by `go test -update` after a reviewed change until v2 ships, then frozen) and, for the 29 scenarios of the released engine, under v1 (`testdata/v1`, frozen: never rewritten). See [Freezing a shipped version](#freezing-a-shipped-version). `TestRulesV1AndV2`, `TestLowSignalHeartbeatCadence` and `TestSensorStall` check each rule v2 changed under both versions.
+`pkg/struggle` implements the rules above. Where the text above leaves room, the code decides as follows; ADR 0012 records the output contract. Golden scenarios pin every rule: each scenario in `pkg/struggle/testdata` is rendered under v2 (`testdata/v2`, frozen since agent v0.3.0: never rewritten) and, for the 29 scenarios of the v0.2.0 engine, under v1 (`testdata/v1`, frozen: never rewritten). A new scenario, like a new result, needs a new rules version. See [Freezing a shipped version](#freezing-a-shipped-version). `TestRulesV1AndV2`, `TestLowSignalHeartbeatCadence` and `TestSensorStall` check each rule v2 changed under both versions.
 
 **Window, context and finality**
 - `Window.From` and `Window.To` are truncated down to whole UTC minutes; a window longer than 7 days is cut to its first 7 days.

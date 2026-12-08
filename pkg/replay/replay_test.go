@@ -250,8 +250,10 @@ func TestRunGolden(t *testing.T) {
 // rules version by its SHA-256 (sha256sum). Never change an entry, or the
 // file it pins; the release commit that ships a version adds its entry.
 //   - v1: the engine of agent v0.2.0 (main at 9ba9e3a).
+//   - v2: the engine of agent v0.3.0.
 var shippedRunDigests = map[string]string{
 	struggle.RulesVersionV1: "69a7edb47cc51610b971edfb3241121cf012da65848a9ba2e70b8025505de934",
+	struggle.RulesVersionV2: "a9f2311aa2aefdaf1e4bc07713fb4b775f8e2b18ede83792099cd2a3a2e6d29f",
 }
 
 // TestShippedRunGoldensUnchanged checks the replay golden of every shipped

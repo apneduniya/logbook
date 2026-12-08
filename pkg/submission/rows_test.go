@@ -62,8 +62,10 @@ func TestRowsGolden(t *testing.T) {
 // rules version by its SHA-256 (sha256sum). Never change an entry, or the
 // file it pins; the release commit that ships a version adds its entry.
 //   - v1: what agent v0.2.0's code (tag v0.2.0) computes on the fixture.
+//   - v2: what agent v0.3.0's code computes on the fixture.
 var shippedRowsDigests = map[string]string{
 	struggle.RulesVersionV1: "9c066ddcfd5b3fd412ac1f4330076a1f2bd601d09aa7b3f7ba5701e881404297",
+	struggle.RulesVersionV2: "aa6be061c9b23bc544a11f4862706b9ef640249efc3035b6de495d6381502484",
 }
 
 // TestShippedRowsGoldensUnchanged checks the rows golden of every shipped

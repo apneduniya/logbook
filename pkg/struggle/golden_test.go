@@ -108,8 +108,10 @@ func TestGoldenShipped(t *testing.T) {
 // pins; the release commit that ships a version adds its entry.
 //   - v1: agent v0.2.0 (main at 9ba9e3a), on the 29 scenarios that existed
 //     then.
+//   - v2: agent v0.3.0.
 var shippedGoldenDigests = map[string]string{
 	RulesVersionV1: "b63f5eec246d9fa82f2a0a72d4a33d38eda6746c427f7725ffa6f7697a062be5",
+	RulesVersionV2: "a6f0bb67e03edefbdb2ad3addcda7e2e1a65dd59dca87615d8f2c5d9b4d4d1cf",
 }
 
 // TestShippedGoldensUnchanged checks every shipped version's golden files
