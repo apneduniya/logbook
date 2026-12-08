@@ -35,6 +35,19 @@ jobs:
       - run: go vet ./...
       - run: go test -race -count=1 -timeout 20m ./...
       - run: govulncheck ./...
+  web:
+    # The web UI's checks, which `make web-deploy` runs before every upload
+    # (ADR 0018): types, formatting and lint, unit tests, the production build.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3 # as web/Dockerfile.dev
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: make web-check
   agent:
     # The agent has no Postgres dependency; its OS-specific code (registry,
     # launchd, systemd, file semantics) is tested on each OS here.
