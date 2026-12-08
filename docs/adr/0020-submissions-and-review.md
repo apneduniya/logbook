@@ -1,6 +1,6 @@
 # 0020: Submissions, the server re-check and the review link
 
-- Status: accepted; amended by ADR 0023 and ADR 0024, both accepted by the owner on 2026-12-08
+- Status: accepted; amended by ADR 0023, ADR 0024 and ADR 0009's "Browser submissions" (the website can confirm a submission through the agent, besides `logbook submit`), all accepted by the owner on 2026-12-08
 - Date: 2026-11-25
 - Replaces: the "Submission (step 5)" part of ADR 0010 and the bundle note at the end of ADR 0017
 
