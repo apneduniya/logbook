@@ -2,6 +2,9 @@ package oauth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -31,6 +34,29 @@ type AppReview struct {
 	// FraudSlackIDs is the app's approved Fraud Squad roster.
 	FraudSlackIDs []string  `json:"fraud_slack_ids"`
 	CreatedAt     time.Time `json:"created_at"`
+	// Version names the name, homepage, redirect URIs and scopes shown
+	// here (appVersion). A decision sends it back, and is refused when the
+	// app no longer has them.
+	Version string `json:"version"`
+}
+
+// appVersion names what a maker admin reviews of an app: its name,
+// homepage, redirect URIs and scopes. It is opaque to clients.
+func appVersion(name, homepage string, redirectURIs, scopes []string) string {
+	// Strings and slices of strings always encode, so the error is nil.
+	b, _ := json.Marshal([]any{name, homepage, redirectURIs, scopes})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
+}
+
+// AppDecision is a maker admin's decision on an app waiting for review.
+type AppDecision struct {
+	// Status is verified or rejected.
+	Status string
+	// Note is shown to the app's owner.
+	Note string
+	// Version is the AppReview.Version the maker admin reviewed.
+	Version string
 }
 
 // FraudRequest is a program's separate request for Fraud Squad access.
@@ -72,6 +98,7 @@ func (s *Service) OAuthAppsForReview(ctx context.Context, status string) ([]AppR
 			RedirectURIs: r.RedirectUris, Scopes: r.Scopes, VerificationStatus: r.VerificationStatus,
 			VerificationNote: r.VerificationNote, OwnerUsername: r.OwnerUsername,
 			OwnerEmail: r.OwnerEmail, FraudSlackIDs: r.FraudSlackIds, CreatedAt: r.CreatedAt,
+			Version: appVersion(r.Name, r.HomepageUrl, r.RedirectUris, r.Scopes),
 		}
 	}
 	return out, nil
@@ -107,18 +134,35 @@ func (s *Service) RequestOAuthAppVerification(ctx context.Context, owner, appID 
 
 // ReviewOAuthApp records a verification decision and who made it. A maker
 // admin can't decide on an app they own or review for (ErrOwnDecision).
-func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID, status, note string) error {
-	status, note, err := reviewDecision(status, note)
+// The decision applies to the version of the app the maker admin reviewed:
+// ErrAppChanged when the app's name, homepage, redirect URIs or scopes
+// changed since (the owner edited it and asked again), ErrNotFound when it
+// isn't waiting for review any more.
+func (s *Service) ReviewOAuthApp(ctx context.Context, reviewer, appID uuid.UUID, d AppDecision) error {
+	status, note, err := reviewDecision(d.Status, d.Note)
 	if err != nil {
 		return err
 	}
 	if status != "verified" && status != "rejected" {
 		return fmt.Errorf("%w: OAuth app decision must be verified or rejected", ErrInvalid)
 	}
+	if d.Version == "" {
+		return fmt.Errorf("%w: version is required: send the version of the app you reviewed", ErrInvalid)
+	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		cur, err := lockForReview(ctx, q, appID)
+		if err != nil {
+			return err
+		}
+		if cur.VerificationStatus != "pending" {
+			return ErrNotFound
+		}
 		if err := notAMember(ctx, q, reviewer, appID); err != nil {
 			return err
+		}
+		if appVersion(cur.Name, cur.HomepageUrl, cur.RedirectUris, cur.Scopes) != d.Version {
+			return ErrAppChanged
 		}
 		app, err := q.OAuthAppSetVerification(ctx, db.OAuthAppSetVerificationParams{
 			ID: appID, Status: status, Note: note, ReviewerID: pgUUID(reviewer), ReviewedAt: now,

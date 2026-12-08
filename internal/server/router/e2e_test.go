@@ -235,8 +235,26 @@ func (s *server) registerApp(owner *browser, slug string) app {
 	a := s.registerUnverifiedApp(owner, slug)
 	s.expect(request{method: http.MethodPost, target: "/api/v1/me/apps/" + a.ID + "/verification-request", browser: owner}, http.StatusAccepted)
 	s.expect(request{method: http.MethodPost, target: "/api/v1/review/oauth-apps/" + a.ID + "/decision", browser: s.maker(),
-		body: `{"status": "verified"}`}, http.StatusOK)
+		body: `{"status": "verified", "version": "` + s.appVersion(a.ID) + `"}`}, http.StatusOK)
 	return a
+}
+
+// appVersion is the version of a pending app that the maker Admin panel
+// lists, which a decision sends back.
+func (s *server) appVersion(id string) string {
+	s.t.Helper()
+	type pending struct {
+		ID      string `json:"id"`
+		Version string `json:"version"`
+	}
+	list := decode[map[string][]pending](s.t, s.expect(request{target: "/api/v1/review/oauth-apps", browser: s.maker()}, http.StatusOK))
+	for _, a := range list["apps"] {
+		if a.ID == id {
+			return a.Version
+		}
+	}
+	s.t.Fatalf("app %s isn't waiting for review", id)
+	return ""
 }
 
 // registerUnverifiedApp registers a confidential app as owner, asking for

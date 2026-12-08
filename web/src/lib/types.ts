@@ -498,6 +498,8 @@ export interface OAuthAppReview {
 	/** The app's approved Fraud Squad roster. */
 	fraud_slack_ids: string[];
 	created_at: string;
+	/** Names the name, homepage, redirect URIs and scopes shown; a decision sends it back. */
+	version: string;
 }
 
 export interface IntegrityReport {

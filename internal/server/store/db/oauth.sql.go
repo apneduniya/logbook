@@ -834,24 +834,35 @@ func (q *Queries) OAuthAppLockForClientToken(ctx context.Context, id uuid.UUID) 
 }
 
 const oAuthAppLockForReview = `-- name: OAuthAppLockForReview :one
-SELECT id, verification_status, scopes FROM oauth_apps
+SELECT id, name, homepage_url, redirect_uris, scopes, verification_status FROM oauth_apps
 WHERE id = $1 AND deleted_at IS NULL
 FOR NO KEY UPDATE
 `
 
 type OAuthAppLockForReviewRow struct {
 	ID                 uuid.UUID
-	VerificationStatus string
+	Name               string
+	HomepageUrl        string
+	RedirectUris       []string
 	Scopes             []string
+	VerificationStatus string
 }
 
-// Locks a live app for a maker admin's revocation until the transaction
-// ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
-// token inserts can still check their foreign key).
+// Locks a live app for a maker admin's decision or revocation until the
+// transaction ends, as ownedApp locks it for its owner's writes (FOR NO
+// KEY UPDATE, so token inserts can still check their foreign key), with
+// what the maker admin reviewed.
 func (q *Queries) OAuthAppLockForReview(ctx context.Context, id uuid.UUID) (OAuthAppLockForReviewRow, error) {
 	row := q.db.QueryRow(ctx, oAuthAppLockForReview, id)
 	var i OAuthAppLockForReviewRow
-	err := row.Scan(&i.ID, &i.VerificationStatus, &i.Scopes)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.HomepageUrl,
+		&i.RedirectUris,
+		&i.Scopes,
+		&i.VerificationStatus,
+	)
 	return i, err
 }
 

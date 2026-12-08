@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	accountName,
+	APP_CHANGED,
 	appAsk,
 	banAsk,
 	findingSummary,
@@ -52,6 +53,11 @@ describe('confirmations', () => {
 	it('says what verifying and rejecting an app do', () => {
 		expect(appAsk('Stardance', 'verified')).toMatch(/^Verify Stardance\? It can then ask/);
 		expect(appAsk('Stardance', 'rejected')).toMatch(/^Reject Stardance\? Every grant and token/);
+	});
+
+	it('sends the maker admin back to an app that changed under them', () => {
+		expect(APP_CHANGED).toMatch(/changed this app after the panel loaded it/);
+		expect(APP_CHANGED).toMatch(/review them again\.$/);
 	});
 
 	it('counts the people a Fraud Squad approval lets in', () => {

@@ -487,6 +487,8 @@ func mapError(err error) error {
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrUserNotBanned.Error())
 	case errors.Is(err, ErrNotVerified):
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrNotVerified.Error())
+	case errors.Is(err, ErrAppChanged):
+		return httpapi.Errorf(http.StatusConflict, err, "the app changed since you loaded it; review it again")
 	case errors.Is(err, ErrNoFraudAccess):
 		return httpapi.Errorf(http.StatusConflict, err, "%s", ErrNoFraudAccess.Error())
 	case errors.Is(err, ErrOwnDecision):

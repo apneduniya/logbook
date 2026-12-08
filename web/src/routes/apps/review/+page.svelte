@@ -17,9 +17,10 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import ReasonConfirm from '#lib/components/ReasonConfirm.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
-	import type { BanTarget } from '#lib/types.ts';
+	import type { BanTarget, OAuthAppReview } from '#lib/types.ts';
 	import {
 		accountName,
+		APP_CHANGED,
 		appAsk,
 		banAsk,
 		findingSummary,
@@ -77,8 +78,17 @@
 		await invalidateAll();
 	}
 
-	async function decideApp(id: string, status: 'verified' | 'rejected') {
-		await app.api.decideOAuthApp(id, status, notes[id] ?? '');
+	async function decideApp(item: OAuthAppReview, status: 'verified' | 'rejected') {
+		try {
+			await app.api.decideOAuthApp(item.id, status, notes[item.id] ?? '', item.version);
+		} catch (err) {
+			// The owner changed what this row showed: show what it says now.
+			if (err instanceof ApiError && err.status === 409) {
+				await invalidateAll();
+				throw new ApiError(409, APP_CHANGED);
+			}
+			throw err;
+		}
 		await invalidateAll();
 	}
 
@@ -258,7 +268,7 @@
 									ask={appAsk(item.name, 'verified')}
 									confirm="Verify"
 									align="start"
-									run={() => decideApp(item.id, 'verified')}
+									run={() => decideApp(item, 'verified')}
 									onopenchange={opened(`verify:${item.id}`)}
 								/>
 							{/if}
@@ -269,7 +279,7 @@
 									confirm="Reject"
 									align="start"
 									name={`Reject ${item.name}`}
-									run={() => decideApp(item.id, 'rejected')}
+									run={() => decideApp(item, 'rejected')}
 									onopenchange={opened(`reject:${item.id}`)}
 								/>
 							{/if}
@@ -292,6 +302,11 @@
 							<p class="lbl">{item.slug} · owned by {item.owner_username} ({item.owner_email})</p>
 						</div>
 						<p class="hint">Scopes: {item.scopes.join(', ')}</p>
+						<p class="hint">Homepage: {item.homepage_url || 'none'}</p>
+						<div class="uris">
+							<span class="lbl">Redirect URIs</span>
+							{#each item.redirect_uris as uri (uri)}<code>{uri}</code>{/each}
+						</div>
 						{#if item.fraud_slack_ids.length > 0}
 							<div class="ids">
 								<span class="lbl">Fraud Squad roster</span>

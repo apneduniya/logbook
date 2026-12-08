@@ -481,14 +481,20 @@ export class Api {
 		);
 	}
 
+	/**
+	 * Verifies or rejects the version of an app the maker admin reviewed
+	 * (OAuthAppReview.version); 409 when the app changed since.
+	 */
 	decideOAuthApp(
 		id: string,
 		status: 'verified' | 'rejected',
-		note: string
+		note: string,
+		version: string
 	): Promise<{ status: string }> {
 		return this.#call('POST', `/api/v1/review/oauth-apps/${encodeURIComponent(id)}/decision`, {
 			status,
-			note
+			note,
+			version
 		});
 	}
 

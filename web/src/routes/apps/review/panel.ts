@@ -28,6 +28,13 @@ export function unbanAsk(account: string): string {
 	return `Unban ${account}? They can use Logbook again, but must make new API keys and allow their apps again.`;
 }
 
+/**
+ * What a decision on an app says when the app changed after the panel
+ * loaded it (409): the page has reloaded, so the row shows what it says now.
+ */
+export const APP_CHANGED =
+	'The owner changed this app after the panel loaded it. Its details above are up to date now: review them again.';
+
 /** What verifying or rejecting an app asks before it acts. */
 export function appAsk(name: string, status: 'verified' | 'rejected'): string {
 	return status === 'verified'

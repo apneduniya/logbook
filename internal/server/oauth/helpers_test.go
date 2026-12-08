@@ -171,11 +171,28 @@ func (e *env) createVerifiedAppWith(owner uuid.UUID, body map[string]any) appJSO
 	if _, err := e.svc.RequestOAuthAppVerification(context.Background(), owner, id); err != nil {
 		e.t.Fatalf("request app verification: %v", err)
 	}
-	if err := e.svc.ReviewOAuthApp(context.Background(), e.maker(), id, "verified", ""); err != nil {
+	if err := e.svc.ReviewOAuthApp(context.Background(), e.maker(), id, oauth.AppDecision{Status: "verified", Version: e.version(id)}); err != nil {
 		e.t.Fatalf("verify app: %v", err)
 	}
 	app.VerificationStatus = "verified"
 	return app
+}
+
+// version is the version of a pending app the maker Admin panel shows,
+// which a decision sends back.
+func (e *env) version(id uuid.UUID) string {
+	e.t.Helper()
+	apps, err := e.svc.OAuthAppsForReview(context.Background(), "pending")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, a := range apps {
+		if a.ID == id {
+			return a.Version
+		}
+	}
+	e.t.Fatalf("app %s isn't waiting for review", id)
+	return ""
 }
 
 // maker returns the maker admin who decides the tests' verifications and

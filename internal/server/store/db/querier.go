@@ -307,9 +307,10 @@ type Querier interface {
 	// NO KEY UPDATE, so each either commits first, and the issue sees the app
 	// as it is now, or waits for the issue and then revokes its token.
 	OAuthAppLockForClientToken(ctx context.Context, id uuid.UUID) (OAuthAppLockForClientTokenRow, error)
-	// Locks a live app for a maker admin's revocation until the transaction
-	// ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
-	// token inserts can still check their foreign key).
+	// Locks a live app for a maker admin's decision or revocation until the
+	// transaction ends, as ownedApp locks it for its owner's writes (FOR NO
+	// KEY UPDATE, so token inserts can still check their foreign key), with
+	// what the maker admin reviewed.
 	OAuthAppLockForReview(ctx context.Context, id uuid.UUID) (OAuthAppLockForReviewRow, error)
 	// Locks a live app owned by owner_id against other changes to it for the
 	// rest of the transaction. FOR NO KEY UPDATE, not FOR UPDATE: a token

@@ -56,10 +56,11 @@ WHERE a.deleted_at IS NULL AND a.verification_status = sqlc.arg(status)
 ORDER BY a.created_at, a.id;
 
 -- name: OAuthAppLockForReview :one
--- Locks a live app for a maker admin's revocation until the transaction
--- ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
--- token inserts can still check their foreign key).
-SELECT id, verification_status, scopes FROM oauth_apps
+-- Locks a live app for a maker admin's decision or revocation until the
+-- transaction ends, as ownedApp locks it for its owner's writes (FOR NO
+-- KEY UPDATE, so token inserts can still check their foreign key), with
+-- what the maker admin reviewed.
+SELECT id, name, homepage_url, redirect_uris, scopes, verification_status FROM oauth_apps
 WHERE id = $1 AND deleted_at IS NULL
 FOR NO KEY UPDATE;
 
