@@ -2,7 +2,7 @@
 
 Links a Logbook account to the user's Hackatime account (ADR 0004), imports their Hackatime history in the background, and keeps their Hackatime trust level current.
 
-Imported heartbeats are stored with source `import` and count in the user's raw time like any other heartbeat. Project responses report the time in minutes that only imported heartbeats reach into as `hackatime_seconds`; a minute Logbook received a heartbeat for itself counts as Logbook's, even when Hackatime's copy of that heartbeat is imported too ([stats.md](stats.md#projects)). Imported heartbeats are activity, not YSWS submission records: they don't say which program, if any, already received those hours.
+Imported heartbeats are stored with source `import` and count in the user's raw time like any other heartbeat. Project responses report the time in minutes that only imported heartbeats reach into as `hackatime_seconds`; a minute Logbook received a heartbeat for itself counts as Logbook's, even when Hackatime's copy of that heartbeat is imported too, before or after Logbook received it ([stats.md](stats.md#projects)). Imported heartbeats are activity, not YSWS submission records: they don't say which program, if any, already received those hours.
 
 All four endpoints need a browser session (`RequireSession`). `DELETE` also needs the `X-CSRF-Token` header, which the session middleware checks. Errors are JSON: `{"error": "message"}`.
 

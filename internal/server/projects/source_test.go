@@ -108,6 +108,33 @@ func TestProjectsSourceSplit(t *testing.T) {
 	}
 }
 
+// TestProjectsSameHeartbeatsImportedAndReceived checks the split when the
+// same heartbeats (same fields) reach Logbook through the Hackatime import
+// and directly, in either order: their time is Logbook's.
+func TestProjectsSameHeartbeatsImportedAndReceived(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	clock := func() time.Time { return time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC) }
+	svc := ingest.New(f.st, nil, ingest.WithClock(clock))
+	hbs := heartbeatsEvery(time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC), 21, "logbook")
+	for _, tt := range []struct{ name, first, second string }{
+		{"importfirst", ingest.SourceImport, ingest.SourceEditor},
+		{"receivedfirst", ingest.SourceEditor, ingest.SourceImport},
+	} {
+		user := seedtest.User(t, f.st, tt.name, "UTC", true)
+		for _, source := range []string{tt.first, tt.second} {
+			if _, err := svc.Ingest(ctx, user, hbs, source); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p := decode[projects.Project](t, f.do(t, http.MethodGet, "/api/v1/me/projects/logbook", user, ""))
+		if p.TotalSeconds != 600 || p.HackatimeSeconds != 0 || p.LogbookSeconds != 600 {
+			t.Errorf("%s: total %d, hackatime %d, logbook %d; want 600, 0, 600",
+				tt.name, p.TotalSeconds, p.HackatimeSeconds, p.LogbookSeconds)
+		}
+	}
+}
+
 // TestProjectsAISeconds checks ai_seconds: each minute that any device
 // labelled agent for the project counts once, a project with only agent
 // minutes is listed, and another user's agent minutes never count.

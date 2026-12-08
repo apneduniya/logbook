@@ -153,7 +153,20 @@ func (s *Service) IngestBatch(ctx context.Context, userID uuid.UUID, hbs []wire.
 			return fmt.Errorf("inserting heartbeats: %w", err)
 		}
 		res.Inserted = len(times)
-		windows = rollup.Windows(rollup.AffectedTimes(times, prevFirst))
+		changed := times
+		if source != SourceImport && len(times) < len(rows) {
+			// Some heartbeats were stored already. Those stored from the
+			// Hackatime import have now reached Logbook directly, so the
+			// minutes they reach into are no longer imported.
+			upgraded, err := q.UpgradeImportedHeartbeats(ctx, db.UpgradeImportedHeartbeatsParams{
+				Rows: payload, UserID: userID, Source: source,
+			})
+			if err != nil {
+				return fmt.Errorf("upgrading imported heartbeats: %w", err)
+			}
+			changed = append(changed, upgraded...)
+		}
+		windows = rollup.Windows(rollup.AffectedTimes(changed, prevFirst))
 		return recompute(ctx, q, userID, windows)
 	})
 	if err != nil {

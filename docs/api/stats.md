@@ -126,7 +126,7 @@ A project appears once it has tracked time or saved settings.
 - `hackatime_seconds` and `logbook_seconds` split `total_seconds` minute by minute, and always add up to it:
   - `hackatime_seconds` is the time in minutes that only heartbeats from the Hackatime import reach into. Each heartbeat reaches back to the latest earlier heartbeat, at most 2 minutes: the span the duration rule credits (see [ingest.md](ingest.md#how-time-is-counted)).
   - `logbook_seconds` is the rest: minutes that a heartbeat Logbook received itself, from an editor plugin or the agent, reaches into.
-  - A minute Logbook received a heartbeat for counts as Logbook's even when Hackatime's copy of that heartbeat was imported too. So `hackatime_seconds` never includes a minute Logbook received a heartbeat for.
+  - A minute Logbook received a heartbeat for counts as Logbook's even when Hackatime's copy of that heartbeat was imported too, before or after Logbook received it. So `hackatime_seconds` never includes a minute Logbook received a heartbeat for.
 - `credited_seconds` is all-time human time credited by the agent, capped at 60 s per minute (`null` without a device).
 - `ai_seconds` is 60 s for every minute that any of the user's devices labelled `agent` for this project. A minute counts once, however many devices report it, and also when another device credited `you` time in it. It is `0` without a device.
   - Agent minutes come from AI events, not heartbeats, so a minute can be in both `ai_seconds` and `hackatime_seconds`: one an agent labelled `agent` while another editor's heartbeats for it reached Logbook only through the import.

@@ -20,13 +20,19 @@
 //     from different snapshots;
 //  2. inserts the batch in one statement (ON CONFLICT (user_id, fields_hash,
 //     time) DO NOTHING) that also creates projects rows for new names;
-//  3. reads every heartbeat in the affected windows in one query;
-//  4. replaces the 'you' rows of user_minutes in those windows in one
+//  3. when the batch came from an editor or the agent and holds heartbeats
+//     already stored from the Hackatime import, gives them the batch's
+//     source: Logbook has now received them itself (the agent mirrors
+//     heartbeats to Hackatime, so an import can store one before the
+//     agent's upload arrives);
+//  4. reads every heartbeat in the windows around the inserted and upgraded
+//     heartbeats in one query;
+//  5. replaces the 'you' rows of user_minutes in those windows in one
 //     statement.
 //
 // After commit it calls Publisher.MinutesChanged with the span of the
-// recomputed windows. A batch that inserts nothing (all duplicates or all
-// invalid) changes no rollups and publishes nothing.
+// recomputed windows. A batch that inserts and upgrades nothing (all
+// duplicates or all invalid) changes no rollups and publishes nothing.
 //
 // # Heartbeat fields
 //

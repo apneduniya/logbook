@@ -691,6 +691,14 @@ type Querier interface {
 	// already stored a fresh level.
 	UpdateHackatimeTrust(ctx context.Context, arg UpdateHackatimeTrustParams) (int64, error)
 	UpdateSignInProfile(ctx context.Context, arg UpdateSignInProfileParams) (User, error)
+	// Gives the batch's source (editor or agent) to stored heartbeats from the
+	// Hackatime import that the batch holds again (same fields hash and time):
+	// Logbook has now received them itself. InsertHeartbeats skips them as
+	// duplicates, so without this their minutes would stay imported. rows is
+	// the array InsertHeartbeats takes. Returns the time of each heartbeat it
+	// changed. Each batch row is one primary-key probe on (user_id, time), in
+	// the one partition that holds its time.
+	UpgradeImportedHeartbeats(ctx context.Context, arg UpgradeImportedHeartbeatsParams) ([]time.Time, error)
 	UpsertHackatimeLink(ctx context.Context, arg UpsertHackatimeLinkParams) (HackatimeLink, error)
 	UserBanClear(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	UserBanSet(ctx context.Context, arg UserBanSetParams) (UserBanSetRow, error)
