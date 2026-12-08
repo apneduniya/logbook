@@ -201,6 +201,14 @@ describe('timelineRows', () => {
 		expect(got.names).toEqual(['p8', 'p7', 'p6', 'p5', 'p4', 'p3', 'p2']);
 		expect(got.rows[0].segments).toHaveLength(7);
 	});
+
+	// A week's summary can list a project whose minutes all count 0.
+	it('leaves out projects with no time', () => {
+		const got = timelineRows([
+			{ start: '2026-12-01', end: '2026-12-07', projects: [p('a', 60), p('empty', 0)] }
+		]);
+		expect(got.names).toEqual(['a']);
+	});
 });
 
 describe('rhythmLookup', () => {
