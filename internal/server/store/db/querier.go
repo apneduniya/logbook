@@ -485,9 +485,16 @@ type Querier interface {
 	// All-time human-credit seconds and agent-only minutes per project, plus the
 	// last minute any device reported for it.
 	ProjectsCreditedTotals(ctx context.Context, arg ProjectsCreditedTotalsParams) ([]ProjectsCreditedTotalsRow, error)
-	// Per (project, language): raw seconds, the part of them in imported minutes
-	// (only heartbeats from the Hackatime import reach into them), and the last
-	// minute of any label.
+	// Per (project, language): raw seconds, the part of them in minutes Logbook
+	// didn't track itself, and the last minute of any label. Logbook didn't
+	// track a minute when only heartbeats from the Hackatime import reach into
+	// it (imported) and none of the user's devices, for any project, credited
+	// time in it or labelled it agent: those minutes already count as credited
+	// or agent time. The user's counted minutes are read once, through
+	// credited_minutes_user_minute_idx, and joined by hash; DISTINCT keeps a
+	// minute that several rows count from repeating the minute's rows. For a
+	// user with 40,000 minute rows (33,000 imported) this took 40 to 90 ms,
+	// where a NOT EXISTS per imported row, one index probe each, took 150 ms.
 	ProjectsMinuteTotals(ctx context.Context, arg ProjectsMinuteTotalsParams) ([]ProjectsMinuteTotalsRow, error)
 	// Creates the settings row with defaults if it doesn't exist yet, so that
 	// ProjectsSettingsGetForUpdate always has a row to lock.
