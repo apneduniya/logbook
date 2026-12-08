@@ -320,10 +320,10 @@
 				<section class="box" aria-labelledby="submit-sent">
 					<h3 id="submit-sent">Submitted</h3>
 					<p class="hint" role="status">
-						Logbook is checking it now. It’s under
+						Logbook is checking it now. Follow it under
 						<a class="link underline underline-offset-2" href={resolve('/submissions')}>
 							Submissions
-						</a>, where you can follow it.
+						</a>{result.review_url ? ', or copy its review link:' : '.'}
 					</p>
 					{#if result.review_url}
 						<CopyField bare value={result.review_url} label="Review link" button="Copy link" />
@@ -378,11 +378,9 @@
 	.box h3 {
 		font-weight: 600;
 	}
+	/* The whole summary, unscrolled: it is what the user agrees to send. */
 	.box pre {
 		width: 100%;
-		max-height: 32em;
-		overflow: auto;
-		scrollbar-width: thin;
 		padding: 12px 14px;
 		border-radius: 8px;
 		background: var(--color-fill);
