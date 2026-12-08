@@ -83,3 +83,31 @@ func TestParse(t *testing.T) {
 		})
 	}
 }
+
+func TestOS(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"", ""},
+		{"linux", "linux"},
+		{"Linux", "linux"},
+		{"  Windows ", "windows"},
+		{"Windows_NT", "windows"},
+		{"Win32", "windows"},
+		{"windows-10.0.22631-x86_64", "windows"},
+		{"Darwin", "macos"},
+		{"macOS", "macos"},
+		{"Mac OS X", "macos"},
+		{"darwin-23.4.0-arm64", "macos"},
+		{"Android 14", "android"},
+		{"Chrome OS", "chromeos"},
+		{"iPadOS", "ios"},
+		{"WSL", "wsl"},
+		{"FreeBSD", "freebsd"},
+		{"Unknown", ""},
+		{"none", ""},
+	}
+	for _, tt := range tests {
+		if got := OS(tt.in); got != tt.want {
+			t.Errorf("OS(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

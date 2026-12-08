@@ -64,7 +64,7 @@ The range can be at most 366 days.
 
 - `total_seconds`, `labels`, `languages`, `editors`, `operating_systems`, `categories`, `coding_rhythm` and every plain `seconds` are raw time (see Conventions).
   - `editors` is raw time per editor. Agent time never appears in it, even for an AI tool with an editor's name (`cursor`).
-  - `operating_systems` is raw time per operating system, as each heartbeat's user agent or body named it, in lowercase (`linux`, `macos`, `windows`, ...). Heartbeats with none count under `Unknown`.
+  - `operating_systems` is raw time per operating system, as each heartbeat's user agent or body named it, in lowercase (`linux`, `macos`, `windows`, ...). A body's name is mapped the way a user agent's is, so `Windows` counts as `windows` and `Darwin` as `macos`. Heartbeats with none count under `Unknown`.
   - `coding_rhythm` is raw time per weekday and hour in the user's time zone. It always has all 168 entries, zeros included, in order from Monday 00:00. `weekday` is 0 for Monday through 6 for Sunday; `hour` is 0 through 23.
 - `credited_seconds` is the agent's credited time in the range (see Conventions).
 - `credited_labels` counts the minutes the agent reported, 60 s each, by label. A minute is counted once, under its strongest label across devices and projects (`you`, then `agent`, then `idle`).
@@ -124,12 +124,13 @@ A project appears once it has tracked time or saved settings.
 
 - `total_seconds` is all-time raw time (see Conventions).
 - `hackatime_seconds` and `logbook_seconds` split `total_seconds` minute by minute, and always add up to it:
-  - `hackatime_seconds` is the time in minutes that only heartbeats from the Hackatime import reach into. Each heartbeat reaches back to the latest earlier heartbeat, at most 2 minutes: the span the duration rule credits (see [ingest.md](ingest.md#how-time-is-counted)).
-  - `logbook_seconds` is the rest: minutes that a heartbeat Logbook received itself, from an editor plugin or the agent, reaches into.
-  - A minute Logbook received a heartbeat for counts as Logbook's even when Hackatime's copy of that heartbeat was imported too. So `hackatime_seconds` never includes a minute Logbook received a heartbeat for.
+  - `hackatime_seconds` is the time in minutes Logbook didn't track itself: minutes that only heartbeats from the Hackatime import reach into, and that none of the user's devices credited time in or labelled `agent`, for any project. Each heartbeat reaches back to the latest earlier heartbeat, at most 2 minutes: the span the duration rule credits (see [ingest.md](ingest.md#how-time-is-counted)).
+  - `logbook_seconds` is the rest: minutes that a heartbeat Logbook received itself, from an editor plugin or the agent, reaches into, and minutes the agent counted.
+  - A minute Logbook received a heartbeat for counts as Logbook's even when Hackatime's copy of that heartbeat was imported too, before or after Logbook received it.
+  - The agent counts minutes from what it sees on its own device, not from the heartbeats Logbook stores, so it can count a minute that only another computer's heartbeats reach, through the import. That minute is Logbook's too.
+  - So `hackatime_seconds` holds no minute already in the user's credited or agent time: adding it to them counts every minute once. A minute the agent cut to 0 s, or labelled `idle`, isn't counted, so its imported time stays in `hackatime_seconds`.
 - `credited_seconds` is all-time human time credited by the agent, capped at 60 s per minute (`null` without a device).
 - `ai_seconds` is 60 s for every minute that any of the user's devices labelled `agent` for this project. A minute counts once, however many devices report it, and also when another device credited `you` time in it. It is `0` without a device.
-  - Agent minutes come from AI events, not heartbeats, so a minute can be in both `ai_seconds` and `hackatime_seconds`: one an agent labelled `agent` while another editor's heartbeats for it reached Logbook only through the import.
 - A project with agent time and no raw time is listed too, with `total_seconds: 0` and its `ai_seconds` set.
 - `last_activity` is the end of the last tracked minute of any label, from heartbeats or the agent. It is `null` when the project has settings but no tracked time.
 - `hidden` projects are left out of the public profile entirely, including its totals and languages.

@@ -360,3 +360,48 @@ func (q *Queries) SumUserMinutesByGroup(ctx context.Context, arg SumUserMinutesB
 	}
 	return items, nil
 }
+
+const upgradeImportedHeartbeats = `-- name: UpgradeImportedHeartbeats :many
+UPDATE heartbeats h
+SET source = $1::text
+FROM jsonb_to_recordset($3::jsonb) AS b(time timestamptz, fields_hash text)
+WHERE h.user_id = $2::uuid
+  AND h.fields_hash = decode(b.fields_hash, 'hex')
+  AND h.time = b.time
+  AND h.source = 'import'
+  AND $1::text IN ('editor', 'agent')
+RETURNING h.time
+`
+
+type UpgradeImportedHeartbeatsParams struct {
+	Source string
+	UserID uuid.UUID
+	Rows   []byte
+}
+
+// Gives the batch's source (editor or agent) to stored heartbeats from the
+// Hackatime import that the batch holds again (same fields hash and time):
+// Logbook has now received them itself. InsertHeartbeats skips them as
+// duplicates, so without this their minutes would stay imported. rows is
+// the array InsertHeartbeats takes. Returns the time of each heartbeat it
+// changed. Each batch row is one primary-key probe on (user_id, time), in
+// the one partition that holds its time.
+func (q *Queries) UpgradeImportedHeartbeats(ctx context.Context, arg UpgradeImportedHeartbeatsParams) ([]time.Time, error) {
+	rows, err := q.db.Query(ctx, upgradeImportedHeartbeats, arg.Source, arg.UserID, arg.Rows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []time.Time{}
+	for rows.Next() {
+		var time time.Time
+		if err := rows.Scan(&time); err != nil {
+			return nil, err
+		}
+		items = append(items, time)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

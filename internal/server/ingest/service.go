@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/apneduniya/logbook/internal/server/ingest/rollup"
+	"github.com/apneduniya/logbook/internal/server/ingest/useragent"
 	"github.com/apneduniya/logbook/internal/server/store"
 	"github.com/apneduniya/logbook/internal/server/store/db"
 	"github.com/apneduniya/logbook/pkg/wire"
@@ -153,7 +154,20 @@ func (s *Service) IngestBatch(ctx context.Context, userID uuid.UUID, hbs []wire.
 			return fmt.Errorf("inserting heartbeats: %w", err)
 		}
 		res.Inserted = len(times)
-		windows = rollup.Windows(rollup.AffectedTimes(times, prevFirst))
+		changed := times
+		if source != SourceImport && len(times) < len(rows) {
+			// Some heartbeats were stored already. Those stored from the
+			// Hackatime import have now reached Logbook directly, so the
+			// minutes they reach into are no longer imported.
+			upgraded, err := q.UpgradeImportedHeartbeats(ctx, db.UpgradeImportedHeartbeatsParams{
+				Rows: payload, UserID: userID, Source: source,
+			})
+			if err != nil {
+				return fmt.Errorf("upgrading imported heartbeats: %w", err)
+			}
+			changed = append(changed, upgraded...)
+		}
+		windows = rollup.Windows(rollup.AffectedTimes(changed, prevFirst))
 		return recompute(ctx, q, userID, windows)
 	})
 	if err != nil {
@@ -193,7 +207,10 @@ func recompute(ctx context.Context, q *db.Queries, userID uuid.UUID, windows []r
 			Time: h.Time,
 			Key: rollup.Key{
 				Project: h.Project, Language: h.Language, Editor: h.Editor,
-				OperatingSystem: h.OperatingSystem, Category: h.Category,
+				// A body's "Windows" is the same OS as a user agent's
+				// "windows". The heartbeat keeps the name as sent, because
+				// its fields hash covers it, so it is lowercased here.
+				OperatingSystem: useragent.OS(h.OperatingSystem), Category: h.Category,
 			},
 			Imported: h.Source == SourceImport,
 		}

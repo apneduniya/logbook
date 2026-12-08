@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -105,6 +106,86 @@ func TestProjectsSourceSplit(t *testing.T) {
 	}
 	if raw["hackatime_seconds"] != float64(0) || raw["logbook_seconds"] != float64(240) {
 		t.Errorf("site = %s", rec.Body)
+	}
+}
+
+// TestProjectsSameHeartbeatsImportedAndReceived checks the split when the
+// same heartbeats (same fields) reach Logbook through the Hackatime import
+// and directly, in either order: their time is Logbook's.
+func TestProjectsSameHeartbeatsImportedAndReceived(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	clock := func() time.Time { return time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC) }
+	svc := ingest.New(f.st, nil, ingest.WithClock(clock))
+	hbs := heartbeatsEvery(time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC), 21, "logbook")
+	for _, tt := range []struct{ name, first, second string }{
+		{"importfirst", ingest.SourceImport, ingest.SourceEditor},
+		{"receivedfirst", ingest.SourceEditor, ingest.SourceImport},
+	} {
+		user := seedtest.User(t, f.st, tt.name, "UTC", true)
+		for _, source := range []string{tt.first, tt.second} {
+			if _, err := svc.Ingest(ctx, user, hbs, source); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p := decode[projects.Project](t, f.do(t, http.MethodGet, "/api/v1/me/projects/logbook", user, ""))
+		if p.TotalSeconds != 600 || p.HackatimeSeconds != 0 || p.LogbookSeconds != 600 {
+			t.Errorf("%s: total %d, hackatime %d, logbook %d; want 600, 0, 600",
+				tt.name, p.TotalSeconds, p.HackatimeSeconds, p.LogbookSeconds)
+		}
+	}
+}
+
+// TestProjectsImportedMinutesTheAgentCounted checks that hackatime_seconds
+// leaves out imported minutes that the user's devices already count: a
+// minute credited to any project, or labelled agent. A minute cut to 0 or
+// labelled idle isn't counted, so its imported time stays Hackatime's;
+// a minute several rows count is left out once; and another user's agent
+// minutes change nothing.
+func TestProjectsImportedMinutesTheAgentCounted(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	erin := seedtest.User(t, f.st, "erin", "UTC", true)
+	frank := seedtest.User(t, f.st, "frank", "UTC", true)
+	clock := func() time.Time { return time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC) }
+	svc := ingest.New(f.st, nil, ingest.WithClock(clock))
+	at := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	minute := func(n int) time.Time { return at.Add(time.Duration(n) * time.Minute) }
+	// A second computer's editor reported 10:00-10:10 to Hackatime only: ten
+	// imported minutes of 60 s on bot, for both users.
+	for _, user := range []uuid.UUID{erin, frank} {
+		if _, err := svc.Ingest(ctx, user, heartbeatsEvery(at, 21, "bot"), ingest.SourceImport); err != nil {
+			t.Fatal(err)
+		}
+	}
+	laptop := seedtest.Device(t, f.st, erin, "laptop")
+	seedtest.CreditedSpan(t, f.st, erin, laptop, minute(0), 3, seedtest.Credited{Project: "bot", Label: "agent"})
+	seedtest.CreditedSpan(t, f.st, erin, laptop, minute(3), 2, seedtest.Credited{Project: "bot", Seconds: 40})
+	seedtest.CreditedSpan(t, f.st, erin, laptop, minute(5), 1, seedtest.Credited{Project: "bot", Seconds: 0})
+	seedtest.CreditedSpan(t, f.st, erin, laptop, minute(6), 1, seedtest.Credited{Project: "bot", Label: "idle"})
+	seedtest.CreditedSpan(t, f.st, erin, laptop, minute(7), 1, seedtest.Credited{Project: "site", Label: "agent"})
+	// Minutes several rows count are still counted once.
+	desktop := seedtest.Device(t, f.st, erin, "desktop")
+	seedtest.CreditedSpan(t, f.st, erin, desktop, minute(0), 4, seedtest.Credited{Project: "bot", Label: "agent"})
+	seedtest.CreditedSpan(t, f.st, erin, laptop, minute(3), 1, seedtest.Credited{Project: "site", Seconds: 20})
+	franksDevice := seedtest.Device(t, f.st, frank, "desktop")
+	seedtest.CreditedSpan(t, f.st, frank, franksDevice, minute(8), 2, seedtest.Credited{Project: "bot", Label: "agent"})
+
+	type split struct{ total, hackatime, logbook int64 }
+	of := func(p projects.Project) split { return split{p.TotalSeconds, p.HackatimeSeconds, p.LogbookSeconds} }
+	// 10:00-10:04 and 10:07 are counted; 10:05, 10:06, 10:08 and 10:09 stay imported.
+	want := split{600, 240, 360}
+	list := decode[struct{ Projects []projects.Project }](t, f.do(t, http.MethodGet, "/api/v1/me/projects", erin, "")).Projects
+	i := slices.IndexFunc(list, func(p projects.Project) bool { return p.Name == "bot" })
+	if i < 0 || of(list[i]) != want {
+		t.Errorf("list = %+v, want bot %+v", list, want)
+	}
+	if got := of(decode[projects.Project](t, f.do(t, http.MethodGet, "/api/v1/me/projects/bot", erin, ""))); got != want {
+		t.Errorf("get bot = %+v, want %+v", got, want)
+	}
+	// Frank's own agent minutes count for him only: 10:08 and 10:09.
+	if got, want := of(decode[projects.Project](t, f.do(t, http.MethodGet, "/api/v1/me/projects/bot", frank, ""))), (split{600, 480, 120}); got != want {
+		t.Errorf("frank's bot = %+v, want %+v", got, want)
 	}
 }
 

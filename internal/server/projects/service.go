@@ -66,10 +66,13 @@ type Project struct {
 	Name string `json:"name"`
 	// TotalSeconds is raw (heartbeat) time labelled "you".
 	TotalSeconds int64 `json:"total_seconds"`
-	// HackatimeSeconds is the part of TotalSeconds in imported minutes, which
-	// only heartbeats from the Hackatime import reach into (see package
-	// ingest/rollup). LogbookSeconds is the rest: minutes that a heartbeat
-	// Logbook received itself reaches into. They add up to TotalSeconds.
+	// HackatimeSeconds is the part of TotalSeconds in minutes Logbook didn't
+	// track itself: imported minutes, which only heartbeats from the
+	// Hackatime import reach into (see package ingest/rollup), that none of
+	// the user's devices credited time in or labelled agent. LogbookSeconds
+	// is the rest. They add up to TotalSeconds, so a dashboard can add
+	// HackatimeSeconds to credited and agent time without counting a minute
+	// twice.
 	HackatimeSeconds int64 `json:"hackatime_seconds"`
 	LogbookSeconds   int64 `json:"logbook_seconds"`
 	// CreditedSeconds is human time credited by the agent, capped at 60 s per

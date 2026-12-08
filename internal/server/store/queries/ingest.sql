@@ -46,6 +46,24 @@ new_projects AS (
 )
 SELECT inserted.time FROM inserted;
 
+-- name: UpgradeImportedHeartbeats :many
+-- Gives the batch's source (editor or agent) to stored heartbeats from the
+-- Hackatime import that the batch holds again (same fields hash and time):
+-- Logbook has now received them itself. InsertHeartbeats skips them as
+-- duplicates, so without this their minutes would stay imported. rows is
+-- the array InsertHeartbeats takes. Returns the time of each heartbeat it
+-- changed. Each batch row is one primary-key probe on (user_id, time), in
+-- the one partition that holds its time.
+UPDATE heartbeats h
+SET source = sqlc.arg(source)::text
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS b(time timestamptz, fields_hash text)
+WHERE h.user_id = sqlc.arg(user_id)::uuid
+  AND h.fields_hash = decode(b.fields_hash, 'hex')
+  AND h.time = b.time
+  AND h.source = 'import'
+  AND sqlc.arg(source)::text IN ('editor', 'agent')
+RETURNING h.time;
+
 -- name: FirstHeartbeatTime :one
 -- The user's earliest heartbeat, or NULL. Reads one row from the oldest
 -- non-empty partition via the (user_id, time) primary key.

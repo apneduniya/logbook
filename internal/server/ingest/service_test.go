@@ -451,6 +451,48 @@ func TestIngestRollsUpOperatingSystems(t *testing.T) {
 	}
 }
 
+// An operating system named only in the heartbeat body rolls up under the
+// lowercase name a user agent gives it, so one OS never splits in two. The
+// stored heartbeat keeps the name as sent, because its fields hash covers it.
+func TestIngestRollsUpOperatingSystemsInLowercase(t *testing.T) {
+	svc, st, _ := newService(t)
+	ctx := context.Background()
+	user := newUser(t, st, "UTC")
+	s := time.Second
+	fromBody := func(d time.Duration, os string) wire.Heartbeat {
+		h := beat(base.Add(d), "alpha")
+		h.UserAgent, h.OperatingSystem = "Mozilla/5.0", os // names no OS
+		return h
+	}
+	fromAgent := beat(base.Add(40*s), "alpha")
+	fromAgent.UserAgent = "wakatime/v1.102.1 (windows-10.0.22631-x86_64) go1.23.4 vscode/1.95.3 vscode-wakatime/24.9.1"
+	hbs := []wire.Heartbeat{
+		fromBody(0, "Windows"), fromBody(20*s, "Windows"), fromAgent, fromBody(50*s, "Darwin"), fromBody(60*s, "UNKNOWN"),
+	}
+	if _, err := svc.Ingest(ctx, user, hbs, ingest.SourceEditor); err != nil {
+		t.Fatal(err)
+	}
+	row := func(os string, sec int16) minuteRow {
+		return minuteRow{
+			Minute: base, Project: "alpha", Language: "Go", Editor: "vscode", OperatingSystem: os,
+			Category: "coding", Label: "you", Seconds: sec,
+		}
+	}
+	want := []minuteRow{row("Unknown", 10), row("macos", 10), row("windows", 40)}
+	if got := minutesOf(t, st, user); !reflect.DeepEqual(got, want) {
+		t.Fatalf("user_minutes =\n%+v\nwant\n%+v", got, want)
+	}
+	if n := countRows(t, st, "SELECT count(*) FROM heartbeats WHERE user_id = $1 AND operating_system = 'Windows'", user); n != 2 {
+		t.Fatalf("stored heartbeats named Windows = %d, want 2 (as sent)", n)
+	}
+	if err := svc.RebuildUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if got := minutesOf(t, st, user); !reflect.DeepEqual(got, want) {
+		t.Fatalf("rebuilt user_minutes =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
 // A minute is imported while only imported heartbeats reach into it. A
 // heartbeat Logbook receives later turns the minutes it reaches into into
 // Logbook's, even when their seconds stay the same, and the Hackatime copy
@@ -495,4 +537,93 @@ func TestIngestMarksImportedMinutes(t *testing.T) {
 		t.Fatalf("Ingest() = %d, %v; want 1 new", n, err)
 	}
 	check("its Hackatime copy", row(0, 60, true), row(time.Minute, 30, false))
+}
+
+// The same heartbeat (same fields, so one stored row) can reach Logbook
+// through the Hackatime import and directly, in either order: the agent
+// mirrors heartbeats to Hackatime, and an import can run before its upload
+// to Logbook. It counts as received either way, so its minutes are never
+// left imported. A received heartbeat keeps the source it came with first.
+func TestIngestSameHeartbeatImportedAndReceived(t *testing.T) {
+	svc, st, pub := newService(t)
+	ctx := context.Background()
+	hbs := sameHeartbeats()
+	row := func(d time.Duration, sec int16) minuteRow {
+		return minuteRow{
+			Minute: base.Add(d), Project: "alpha", Language: "Go", Editor: "vscode", OperatingSystem: "Unknown",
+			Category: "coding", Label: "you", Seconds: sec,
+		}
+	}
+	want := []minuteRow{row(0, 60), row(time.Minute, 30)}
+
+	tests := []struct {
+		name          string
+		first, second string
+		wantSource    string
+		wantPublished bool // whether the second batch changed any minutes
+	}{
+		{"imported, then received from an editor", ingest.SourceImport, ingest.SourceEditor, ingest.SourceEditor, true},
+		{"imported, then received from the agent", ingest.SourceImport, ingest.SourceAgent, ingest.SourceAgent, true},
+		{"received, then imported", ingest.SourceEditor, ingest.SourceImport, ingest.SourceEditor, false},
+		{"received from an editor, then from the agent", ingest.SourceEditor, ingest.SourceAgent, ingest.SourceEditor, false},
+	}
+	for _, tt := range tests {
+		user := newUser(t, st, "UTC")
+		if n, err := svc.Ingest(ctx, user, hbs, tt.first); err != nil || n != len(hbs) {
+			t.Fatalf("%s: first Ingest() = %d, %v; want %d new", tt.name, n, err, len(hbs))
+		}
+		published := len(pub.Calls())
+		if n, err := svc.Ingest(ctx, user, hbs, tt.second); err != nil || n != 0 {
+			t.Fatalf("%s: second Ingest() = %d, %v; want 0 new", tt.name, n, err)
+		}
+		if got := countRows(t, st, "SELECT count(*) FROM heartbeats WHERE user_id = $1 AND source = $2",
+			user, tt.wantSource); got != len(hbs) {
+			t.Errorf("%s: heartbeats with source %s = %d, want all %d", tt.name, tt.wantSource, got, len(hbs))
+		}
+		if got := minutesOf(t, st, user); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: user_minutes =\n%+v\nwant\n%+v", tt.name, got, want)
+		}
+		if got := len(pub.Calls()) > published; got != tt.wantPublished {
+			t.Errorf("%s: second batch published a change = %v, want %v", tt.name, got, tt.wantPublished)
+		}
+	}
+}
+
+// A batch can mix copies of imported heartbeats with new heartbeats far
+// from them: both sets of minutes are recomputed, as if Logbook had
+// received everything directly.
+func TestIngestUpgradesImportedHeartbeatsBesideNewOnes(t *testing.T) {
+	svc, st, _ := newService(t)
+	ctx := context.Background()
+	hbs := sameHeartbeats()
+	var later []wire.Heartbeat
+	for _, h := range hbs {
+		h.Time += float64(26 * time.Hour / time.Second)
+		later = append(later, h)
+	}
+	all := append(slices.Clone(hbs), later...)
+
+	user := newUser(t, st, "UTC")
+	if _, err := svc.Ingest(ctx, user, hbs, ingest.SourceImport); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.Ingest(ctx, user, all, ingest.SourceEditor); err != nil || n != len(later) {
+		t.Fatalf("Ingest() = %d, %v; want %d new", n, err, len(later))
+	}
+	direct := newUser(t, st, "UTC")
+	if _, err := svc.Ingest(ctx, direct, all, ingest.SourceEditor); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := minutesOf(t, st, user), minutesOf(t, st, direct); !reflect.DeepEqual(got, want) {
+		t.Fatalf("user_minutes =\n%+v\nwant, as if received directly,\n%+v", got, want)
+	}
+}
+
+// sameHeartbeats is four heartbeats on alpha, 30 s apart from base.
+func sameHeartbeats() []wire.Heartbeat {
+	var hbs []wire.Heartbeat
+	for i := range 4 {
+		hbs = append(hbs, beat(base.Add(time.Duration(i)*30*time.Second), "alpha"))
+	}
+	return hbs
 }

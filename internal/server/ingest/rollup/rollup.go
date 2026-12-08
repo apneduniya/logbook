@@ -71,9 +71,10 @@ func (r Range) Contains(t time.Time) bool {
 }
 
 // Windows returns the sorted, merged, minute-aligned windows whose rollup rows
-// can change when heartbeats at the given times are added. Windows whose read
-// ranges would overlap are merged, so the read ranges of the result are
-// disjoint. It returns nil for no times.
+// can change when heartbeats at the given times are added, or turn from
+// imported into received. Windows whose read ranges would overlap are
+// merged, so the read ranges of the result are disjoint. It returns nil for
+// no times.
 func Windows(times []time.Time) []Range {
 	if len(times) == 0 {
 		return nil

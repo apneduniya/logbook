@@ -58,7 +58,27 @@ The release that ships agent v0.3.0 changes the server, the web app and the agen
 
 ## Rolling back
 
-Until agent v0.3.0 is out, the server can go back to the previous release: stop it, migrate the database down to 10 with this release's migration files (`goose -dir migrations postgres "$DATABASE_URL" down-to 10`), then start the previous server. That drops what this release added: Slack IDs, agent minutes' AI tool, app verification, Fraud Squad access, bans, integrity reports and grants. 00011's Down merges rollup rows that differ only by operating system, so the previous server's ingest works again. Once v0.3.0 agents exist, the previous server refuses their v2 minutes and evidence days, so fix forward instead.
+Until agent v0.3.0 is out, the server can go back to the previous release. Once v0.3.0 agents exist, the previous server refuses their v2 minutes and evidence days, so fix forward instead.
+
+1. **Stop the server.** Stay on this release's checkout until step 2 is done: migrating down needs its migration files.
+
+   ```sh
+   docker compose -f deploy/compose.prod.yml stop server
+   ```
+
+2. **Migrate the database down to 10.** The server only migrates up, so this runs goose, at the version in `go.mod`, in the Go image `deploy/Dockerfile` builds with. The container shares the Postgres container's network, and Postgres trusts connections from inside its own container, so the command needs no password and can only reach this compose file's database. Building goose takes a minute or two; the build tags leave out its other database drivers.
+
+   ```sh
+   docker run --rm --network "container:$(docker compose -f deploy/compose.prod.yml ps -q postgres)" \
+     -v "$PWD/migrations:/migrations:ro" golang:1.27.4-alpine \
+     go run -tags 'no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb' \
+     github.com/pressly/goose/v3/cmd/goose@v3.30.1 -dir /migrations \
+     postgres 'postgres://logbook@127.0.0.1:5432/logbook?sslmode=disable' down-to 10
+   ```
+
+   It ends by printing `current version: 10`. That drops what this release added: Slack IDs, agent minutes' AI tool, app verification, Fraud Squad access, bans, integrity reports and grants. 00011's Down merges rollup rows that differ only by operating system, so the previous server's ingest works again.
+
+3. **Start the previous server.** Check out the commit it was built from, then run `docker compose -f deploy/compose.prod.yml up -d --build server`.
 
 ## Development databases
 

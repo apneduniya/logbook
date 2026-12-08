@@ -36,7 +36,9 @@
 // which is how WakaTime and Hackatime display them. Raw heartbeats keep the
 // empty string, and no projects row is created for it. A heartbeat's
 // operating system is part of the key the same way: rows are split by it,
-// and heartbeats without one are rolled up under "Unknown".
+// and heartbeats without one are rolled up under "Unknown". Keys compare
+// names exactly, so callers pass one name per operating system (ingest
+// lowercases them).
 //
 // # Imported minutes
 //
@@ -57,9 +59,11 @@
 // batch can change minutes that were already rolled up. A new heartbeat at t
 // changes only its own credit, which lies in [t-Timeout, t), and its
 // successor's credit, which lies in [t, t+Timeout); the spans that decide
-// which minutes are imported change in the same places. Windows therefore
-// recomputes the whole minutes covering [t-Timeout, t+Timeout] for every new
-// heartbeat, merging windows that are close together. Recomputing a window
+// which minutes are imported change in the same places. A stored heartbeat
+// at t that turns from imported into received changes only which minutes in
+// [t-Timeout, t) are imported. Windows therefore recomputes the whole
+// minutes covering [t-Timeout, t+Timeout] for every such heartbeat, merging
+// windows that are close together. Recomputing a window
 // needs the heartbeats in ReadRange(window), which adds Timeout on each side,
 // plus the latest heartbeat before that range so every gap is known. Recomputing every
 // affected window from the stored heartbeats gives the same rows whatever
