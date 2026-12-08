@@ -36,6 +36,8 @@ The parsers decode only the fields they need into typed structs. Prompt text is 
 
 `Cwd` is kept on the device only (the daemon uses it to map events to projects and repos). Text fields are stripped of control characters and cut to the wire limits; a `cwd` longer than 1024 bytes is dropped, not cut.
 
+The events themselves never leave the device unless the user submits hours ([submit.md](submit.md)). One thing derived from them does: each `agent` minute the agent uploads names the harness that worked in it (`claude-code`, `codex`, …), as the minute's `ai_harness`. The server shows it only to the user, as their agent time per AI tool. See [crediting.md](crediting.md#what-leaves-the-device); the owner accepted this on 2026-12-08 (ADR 0006).
+
 ### Prompt hashes
 
 Every harness that sees prompt text (Claude Code, Codex, Gemini CLI, Cursor, Copilot, OpenCode) records a keyed hash on `prompt_submit`, so the struggle engine's `loop` rule can spot the same prompt sent again without the prompt being kept ([ADR 0015](../adr/0015-prompt-hashes-and-claude-code-telemetry.md)):
