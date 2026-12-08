@@ -91,4 +91,4 @@ Roll the web back with the server. The previous web works with the previous serv
 
 ## Development databases
 
-Migrations 00011, 00014 and 00016 changed before this release. A development database that ran an earlier copy of them needs a reset: `docker compose -f deploy/compose.dev.yml down -v`, then `make db-up`.
+Migrations 00011, 00014, 00015, 00016 and 00017 changed before this release. A database upgraded from main (migration 10) is fine, but a development database that ran an earlier copy of any of them needs a reset: `docker compose -f deploy/compose.dev.yml down -v`, then `make db-up`. Otherwise the server starts and then fails on columns that the earlier copy didn't add (for example `oauth_apps.rejected_at` from 00015).
