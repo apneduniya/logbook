@@ -308,6 +308,12 @@ WHERE t.access_hash = sqlc.arg(access_hash) AND t.revoked_at IS NULL
   AND t.expires_at > sqlc.arg(now)::timestamptz
   AND (t.user_id IS NULL OR u.banned_at IS NULL);
 
+-- name: OAuthGrantsRevokeUser :execrows
+-- Every grant the user gave, for a ban: after an unban the user consents
+-- again before an app gets a code without asking.
+UPDATE oauth_grants SET revoked_at = sqlc.arg(revoked_at)::timestamptz
+WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
+
 -- name: OAuthTokensRevokeUser :execrows
 UPDATE oauth_tokens SET revoked_at = sqlc.arg(revoked_at)::timestamptz
 WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;

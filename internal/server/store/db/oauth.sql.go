@@ -1551,6 +1551,26 @@ func (q *Queries) OAuthGrantsRevokeApp(ctx context.Context, arg OAuthGrantsRevok
 	return err
 }
 
+const oAuthGrantsRevokeUser = `-- name: OAuthGrantsRevokeUser :execrows
+UPDATE oauth_grants SET revoked_at = $1::timestamptz
+WHERE user_id = $2 AND revoked_at IS NULL
+`
+
+type OAuthGrantsRevokeUserParams struct {
+	RevokedAt time.Time
+	UserID    uuid.UUID
+}
+
+// Every grant the user gave, for a ban: after an unban the user consents
+// again before an app gets a code without asking.
+func (q *Queries) OAuthGrantsRevokeUser(ctx context.Context, arg OAuthGrantsRevokeUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, oAuthGrantsRevokeUser, arg.RevokedAt, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const oAuthRequestClaim = `-- name: OAuthRequestClaim :one
 UPDATE oauth_requests
 SET user_id = $1

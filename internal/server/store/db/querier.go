@@ -331,6 +331,9 @@ type Querier interface {
 	// The user's active grants to live apps, newest first.
 	OAuthGrantsForUser(ctx context.Context, userID uuid.UUID) ([]OAuthGrantsForUserRow, error)
 	OAuthGrantsRevokeApp(ctx context.Context, arg OAuthGrantsRevokeAppParams) error
+	// Every grant the user gave, for a ban: after an unban the user consents
+	// again before an app gets a code without asking.
+	OAuthGrantsRevokeUser(ctx context.Context, arg OAuthGrantsRevokeUserParams) (int64, error)
 	// Returns an unexpired pending request for user_id, binding it to that user
 	// if nobody has opened it yet. No row: unknown, expired or another user's.
 	OAuthRequestClaim(ctx context.Context, arg OAuthRequestClaimParams) (OauthRequest, error)

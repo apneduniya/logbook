@@ -162,7 +162,7 @@ func TestIntegrityRoutesNeedThePanel(t *testing.T) {
 
 // A maker admin bans an account by username or by linked Slack ID with a
 // reason, and unbans it the same ways. A ban revokes the account's API
-// keys, OAuth tokens and unexchanged codes, which an unban doesn't
+// keys, OAuth grants, tokens and unexchanged codes, which an unban doesn't
 // restore; each is audited.
 func TestBanAndUnban(t *testing.T) {
 	t.Parallel()
@@ -195,6 +195,9 @@ func TestBanAndUnban(t *testing.T) {
 	if n := p.count(`SELECT count(*) FROM oauth_tokens WHERE user_id = $1 AND revoked_at IS NULL`, p.alice); n != 0 {
 		t.Fatalf("%d live OAuth tokens after the ban", n)
 	}
+	if n := p.count(`SELECT count(*) FROM oauth_grants WHERE user_id = $1 AND revoked_at IS NULL`, p.alice); n != 0 {
+		t.Fatalf("%d live OAuth grants after the ban", n)
+	}
 	if rec := p.probe("/probe/profile", tok.AccessToken); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("a banned account's token = %d", rec.Code)
 	}
@@ -207,6 +210,9 @@ func TestBanAndUnban(t *testing.T) {
 	}
 	if n := p.count(`SELECT count(*) FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL`, p.alice); n != 0 {
 		t.Fatalf("the unban restored %d API keys", n)
+	}
+	if n := p.count(`SELECT count(*) FROM oauth_grants WHERE user_id = $1 AND revoked_at IS NULL`, p.alice); n != 0 {
+		t.Fatalf("the unban restored %d OAuth grants", n)
 	}
 	unban(`{"username": "alice"}`, http.StatusConflict)
 

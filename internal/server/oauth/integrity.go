@@ -137,7 +137,9 @@ func (t BanTarget) account(ctx context.Context, q *db.Queries) (uuid.UUID, error
 // (ErrCannotBanAdmin).
 //
 // The account's row is locked first (UserLockForBan), before any of its
-// keys, codes, tokens or reports, as creating a key locks it first too.
+// keys, grants, codes, tokens or reports, as creating a key locks it
+// first too. Then its API keys, OAuth grants, unused codes and tokens are
+// revoked, grants before codes before tokens as RevokeGrant takes them.
 func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget, reason string, protected func(slackID string) bool) (BannedAccount, error) {
 	who, err := who.clean(true)
 	if err != nil {
@@ -174,11 +176,15 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget
 		if _, err := q.APIKeysRevokeUser(ctx, db.APIKeysRevokeUserParams{UserID: target.ID, RevokedAt: now}); err != nil {
 			return fmt.Errorf("revoking account API keys: %w", err)
 		}
-		if _, err := q.OAuthTokensRevokeUser(ctx, db.OAuthTokensRevokeUserParams{UserID: pgUUID(target.ID), RevokedAt: now}); err != nil {
-			return fmt.Errorf("revoking account OAuth tokens: %w", err)
+		// Grants, then codes, then tokens: the order RevokeGrant takes them in.
+		if _, err := q.OAuthGrantsRevokeUser(ctx, db.OAuthGrantsRevokeUserParams{UserID: target.ID, RevokedAt: now}); err != nil {
+			return fmt.Errorf("revoking account OAuth grants: %w", err)
 		}
 		if _, err := q.OAuthCodesBurnForUser(ctx, db.OAuthCodesBurnForUserParams{UserID: target.ID, UsedAt: now}); err != nil {
 			return fmt.Errorf("burning account OAuth codes: %w", err)
+		}
+		if _, err := q.OAuthTokensRevokeUser(ctx, db.OAuthTokensRevokeUserParams{UserID: pgUUID(target.ID), RevokedAt: now}); err != nil {
+			return fmt.Errorf("revoking account OAuth tokens: %w", err)
 		}
 		closed, err := q.IntegrityReportsCloseForBan(ctx, db.IntegrityReportsCloseForBanParams{
 			UserID: target.ID, ReviewedBy: pgUUID(reviewer), ReviewedAt: now, ReviewerNote: reason,
@@ -203,8 +209,8 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget
 }
 
 // UnbanUser removes the restriction of the account who names, by username
-// or Slack ID. API keys, OAuth tokens and codes revoked when the ban was
-// applied stay revoked.
+// or Slack ID. API keys, OAuth grants, codes and tokens revoked when the
+// ban was applied stay revoked.
 func (s *Service) UnbanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget) error {
 	who, err := who.clean(false)
 	if err != nil {
