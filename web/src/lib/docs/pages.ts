@@ -1,7 +1,8 @@
 /**
  * The in-app docs pages under /docs/[section] (DocsSectionArticle.svelte).
  * They are short on purpose: each links to the full docs site, or to the
- * repository's docs, where those say more and still match what ships.
+ * repository's docs, where those say more. The docs site pages they may
+ * link are listed in pages.spec.ts.
  */
 
 /** Section links all leave the app. */

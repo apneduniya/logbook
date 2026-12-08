@@ -3,11 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DOC_PAGES, DOCS_SITE, type DocSection } from './pages.ts';
 
-// Docs site pages checked against what ships. Pages left out still describe
-// what this release changed (the review page's TRUST panel and submitter,
-// the inbox's submitter column, admin-key-only Fraud Squad access, bans
-// staying in Hackatime, rules v1 as the current rules) until the site is
-// updated.
+// Docs site pages the in-app docs may link. The site (the docs/site branch)
+// still describes the previous release, these pages included, until it is
+// updated: docs/deploy.md (step 7) lists what changed on each. Pages left
+// out describe more of it (the review page's TRUST panel and submitter, the
+// inbox's submitter column, admin-key-only Fraud Squad access, bans staying
+// in Hackatime, rules v1 as the current rules).
 const CHECKED_SITE_PAGES = [
 	'/users/install/',
 	'/users/coming-from-hackatime/',
