@@ -250,7 +250,7 @@ The lists carry no history. Session cookies, API keys and user-granted tokens ne
 
 ## The submitter check
 
-Reviews are anonymous, so a program can't read who made a submission. It can ask whether a submission is a given account's, and hear only yes or no (ADR 0023). That is how it ties a review link an applicant pasted into its form to that applicant: see [the YSWS guide](../integrations/ysws.md#bind-a-review-link-to-its-applicant).
+Reviews are anonymous, so a program can't read who made a submission. It can ask whether a submission is a given account's, and hear only yes, no, or, for a Slack ID the submitter hasn't linked, can't tell (ADR 0023). That is how it ties a review link an applicant pasted into its form to that applicant: see [the YSWS guide](../integrations/ysws.md#bind-a-review-link-to-its-applicant).
 
 | Call | Auth | Asks about |
 |---|---|---|
@@ -264,12 +264,12 @@ or
 ```json
 {"slack_id": "U0123ABCD45"}
 ```
-- Exactly one of `username` (a Logbook username, compared without case) or `slack_id` (a Slack member ID the account linked through Hack Club Auth, compared in upper case). An account that linked no Slack ID matches no Slack ID.
-- `200 {"match": true}` or `200 {"match": false}`; nothing else about the account.
+- Exactly one of `username` (a Logbook username, compared without case) or `slack_id` (a Slack member ID the account linked through Hack Club Auth, compared in upper case).
+- `200 {"match": true}` or `200 {"match": false}`; nothing else about the account. Asked by `slack_id` about a submission whose account hasn't linked a Slack ID, the answer is `200 {"match": null}`: Logbook can't tell. That is no evidence against the applicant: an account links its Slack ID only when its holder signs in through Hack Club Auth, so most older accounts and agent-only accounts have none. Ask again by Logbook username (from the applicant's OAuth connection) before refusing a link. Treat only `true` as a match.
 - `400` for a body without exactly one well-formed field. The review-link route: `401` signed out, `403` for anyone but the program's members (the submitter included) or a submission with no program, `404` for an unknown token, `410` once withdrawn. The client route: `401` without a token, `403 insufficient_scope` for a user's token, `404` unless the submission is addressed to the token's app.
 - **Rate limit:** a burst of 120, refilled at 120 per hour, per member and per program app. Every token of an app shares the app's budget, since an app can get new tokens at will. Over it: `429` with `Retry-After`.
 - **CORS:** the review-link route keeps the web origin's CORS, as the review link does; the program's route answers none, as its other client-credentials routes don't.
-- **Audit:** every answered check writes `submission.submitter_check` about the submission, by the member (or with no actor for the app's token), with `program_id`, `via` (`member` or `program token`), what was asked (`username` or `slack_id`) and `match`. A program probing many accounts shows there.
+- **Audit:** every answered check writes `submission.submitter_check` about the submission, by the member (or with no actor for the app's token), with `program_id`, `via` (`member` or `program token`), what was asked (`username` or `slack_id`) and `match` (`null` for can't tell). A program probing many accounts shows there.
 
 ## The re-check job (River, queue `submissions`)
 

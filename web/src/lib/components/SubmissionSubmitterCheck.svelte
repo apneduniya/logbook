@@ -1,7 +1,8 @@
 <!--
   The submitter check (ADR 0023, docs/web.md "Review page"): a program
   member asks whether this submission is the applicant's, by Logbook
-  username or Slack member ID, and sees only yes or no. Reviews stay
+  username or Slack member ID, and sees only yes or no, or can't tell for
+  a Slack ID the submitter hasn't linked. Reviews stay
   anonymous; the server records every check and limits how many anyone
   makes. A failure, a 401 included, shows here and never signs the member
   out, so the review link stays open. Used on the review page's rail and
@@ -30,7 +31,7 @@
 	let kind = $state<AccountKind>('username');
 	let text = $state('');
 	let busy = $state(false);
-	let answer = $state<{ text: string; match: boolean } | null>(null);
+	let answer = $state<{ text: string; match: boolean | null } | null>(null);
 	let error = $state<string | null>(null);
 	let input = $state<HTMLInputElement | null>(null);
 
@@ -67,7 +68,8 @@
 <form class="check" onsubmit={submit} novalidate aria-describedby="{id}-why">
 	<p id="{id}-why" class="hint">
 		Reviews don’t show who submitted. To tie this link to an applicant, check their Logbook username
-		or Slack ID: you only learn yes or no, and each check is recorded.
+		or Slack ID: you only learn yes or no (or, for a Slack ID they haven’t linked to Logbook, can’t
+		tell), and each check is recorded.
 	</p>
 	<Segmented
 		options={KINDS}
@@ -102,7 +104,7 @@
 		{#if error}
 			<p class="hint bad" role="alert">{error}</p>
 		{:else if answer}
-			<p class="answer" class:yes={answer.match}>{answer.text}</p>
+			<p class="answer" class:yes={answer.match === true}>{answer.text}</p>
 		{/if}
 	</div>
 </form>

@@ -351,8 +351,15 @@ export function accountQuery(
 	return { query: { slack_id: id }, error: null };
 }
 
-/** A submitter check's answer in words: it says only yes or no. */
-export function submitterAnswer(query: SubmitterQuery, match: boolean): string {
+/**
+ * A submitter check's answer in words: yes, no, or, for a Slack ID the
+ * submitter's account hasn't linked (match null), can't tell, which is no
+ * evidence against the applicant.
+ */
+export function submitterAnswer(query: SubmitterQuery, match: boolean | null): string {
+	if (match === null) {
+		return 'Can’t tell. The account that made this submission hasn’t linked a Slack ID yet, so check its Logbook username instead.';
+	}
 	const who = 'username' in query ? query.username : `The account with Slack ID ${query.slack_id}`;
 	return match ? `Yes. ${who} made this submission.` : `No. ${who} didn’t make this submission.`;
 }

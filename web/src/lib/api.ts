@@ -304,8 +304,9 @@ export class Api {
 	 * when it is the account query names. A 401 doesn't end the app's
 	 * session, so the review link stays open.
 	 */
-	async checkSubmitter(token: string, query: SubmitterQuery): Promise<boolean> {
-		const r = await this.#call<{ match: boolean }>(
+	/** Whether the account query names made the submission; null when Logbook can't tell. */
+	async checkSubmitter(token: string, query: SubmitterQuery): Promise<boolean | null> {
+		const r = await this.#call<{ match: boolean | null }>(
 			'POST',
 			`/api/v1/review/${encodeURIComponent(token)}/submitter-check`,
 			query,

@@ -462,7 +462,7 @@ func (h *Handler) checkSubmitterByToken(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return mapError(err)
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"match": match})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]*bool{"match": match})
 	return nil
 }
 
@@ -483,7 +483,7 @@ func (h *Handler) checkSubmitterOfProgram(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return mapError(err)
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"match": match})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]*bool{"match": match})
 	return nil
 }
 
