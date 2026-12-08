@@ -97,12 +97,12 @@ func newServer(t *testing.T) *server {
 		Ledger:     ledger.NewService(st),
 		Hackatime:  hackatime.NewService(st, box, htClient, nil, hackatime.ServiceOptions{}),
 		ProgramAPI: programapi.NewService(st, statsSvc, clock),
+		// Grants for submissions the web app starts through the agent.
+		SubmitGrants: submitgrant.NewService(st, clock),
 		// Submissions are only read here; nothing is queued.
 		Submissions: submissions.NewService(st, box, submissions.Options{ReviewBaseURL: webOrigin, Members: oauthSvc, Now: clock}),
 		Admin:       admin.NewService(st, checker, clock),
 		AdminKeys:   adminKeys,
-
-		SubmitGrants: submitgrant.NewService(st, clock),
 	}, router.Options{WebOrigin: webOrigin})
 	return &server{t: t, st: st, h: h, box: box, adminKeys: adminKeys, oauthSvc: oauthSvc}
 }
