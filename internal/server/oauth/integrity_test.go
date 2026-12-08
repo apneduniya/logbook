@@ -302,6 +302,38 @@ func TestBanFromReport(t *testing.T) {
 	p.expect(http.MethodPost, "/api/v1/review/users/unban", p.panelist, `{"username": "carol"}`, http.StatusOK)
 }
 
+// A ban takes the account's lock before it touches the account's reports,
+// so the report that names it is read unlocked. If that report is
+// dismissed while the ban runs, the ban is refused as for any report that
+// isn't open, and changes nothing.
+func TestBanFromAReportDismissedMeanwhile(t *testing.T) {
+	t.Parallel()
+	p := newPanel(t)
+	ctx := t.Context()
+	report, other := p.report(p.carol, "minute_mismatch"), p.report(p.carol, "signed_evidence_mismatch")
+
+	g := p.gateAt(ctx, "BEFORE UPDATE ON users")
+	defer g.release()
+	banned := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		banned <- p.call(http.MethodPost, "/api/v1/review/users/ban", p.panelist,
+			`{"report_id": "`+report.String()+`", "reason": "Replayed minutes differ"}`)
+	}()
+	g.waiting(1) // the ban read the report, locked carol, and waits to mark her banned
+	p.expect(http.MethodPost, "/api/v1/review/integrity-reports/"+report.String()+"/dismiss", p.admin,
+		`{"note": "Clock skew on an old laptop"}`, http.StatusOK)
+	g.release()
+	if rec := <-banned; rec.Code != http.StatusNotFound {
+		t.Fatalf("the ban = %d %s, want 404", rec.Code, rec.Body)
+	}
+	if p.banned(p.carol) || p.reportStatus(report) != "dismissed" || p.reportStatus(other) != "open" {
+		t.Fatal("the refused ban changed something")
+	}
+	if a := seedtest.Audit(t, p.st, p.panelist); len(a) != 0 {
+		t.Fatalf("the refused ban was audited: %+v", a)
+	}
+}
+
 // Dismissing closes one report with a note, audited; it bans no one.
 func TestDismissReport(t *testing.T) {
 	t.Parallel()

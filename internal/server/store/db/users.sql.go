@@ -140,11 +140,11 @@ func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) 
 }
 
 const integrityReportOpenUser = `-- name: IntegrityReportOpenUser :one
-SELECT user_id FROM integrity_reports WHERE id = $1 AND status = 'open' FOR UPDATE
+SELECT user_id FROM integrity_reports WHERE id = $1 AND status = 'open'
 `
 
-// The account an open integrity report is about, the report locked until
-// the transaction ends so a dismissal can't close it meanwhile.
+// The account an open integrity report is about. Not locked: the ban checks
+// that the report was still open when it closed it (IntegrityReportsCloseForBan).
 func (q *Queries) IntegrityReportOpenUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, integrityReportOpenUser, id)
 	var user_id uuid.UUID
@@ -152,11 +152,12 @@ func (q *Queries) IntegrityReportOpenUser(ctx context.Context, id uuid.UUID) (uu
 	return user_id, err
 }
 
-const integrityReportsCloseForBan = `-- name: IntegrityReportsCloseForBan :execrows
+const integrityReportsCloseForBan = `-- name: IntegrityReportsCloseForBan :many
 UPDATE integrity_reports
 SET status = 'ban_applied', reviewer_note = $1,
     reviewed_by = $2, reviewed_at = $3::timestamptz
 WHERE user_id = $4 AND status = 'open'
+RETURNING id
 `
 
 type IntegrityReportsCloseForBanParams struct {
@@ -167,18 +168,31 @@ type IntegrityReportsCloseForBanParams struct {
 }
 
 // Closes every open report about a banned account, with the ban's reason
-// as the note: the inbox holds only reports a maker admin can act on.
-func (q *Queries) IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) (int64, error) {
-	result, err := q.db.Exec(ctx, integrityReportsCloseForBan,
+// as the note, and returns their ids: the inbox holds only reports a maker
+// admin can act on.
+func (q *Queries) IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, integrityReportsCloseForBan,
 		arg.ReviewerNote,
 		arg.ReviewedBy,
 		arg.ReviewedAt,
 		arg.UserID,
 	)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const userBanClear = `-- name: UserBanClear :one
@@ -256,8 +270,9 @@ SELECT id FROM users WHERE username = $1
 `
 
 // Logbook bans (ADR 0024). A maker admin names the account by username, by
-// linked Slack ID or by an open integrity report; the account is then
-// locked by id (UserLockForBan) for the ban or unban.
+// linked Slack ID or by an open integrity report. The name is read without
+// a lock; the account is then locked by id (UserLockForBan) before anything
+// else is, its reports included.
 func (q *Queries) UserIDByUsername(ctx context.Context, username string) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, userIDByUsername, username)
 	var id uuid.UUID
@@ -279,9 +294,10 @@ type UserLockForBanRow struct {
 	BanReason string
 }
 
-// An account's ban state, locked until the transaction ends. A ban, an
-// unban, a decision on the account's submission (SubmissionSubmitterBanned)
-// and an API key's creation all take this row's lock.
+// An account's ban state, locked until the transaction ends. A ban and an
+// unban take it first, before the account's keys, grants, codes, tokens or
+// reports; a decision on the account's submission (SubmissionSubmitterBanned)
+// and an API key's creation take it too.
 func (q *Queries) UserLockForBan(ctx context.Context, id uuid.UUID) (UserLockForBanRow, error) {
 	row := q.db.QueryRow(ctx, userLockForBan, id)
 	var i UserLockForBanRow

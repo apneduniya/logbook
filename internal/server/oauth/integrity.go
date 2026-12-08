@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -102,8 +103,8 @@ func (t BanTarget) clean(reports bool) (BanTarget, error) {
 }
 
 // account is the id of the account t names: ErrUserNotFound for an unknown
-// username or Slack ID, ErrNotFound for a report that isn't open. A report
-// stays locked until the transaction ends.
+// username or Slack ID, ErrNotFound for a report that isn't open. Nothing
+// is locked here: the caller locks the account next, before anything else.
 func (t BanTarget) account(ctx context.Context, q *db.Queries) (uuid.UUID, error) {
 	var id uuid.UUID
 	var err error
@@ -129,10 +130,14 @@ func (t BanTarget) account(ctx context.Context, q *db.Queries) (uuid.UUID, error
 
 // BanUser restricts the account who names (ADR 0024). A report is evidence
 // for a human review, never a ban trigger by itself; banning closes every
-// open report about the account, with the reason as their note. Accounts
-// with the admin role, and those whose Slack ID protected reports (the
-// configured maker admins; nil protects none), can't be banned here
+// open report about the account, with the reason as their note, and a ban
+// named by a report needs that report still open then (ErrNotFound).
+// Accounts with the admin role, and those whose Slack ID protected reports
+// (the configured maker admins; nil protects none), can't be banned here
 // (ErrCannotBanAdmin).
+//
+// The account's row is locked first (UserLockForBan), before any of its
+// keys, codes, tokens or reports, as creating a key locks it first too.
 func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget, reason string, protected func(slackID string) bool) (BannedAccount, error) {
 	who, err := who.clean(true)
 	if err != nil {
@@ -181,9 +186,12 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget
 		if err != nil {
 			return fmt.Errorf("closing integrity reports: %w", err)
 		}
+		if who.ReportID != uuid.Nil && !slices.Contains(closed, who.ReportID) {
+			return ErrNotFound // dismissed since it was read: the transaction rolls back
+		}
 		if err := auditAccount(ctx, q, reviewer, target.ID, "user.ban", map[string]any{
 			"username": target.Username, "slack_id": target.SlackID, "reason": reason,
-			"report_id": optionalUUID(who.ReportID), "reports_closed": closed,
+			"report_id": optionalUUID(who.ReportID), "reports_closed": len(closed),
 		}); err != nil {
 			return err
 		}
@@ -195,8 +203,8 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget
 }
 
 // UnbanUser removes the restriction of the account who names, by username
-// or Slack ID. API keys, OAuth grants, tokens and codes revoked when the
-// ban was applied stay revoked.
+// or Slack ID. API keys, OAuth tokens and codes revoked when the ban was
+// applied stay revoked.
 func (s *Service) UnbanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget) error {
 	who, err := who.clean(false)
 	if err != nil {

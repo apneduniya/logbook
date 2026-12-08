@@ -230,12 +230,13 @@ type Querier interface {
 	// identity updates the profile instead of failing.
 	InsertSignInUser(ctx context.Context, arg InsertSignInUserParams) (User, error)
 	IntegrityReportDismiss(ctx context.Context, arg IntegrityReportDismissParams) (IntegrityReportDismissRow, error)
-	// The account an open integrity report is about, the report locked until
-	// the transaction ends so a dismissal can't close it meanwhile.
+	// The account an open integrity report is about. Not locked: the ban checks
+	// that the report was still open when it closed it (IntegrityReportsCloseForBan).
 	IntegrityReportOpenUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Closes every open report about a banned account, with the ban's reason
-	// as the note: the inbox holds only reports a maker admin can act on.
-	IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) (int64, error)
+	// as the note, and returns their ids: the inbox holds only reports a maker
+	// admin can act on.
+	IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) ([]uuid.UUID, error)
 	IntegrityReportsForReview(ctx context.Context) ([]IntegrityReportsForReviewRow, error)
 	LastHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
 	ListActiveAPIKeys(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
@@ -636,12 +637,14 @@ type Querier interface {
 	// slack_id is compared in upper case; an account without one has ''.
 	UserIDBySlackID(ctx context.Context, slackID string) (uuid.UUID, error)
 	// Logbook bans (ADR 0024). A maker admin names the account by username, by
-	// linked Slack ID or by an open integrity report; the account is then
-	// locked by id (UserLockForBan) for the ban or unban.
+	// linked Slack ID or by an open integrity report. The name is read without
+	// a lock; the account is then locked by id (UserLockForBan) before anything
+	// else is, its reports included.
 	UserIDByUsername(ctx context.Context, username string) (uuid.UUID, error)
-	// An account's ban state, locked until the transaction ends. A ban, an
-	// unban, a decision on the account's submission (SubmissionSubmitterBanned)
-	// and an API key's creation all take this row's lock.
+	// An account's ban state, locked until the transaction ends. A ban and an
+	// unban take it first, before the account's keys, grants, codes, tokens or
+	// reports; a decision on the account's submission (SubmissionSubmitterBanned)
+	// and an API key's creation take it too.
 	UserLockForBan(ctx context.Context, id uuid.UUID) (UserLockForBanRow, error)
 	UserSlackID(ctx context.Context, id uuid.UUID) (string, error)
 	UsernameExists(ctx context.Context, username string) (bool, error)
