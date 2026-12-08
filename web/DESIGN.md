@@ -67,6 +67,7 @@ It is never a verdict: decisions stay ink stamps (`DecisionStamp`). It never nam
 ## Layout
 
 - **Signed in:** a 280 px sidebar (`Header.svelte`) beside the page, whose column is at most 1,440 px wide. From 721 to 900 px the sidebar is a 74 px rail of icons. Under 721 px it becomes a top bar: the photo and name with Logout on the right, the sections in a scrolling row under them.
+- **Home** is the Svelte components in `src/lib/home/`, styled by the `rd-*` classes in `dashboard.css`.
 - **Panels** (`Panel`, and `DashPanel` on Home) have a 1 px `--color-rule` border, a 14 px radius (17 px on Home), the surface colour and no shadow. Heads are 48 px tall (54 px on Home); bodies are padded about 20 px.
 - **Grids:** the review and app pages put panels on an 8/4 grid (`calc((100% - 12px) * 8 / 12)`) with 12 px gaps; Home uses 2 and 3 equal columns that stack under 850 px; Projects is a grid of cards (3, then 2, then 1 column).
 - **Edges:** every element starts on its panel's left edge. Nothing bleeds past a column, including hover tints, which stay inside the element.
@@ -115,7 +116,7 @@ It is never a verdict: decisions stay ink stamps (`DecisionStamp`). It never nam
 ## Review page
 
 - An audited timesheet read like an invoice: the SUBMISSION meta block, three figures with counted the biggest, a one-sentence evidence line with its tag, then itemised panels.
-- On desktop it uses the 8/4 grid, with a rail of JUSTIFICATION and DECISION. On phones it is one column, and for program members the decision moves up under the figures.
+- On desktop it uses the 8/4 grid, with a rail of JUSTIFICATION, DECISION and, for program members, SUBMITTER (the submitter check). On phones it is one column, and for program members the decision moves up under the figures.
 - It never shows who submitted (ADR 0023).
 - Times are UTC and say so. Hours are programs' one-decimal hours (`12.4 h`). Line amounts and day totals use the usual `4h 00m`.
 - The decided stamp is inverted ink with a second hairline rule 3 px outside it, like a rubber stamp, so it never reads as a solid ink button. The small stamp in list rows has no rule.
@@ -157,7 +158,7 @@ Never call raw time "coding time" or "hours worked". Sentences are plain and sho
 
 - The hero holds one promise, one sentence and the primary action, "Start tracking" (Hack Club sign-in), with "See what Logbook does" beside it. The picture is an example dashboard of a made-up account, labelled as an example.
 - The sections under it answer the questions people ask, in order: why (Philosophy), what it does (Features), whether their editor works (Integrations, with the editor icons), how to start (Setup) and the FAQ.
-- Privacy copy names exactly what reaches the server (project, language and file names, counted minutes, the daily hash). "Only timings leave your laptop" was wrong and was removed.
+- Privacy copy names what reaches the server (activity metadata such as project, language and file names, and counted minutes) and what never does (code, prompts, keystrokes). "Only timings leave your laptop" was wrong and was removed.
 
 ## Don'ts (already tried and rejected)
 
