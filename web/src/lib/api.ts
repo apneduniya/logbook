@@ -76,14 +76,18 @@ export class Api {
 	readonly origin: string;
 	#csrf = '';
 	#onUnauthorized: () => void;
+	#onForbidden: () => void;
 
 	/**
 	 * @param origin the API origin (LOGBOOK_API_URL)
 	 * @param onUnauthorized called when a signed-in call gets 401 (the session ended)
+	 * @param onForbidden called when a signed-in call gets 403, which is also
+	 *   how every call of an account banned since the page loaded is refused
 	 */
-	constructor(origin: string, onUnauthorized: () => void) {
+	constructor(origin: string, onUnauthorized: () => void, onForbidden: () => void = () => {}) {
 		this.origin = origin;
 		this.#onUnauthorized = onUnauthorized;
+		this.#onForbidden = onForbidden;
 	}
 
 	/** The URL of an API path, for full-page navigations (sign-in, Hackatime link). */
@@ -138,10 +142,11 @@ export class Api {
 			Number.isFinite(retry) && retry > 0 ? retry : null
 		);
 		// A 401 means the session ended, except on the check that asks whether
-		// there is one (GET /api/v1/session answers 401 when signed out).
-		if (res.status === 401 && !keepSession && !(method === 'GET' && path === '/api/v1/session')) {
-			this.#onUnauthorized();
-		}
+		// there is one (GET /api/v1/session answers 401 when signed out). A 403
+		// may mean the account was banned meanwhile; the session check says.
+		const sessionCheck = method === 'GET' && path === '/api/v1/session';
+		if (res.status === 401 && !keepSession && !sessionCheck) this.#onUnauthorized();
+		if (res.status === 403 && !keepSession && !sessionCheck) this.#onForbidden();
 		throw err;
 	}
 
