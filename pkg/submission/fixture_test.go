@@ -56,10 +56,13 @@ type fxBlock struct {
 // computed on 2026-11-20 and what the server froze for project app.
 //
 // The person works in app from 23:20 (the day before) to 00:50, with a
-// heartbeat each minute and activity every 15 s. 00:05 to 00:07 also have
-// a heartbeat in lib (another project, so those minutes split 30/30). At
-// 00:24 they prompt Claude Code and walk away from 00:25 to 00:38 while
-// it works (agent minutes), and commit at 00:20. An activity sample of
+// heartbeat each minute (a write every third) and activity every 15 s.
+// 00:05 to 00:07 also have a heartbeat in lib (another project, so those
+// minutes split 30/30). At 00:24 they prompt Claude Code and walk away from
+// 00:25 to 00:38 while it works (agent minutes), and commit at 00:20. No
+// activity is recorded while they're away or after 00:50, as if the sensor
+// stalled, so rules v2 takes 00:25, 00:26 and 00:50 as present from the
+// writes at 00:24 and 00:48 (low_signal). An activity sample of
 // 00:10 is logged late, at 00:45, so it is in the second block. Block A
 // (day 2026-11-19) holds every row logged before 00:30; block B (day
 // 2026-11-20) opens with a repo snapshot and holds the rest.

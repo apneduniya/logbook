@@ -1,0 +1,46 @@
+{
+  "description": "The person types in one file without saving for an hour, so the editor plugin sends a heartbeat only every 120 to 125 s, with the cursor moved. The activity sensor records nothing from 10:10 to 10:20 (when no idle source answers, the agent tries again only every 5 minutes). Under v2 each minute with no sample takes presence from a moving heartbeat in it or the 2 minutes before it and is flagged low_signal: every minute is credited (30 min), 10:10 to 10:19 flagged low_signal. Without that rule v2 would leave the stall's first and last 2 minutes idle (26 min). v1 credits 30 min: 10:12 to 10:17, more than 2 minutes from any sample, are low_signal, and its grace covers the rest.",
+  "date": "2026-11-20",
+  "window": {
+    "From": "10:00:00",
+    "To": "10:30:00"
+  },
+  "seed": 1,
+  "repos": [
+    {
+      "path": "/home/sam/app",
+      "project": "app"
+    }
+  ],
+  "inputs": [
+    {
+      "from": "09:30:00",
+      "to": "10:31:00",
+      "gap_min": 0.2,
+      "gap_max": 3
+    }
+  ],
+  "samples": [
+    {
+      "from": "09:30:00",
+      "to": "10:10:00",
+      "focus": "editor"
+    },
+    {
+      "from": "10:20:00",
+      "to": "10:32:00",
+      "focus": "editor"
+    }
+  ],
+  "heartbeats": [
+    {
+      "from": "09:30:00",
+      "to": "10:31:00",
+      "every_min": 120,
+      "every_max": 125,
+      "project": "app",
+      "entity": "/home/sam/app/main.go",
+      "cursor": true
+    }
+  ]
+}

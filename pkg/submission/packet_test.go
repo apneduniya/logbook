@@ -15,9 +15,12 @@ import (
 	"github.com/apneduniya/logbook/pkg/struggle"
 )
 
-var update = flag.Bool("update", false, "rewrite testdata/*.golden")
+var update = flag.Bool("update", false, "rewrite the packet goldens, and the rows goldens of rules versions that haven't shipped")
 
-// golden compares got with testdata/name, rewriting it under -update.
+// golden compares got with testdata/name, rewriting it under -update. The
+// packet goldens use it: they pin the packet's format for each rules
+// version, and the rules' results are pinned by the rows goldens
+// (TestRowsGolden), which -update never rewrites once a version has shipped.
 func golden(t *testing.T, name string, got []byte) {
 	t.Helper()
 	path := filepath.Join("testdata", name)
@@ -48,9 +51,8 @@ func packetInput(t *testing.T) (PacketInput, *fixture) {
 
 // packetInputV1 is the same submission from agents released with rules v1
 // (v0.2.0), without the input while the agent works. Its 3-minute grace
-// credits minutes with no sample nearby (low_signal) and minutes with
-// neither a heartbeat nor an AI event (made_of.other), which rules v2
-// leaves idle.
+// credits more minutes with no sample nearby (low_signal) and with neither
+// a heartbeat nor an AI event (made_of.other) than rules v2 does.
 func packetInputV1(t *testing.T) (PacketInput, *fixture) {
 	t.Helper()
 	return packetInputFor(t, buildFixture(t, struggle.RulesVersionV1, false))
@@ -110,8 +112,8 @@ func TestBuildPacketGolden(t *testing.T) {
 }
 
 // The same submission from v0.2.0 agents (rules v1) is what the server
-// re-checks for every minute they uploaded. Its packet is the only one that
-// summarises low_signal minutes and counts made_of.other.
+// re-checks for every minute they uploaded. Its packet summarises the
+// low_signal minutes of v1 and counts its made_of.other.
 func TestBuildPacketGoldenV1(t *testing.T) {
 	in, _ := packetInputV1(t)
 	p := checkPacket(t, in, "packet_v1.golden")

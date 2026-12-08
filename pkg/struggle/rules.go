@@ -34,6 +34,11 @@ type ruleSet struct {
 	// grace is how many minutes after a present minute the person still
 	// counts as present (thinking and reading time).
 	grace int
+	// lowSignalRadius: a minute with no activity sample within this many
+	// minutes either side of it (0: in it) is low-signal. Its presence comes
+	// from heartbeats (heartbeatCadence), its "you" rows are flagged
+	// low_signal, and background_editor applies to it.
+	lowSignalRadius int
 	// heartbeatCadence: on a low-signal minute, a human heartbeat with a
 	// write or movement in it or in this many minutes before it makes it
 	// present.
@@ -48,13 +53,16 @@ var (
 	// rulesV1 is what released v0.2.0 agents run. It is kept only to replay
 	// the minutes they computed, and must keep giving exactly their results
 	// (testdata/v1 pins it).
-	rulesV1 = ruleSet{version: RulesVersionV1, presentIdle: 60 * time.Second, grace: 3}
+	rulesV1 = ruleSet{version: RulesVersionV1, presentIdle: 60 * time.Second, grace: 3, lowSignalRadius: 2}
 	// rulesV2 is what Compute runs. There is no grace: a minute needs the
-	// person's input in it. A device without an idle source sees input only
-	// through heartbeats, and WakaTime plugins send at most one per file
-	// every 2 minutes while someone types without saving, so there a moving
-	// heartbeat counts for its own minute and the 2 after it.
-	rulesV2 = ruleSet{version: RulesVersion, presentIdle: 30 * time.Second, heartbeatCadence: 2, browserNeedsSignal: true}
+	// person's input in it. A minute with no activity sample of its own (no
+	// working idle source, or a stalled sensor) is low-signal and sees input
+	// only through heartbeats: v1's grace covered the minutes of a stall
+	// near a sample, and v2 has none. WakaTime plugins send at most one
+	// heartbeat per file every 2 minutes while someone types without saving,
+	// so a moving heartbeat counts for its own minute and the 2 after it.
+	rulesV2 = ruleSet{version: RulesVersion, presentIdle: 30 * time.Second, lowSignalRadius: 0, heartbeatCadence: 2,
+		browserNeedsSignal: true}
 )
 
 // Thresholds shared by every rules version.
@@ -68,9 +76,10 @@ const (
 	turnTimeout = 10 * time.Minute
 	// projectLookback is how far back a minute looks for its project.
 	projectLookback = 5 * time.Minute
-	// lowSignalRadius: a minute with no activity sample within this distance
-	// has no working idle source and falls back to heartbeats.
-	lowSignalRadius = 2 * time.Minute
+	// sampleReach: a minute with no activity sample takes its focus from
+	// the latest sample this long before it, and a prompt is judged
+	// automated only from the samples this close to it.
+	sampleReach = 2 * time.Minute
 	// backgroundEditorMinutes: on a low-signal minute, heartbeats with no write
 	// or cursor movement in this many minutes (the minute included) are cut.
 	backgroundEditorMinutes = 5
@@ -147,5 +156,5 @@ const (
 // lookahead after Window.To the per-minute arrays hold.
 const (
 	marginBefore = 16 // active-session window (15 min) plus one
-	marginAfter  = 3  // low-signal radius (2 min) plus one
+	marginAfter  = 3  // v1's low-signal radius (2 min) plus one
 )

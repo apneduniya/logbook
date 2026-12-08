@@ -26,8 +26,8 @@ Logbook doesn't try to measure "struggle" directly; nobody can. It starts from t
 
 For every minute, per device:
 
-1. **Present:** the person touched the machine in or just before the minute: OS idle time < 30 s at a sample in the minute. There is no grace: a minute in which no sample sees idle under 30 s isn't present, however recent the input before it.
-   - If the device has no working idle source (some Wayland desktops, headless machines), fall back to editor heartbeats with a write or cursor movement, in the minute or the 2 minutes before it: editor plugins send at most one heartbeat per file every 2 minutes while someone types without saving. Mark the minute `low_signal`.
+1. **Present:** the person touched the machine in or just before the minute: OS idle time < 30 s at a sample in the minute. There is no grace: a minute with samples, none of them seeing idle under 30 s, isn't present, however recent the input before it.
+   - If the minute has no activity sample, because the device has no working idle source (some Wayland desktops, headless machines) or the sensor stalled, fall back to editor heartbeats with a write or cursor movement, in the minute or the 2 minutes before it: editor plugins send at most one heartbeat per file every 2 minutes while someone types without saving. Mark the minute `low_signal`.
 2. **Engaged:** present in this minute *and* the focused app is an editor, terminal, AI app, or an unrecognised app during an active session. A browser counts only with one of the person's own signals in that same minute, so opening Logbook after coding doesn't keep adding time. This holds while an agent is busy too: a minute of agent work is the person's only when they are present in that minute.
    - The person's own signals are an editor heartbeat not attributed to AI, a prompt the person sent, and an answer to a permission ask. An active session means one of them within the last 15 minutes. An agent's events alone are never the person's signal, so a running agent doesn't make browsing or an unrecognised app count.
    - Input with no project and no active session (nothing to say any project is being worked on) isn't engaged.
@@ -48,7 +48,7 @@ Only `you` minutes earn credit, up to 60 seconds each. A person watching the age
 | `agent_alone` | Agent busy, person not engaged | 0 credit (label `agent`) |
 | `rubber_stamp` | ≥ 3 turns in a row, within 30 min, where the next prompt follows `turn_end` within 15 s, the prompt is ≤ 25 characters ("yes", "continue"), and there's no editor activity in between | Minutes in that streak after the first are credited 0 |
 | `loop` | The same prompt (same keyed hash, longer than 25 characters) sent ≥ 3 times within 30 min in one session, with no editor activity by the person since the earlier sends | Minutes of the 3rd and later repeats' turns are credited 0 |
-| `background_editor` | (Low-signal devices only) heartbeats with no write and no cursor movement for > 5 min | Those minutes credited 0 |
+| `background_editor` | (Low-signal minutes only) heartbeats with no write and no cursor movement for > 5 min | Those minutes credited 0 |
 
 `rubber_stamp` and `loop` cut a turn's minutes for at most 25 minutes after its prompt, and never a minute in which the person edited code themselves.
 
@@ -71,11 +71,11 @@ Only `you` minutes earn credit, up to 60 seconds each. A person watching the age
 
 ## Tuning
 
-The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) are first guesses. They'll be tuned on real sessions from the team and the pilot program. Once an agent has shipped with a rules version, every change makes a new version. Submitted hours are always re-checked with the version that produced them.
+The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) are first guesses. They'll be tuned on real sessions from the team and the pilot program. Once an agent has shipped with a rules version, every change makes a new version ([Freezing a shipped version](#freezing-a-shipped-version)). Submitted hours are always re-checked with the version that produced them.
 
 ## Implementation notes (rules v2)
 
-`pkg/struggle` implements the rules above. Where the text above leaves room, the code decides as follows; ADR 0012 records the output contract. Golden scenarios pin every rule: each scenario in `pkg/struggle/testdata` is rendered under v2 (`testdata/v2`, rewritten by `go test -update` after a reviewed change) and, for the 29 scenarios of the released engine, under v1 (`testdata/v1`, never rewritten). `TestRulesV1AndV2` and `TestLowSignalHeartbeatCadence` check each rule v2 changed under both versions.
+`pkg/struggle` implements the rules above. Where the text above leaves room, the code decides as follows; ADR 0012 records the output contract. Golden scenarios pin every rule: each scenario in `pkg/struggle/testdata` is rendered under v2 (`testdata/v2`, rewritten by `go test -update` after a reviewed change until v2 ships, then frozen) and, for the 29 scenarios of the released engine, under v1 (`testdata/v1`, frozen: never rewritten). See [Freezing a shipped version](#freezing-a-shipped-version). `TestRulesV1AndV2`, `TestLowSignalHeartbeatCadence` and `TestSensorStall` check each rule v2 changed under both versions.
 
 **Window, context and finality**
 - `Window.From` and `Window.To` are truncated down to whole UTC minutes; a window longer than 7 days is cut to its first 7 days.
@@ -87,7 +87,7 @@ The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) 
 - Output rows are sorted by (minute, project). Every `you` and `agent` minute is emitted, and every `idle` minute that has a project. An idle minute with no project (nothing happened in the last 5 minutes) is not emitted, so a missing minute means idle.
 
 **Present**
-- A minute is present when an activity sample in it reports OS idle time under 30 s, as the rule says. The input itself may be up to 30 s older than the sample, so an input late in a minute can make the next minute present as well as, or instead of, its own: an input at 10:05:31 is 29 s old at the 10:06:00 sample, so 10:06 is present, while one at 10:12:30 is exactly 30 s old there, so 10:13 isn't (the `idle_threshold_edge` scenario).
+- A minute is present when an activity sample in it reports OS idle time under 30 s, as the rule says; a minute with no sample takes its presence from heartbeats (the low-signal fallback, below). The input itself may be up to 30 s older than the sample, so an input late in a minute can make the next minute present as well as, or instead of, its own: an input at 10:05:31 is 29 s old at the 10:06:00 sample, so 10:06 is present, while one at 10:12:30 is exactly 30 s old there, so 10:13 isn't (the `idle_threshold_edge` scenario).
 - NaN, negative or infinite idle readings are ignored. Readings are capped at 10⁷ s.
 
 **Engaged**
@@ -98,9 +98,9 @@ The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) 
 - An engaged minute with no project (below) and no active session is not engaged: keyboard use with no editor or AI activity at all isn't evidence of work.
 
 **Low-signal fallback**
-- "No working idle source" means no activity sample within 2 minutes either side of the minute. The fallback is decided per minute, so a sensor that stalls for a few minutes is covered too.
-- Presence then comes from human heartbeats in the minute or the 2 minutes before it (the heartbeat cadence). A human heartbeat is one not attributed to AI. It counts if it is a write, or if its line or cursor differs from the person's last heartbeat **on the same file** within 30 minutes (both known). Switching to another file is not movement: editors also send heartbeats when files change on disk. `you` rows are flagged `low_signal`.
-- The cadence matches the WakaTime plugins, which send at most one heartbeat per file every 2 minutes while someone types without saving: continuous typing there leaves about every other minute without a heartbeat. A heartbeat every 3 minutes still covers every minute; one every 4 minutes leaves gaps. The cadence counts only on low-signal minutes, so a device whose idle source works never takes presence from heartbeats.
+- A minute is low-signal when it has no activity sample of its own: the device has no working idle source, or the sensor stalled. Stalls happen: a failed idle read records no sample and is retried after 30 s, and when no idle source answers, the agent asks again only every 5 minutes. The fallback is decided per minute, so a stall of any length is covered from its first minute to its last (the `sensor_stall_3min_typing` and `sensor_stall_10min_typing` scenarios).
+- Presence then comes from human heartbeats in the minute or the 2 minutes before it (the heartbeat cadence). A human heartbeat is one not attributed to AI. It counts if it is a write, or if its line or cursor differs from the person's last heartbeat **on the same file** within 30 minutes (both known). Switching to another file is not movement: editors also send heartbeats when files change on disk. `you` rows are flagged `low_signal`, stall minutes too: their credit comes from editor activity alone, which is what the flag tells reviewers.
+- The cadence matches the WakaTime plugins, which send at most one heartbeat per file every 2 minutes while someone types without saving: continuous typing there leaves about every other minute without a heartbeat. A heartbeat every 3 minutes still covers every minute; one every 4 minutes leaves gaps. The cadence counts only on low-signal minutes, so a minute whose samples report the person away never takes presence from heartbeats.
 - `background_editor`: a low-signal minute that has heartbeats, but no human write or movement in it or in the 4 minutes before it, and is neither engaged nor agent-busy. It is labelled `idle` with cut `background_editor` instead of `idle`.
 
 **Turns and agent busy**
@@ -162,6 +162,14 @@ The thresholds (30 s presence, 15 s rubber-stamp gap, 25 characters, and so on) 
 
 Every minute and every evidence day carries the rules version that computed it. The server's re-check of a submission and `logbook verify` replay each minute with its own version (`replay.Engine`); a day's signed version is only metadata. The server accepts minutes of every version it can re-run, `v1` and `v2`, from any device: released agents don't update themselves and keep computing v1 until the person upgrades, and an upgraded agent still sends its older v1 rows.
 
+### Freezing a shipped version
+
+`struggle.ShippedRulesVersions` lists the versions that released agents compute and sign minutes with: `v1` (agent v0.2.0). A shipped version's results never change, so its golden files are pinned by digest: `pkg/struggle/testdata/<version>`, `pkg/replay/testdata/run_<version>.golden` and `pkg/submission/testdata/rows_<version>.golden`. `go test -update` never rewrites them, and the tests fail when a file differs from its digest or a shipped version has no digest.
+
+The release commit of the first agent that computes with a version adds it to the list, with its digests ([deploy.md](deploy.md), step 8), and `release.yml` publishes no agent whose `struggle.RulesVersion` isn't in the list. Until then, `-update` rewrites the version's files after a reviewed change; from then on, a change to its results is a bug, and a change to the rules makes a new version, whose files are the next `-update` target. v2 is frozen in the release commit of agent v0.3.0.
+
+The review packet goldens (`pkg/submission/testdata/packet*.golden`) aren't frozen: they pin the packet's format, which may change for every version, while `rows_<version>.golden` pins the rules' results under them.
+
 ### Rules v2 (current)
 
 Accepted by the owner on 2026-12-08, as the rules above. Changes from v1:
@@ -169,6 +177,7 @@ Accepted by the owner on 2026-12-08, as the rules above. Changes from v1:
 - **Presence:** OS idle under 30 s at a sample in the minute (v1: 60 s), and no grace (v1: a minute within 3 minutes of a present one was engaged, for thinking and reading time). One old input no longer keeps minutes credited while the person is away, including while an agent works: watching an agent counts in the minutes with input.
 - **Browser:** a browser minute needs one of the person's own signals in it (v1: any time in an active session, up to 15 minutes after their last signal), so browsing after coding, such as the Logbook dashboard, no longer counts.
 - **Low signal:** a moving heartbeat makes its minute and the 2 after it present (v1: its own minute, then the 3-minute grace). Added with the owner's acceptance on 2026-12-08, before any agent shipped v2, so it is part of v2. Without it, v2 credited continuous typing on a device without an idle source every other minute: 15 of 30 minutes in the `low_signal_heartbeat_cadence` scenario, 31 with it.
+- **Sensor stalls:** a minute is low-signal when it has no activity sample of its own (v1: no sample within 2 minutes either side of it; its grace covered the minutes of a stall nearer a sample). Added after review on 2026-12-08, before any agent shipped v2, so it is part of v2. Without it, v2 credited nothing in a stall shorter than 5 minutes, and nothing in the first and last 2 minutes of a longer one, while the person typed through it: 27 of 30 minutes in `sensor_stall_3min_typing` and 26 in `sensor_stall_10min_typing`, 30 in both with it.
 
 Turns, cuts, flags, projects and finality are the same in both versions.
 
@@ -191,13 +200,13 @@ Effect on the golden scenarios, in credited seconds. Over the 29 scenarios of th
 | `walked_away` | 2,340 | 2,160 |
 | `window_edges` | 1,800 | 1,680 |
 
-The scenarios added for v2: `agent_watching_same_minute` 2,400 → 1,860, `browser_same_minute_signal` 1,800 → 900, `idle_threshold_edge` 600 → 180, `low_signal_heartbeat_cadence` 1,920 → 1,860. Each scenario's description says what both versions credit.
+The scenarios added for v2: `agent_watching_same_minute` 2,400 → 1,860, `browser_same_minute_signal` 1,800 → 900, `idle_threshold_edge` 600 → 180, `low_signal_heartbeat_cadence` 1,920 → 1,860, `sensor_stall_3min_typing` 1,800 → 1,800, `sensor_stall_10min_typing` 1,800 → 1,800. Each scenario's description says what both versions credit.
 
 ### Rules v1 (replay only)
 
-What agent v0.2.0 runs and signs. `struggle.ComputeV1` is kept only to re-check those minutes, and must give exactly what those agents computed: `testdata/v1` (the released engine's results on its 29 scenarios, pinned by a digest test) and `pkg/replay`'s `run_v1.golden` fail on any change, and `-update` never rewrites them. Rules v1 is the rules above except:
+What agent v0.2.0 runs and signs. `struggle.ComputeV1` is kept only to re-check those minutes, and must give exactly what those agents computed: `testdata/v1` (the released engine's results on its 29 scenarios), `pkg/replay`'s `run_v1.golden` and `pkg/submission`'s `rows_v1.golden` are pinned by digest and fail on any change, and `-update` never rewrites them. Rules v1 is the rules above except:
 
-- **Present:** OS idle time under 60 s at a sample in the minute; on a low-signal minute, a moving heartbeat in that minute.
+- **Present:** OS idle time under 60 s at a sample in the minute; on a low-signal minute (no activity sample within 2 minutes either side of it), a moving heartbeat in that minute.
 - **Engaged:** present in the minute or in one of the 3 minutes before it, for every minute: also while an agent is busy (a person watching the agent, with input within 3 minutes, is `you`), and on low-signal minutes.
 - **Focus:** a browser counts during an active session, like an `unknown` focus.
 

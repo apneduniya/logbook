@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apneduniya/logbook/pkg/replay"
 )
 
 // devC is a device with no frozen rows.
@@ -130,6 +132,14 @@ func TestCheckBundleRejects(t *testing.T) {
 			b.Minutes = slices.Clone(b.Minutes)
 			b.Minutes[0].Project = "lib"
 		}, ErrMalformed},
+		"the laptop's rows of a rules version this build can't replay": {func(b *Bundle) {
+			b.Minutes = slices.Clone(b.Minutes)
+			for i := range b.Minutes {
+				if b.Minutes[i].DeviceID == devA {
+					b.Minutes[i].RulesVersion = "v9"
+				}
+			}
+		}, replay.ErrUnknownRules},
 	}
 	honest, _ := bundle(t)
 	for name, tt := range tests {

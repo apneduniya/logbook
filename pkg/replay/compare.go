@@ -14,17 +14,14 @@ import (
 // ErrUnknownRules means a rules version this build can't run.
 var ErrUnknownRules = errors.New("unknown rules version")
 
-// Engine returns the engine for a rules version. A minute is always
-// replayed with the version that produced it.
+// Engine returns the engine for a rules version (struggle.Engine). A minute
+// is always replayed with the version that produced it.
 func Engine(rules string) (func(struggle.Input) struggle.Result, error) {
-	switch rules {
-	case struggle.RulesVersion:
-		return struggle.Compute, nil
-	case struggle.RulesVersionV1:
-		return struggle.ComputeV1, nil
-	default:
+	compute, ok := struggle.Engine(rules)
+	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownRules, rules)
 	}
+	return compute, nil
 }
 
 // Run replays key over rows with the engine of a rules version: the result
