@@ -402,6 +402,10 @@ type Querier interface {
 	// Revokes the app's token whose access or refresh token hashes to hash.
 	// No row: unknown, another app's, or already revoked.
 	OAuthTokenRevokeByHash(ctx context.Context, arg OAuthTokenRevokeByHashParams) (OAuthTokenRevokeByHashRow, error)
+	// The user of the app's token whose access or refresh token hashes to hash
+	// (null for a client-credentials token), read without a lock so the user
+	// can be locked before the token. No row: unknown or another app's.
+	OAuthTokenUserByHash(ctx context.Context, arg OAuthTokenUserByHashParams) (pgtype.UUID, error)
 	OAuthTokensRevokeApp(ctx context.Context, arg OAuthTokensRevokeAppParams) (int64, error)
 	OAuthTokensRevokeFamily(ctx context.Context, arg OAuthTokensRevokeFamilyParams) (int64, error)
 	// The app's live tokens that carry fraud_review.
@@ -709,6 +713,12 @@ type Querier interface {
 	// a lock; the account is then locked by id (UserLockForBan) before anything
 	// else is, its reports included.
 	UserIDByUsername(ctx context.Context, username string) (uuid.UUID, error)
+	// Locks an account against a ban until the transaction ends, for a
+	// revocation that then locks the account's API keys, grants, codes or
+	// tokens and names the account in an audit row. FOR KEY SHARE, the lock
+	// that row's foreign key takes anyway, conflicts only with FOR UPDATE: a
+	// ban, which locks the account before those rows, commits first or waits.
+	UserLockAgainstBan(ctx context.Context, id uuid.UUID) error
 	// An account's ban state, locked until the transaction ends. A ban and an
 	// unban take it first, before the account's keys, grants, codes, tokens or
 	// reports; a decision on the account's submission (SubmissionSubmitterBanned)

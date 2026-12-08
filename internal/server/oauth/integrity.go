@@ -137,9 +137,10 @@ func (t BanTarget) account(ctx context.Context, q *db.Queries) (uuid.UUID, error
 // (ErrCannotBanAdmin).
 //
 // The account's row is locked first (UserLockForBan), before any of its
-// keys, grants, codes, tokens or reports, as creating a key locks it
-// first too. Then its API keys, OAuth grants, unused codes and tokens are
-// revoked, grants before codes before tokens as RevokeGrant takes them.
+// grants, codes, tokens, keys or reports, as every transaction that locks
+// those locks the account first (the package's lock order). Then its OAuth
+// grants, unused codes and tokens are revoked, in that order as RevokeGrant
+// takes them, then its API keys, and its open reports are closed.
 func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget, reason string, protected func(slackID string) bool) (BannedAccount, error) {
 	who, err := who.clean(true)
 	if err != nil {
@@ -173,9 +174,6 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget
 		} else if err != nil {
 			return fmt.Errorf("applying account restriction: %w", err)
 		}
-		if _, err := q.APIKeysRevokeUser(ctx, db.APIKeysRevokeUserParams{UserID: target.ID, RevokedAt: now}); err != nil {
-			return fmt.Errorf("revoking account API keys: %w", err)
-		}
 		// Grants, then codes, then tokens: the order RevokeGrant takes them in.
 		if _, err := q.OAuthGrantsRevokeUser(ctx, db.OAuthGrantsRevokeUserParams{UserID: target.ID, RevokedAt: now}); err != nil {
 			return fmt.Errorf("revoking account OAuth grants: %w", err)
@@ -185,6 +183,9 @@ func (s *Service) BanUser(ctx context.Context, reviewer uuid.UUID, who BanTarget
 		}
 		if _, err := q.OAuthTokensRevokeUser(ctx, db.OAuthTokensRevokeUserParams{UserID: pgUUID(target.ID), RevokedAt: now}); err != nil {
 			return fmt.Errorf("revoking account OAuth tokens: %w", err)
+		}
+		if _, err := q.APIKeysRevokeUser(ctx, db.APIKeysRevokeUserParams{UserID: target.ID, RevokedAt: now}); err != nil {
+			return fmt.Errorf("revoking account API keys: %w", err)
 		}
 		closed, err := q.IntegrityReportsCloseForBan(ctx, db.IntegrityReportsCloseForBanParams{
 			UserID: target.ID, ReviewedBy: pgUUID(reviewer), ReviewedAt: now, ReviewerNote: reason,

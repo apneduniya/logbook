@@ -485,6 +485,20 @@ func (s *Service) Revoke(ctx context.Context, c Client, token string) error {
 		return nil
 	}
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		// The token's user is locked before the token, as a ban locks them
+		// before their tokens (the package's lock order).
+		user, err := q.OAuthTokenUserByHash(ctx, db.OAuthTokenUserByHashParams{AppID: app.ID, Hash: hash(token)})
+		if store.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading token: %w", err)
+		}
+		if user.Valid {
+			if err := lockAccount(ctx, q, user.Bytes); err != nil {
+				return err
+			}
+		}
 		row, err := q.OAuthTokenRevokeByHash(ctx, db.OAuthTokenRevokeByHashParams{
 			RevokedAt: s.now(), AppID: app.ID, Hash: hash(token),
 		})

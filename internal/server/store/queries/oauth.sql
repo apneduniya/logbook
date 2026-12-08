@@ -451,6 +451,13 @@ SELECT * FROM oauth_tokens WHERE refresh_hash = $1 FOR UPDATE;
 UPDATE oauth_tokens SET revoked_at = sqlc.arg(revoked_at)::timestamptz
 WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
 
+-- name: OAuthTokenUserByHash :one
+-- The user of the app's token whose access or refresh token hashes to hash
+-- (null for a client-credentials token), read without a lock so the user
+-- can be locked before the token. No row: unknown or another app's.
+SELECT user_id FROM oauth_tokens
+WHERE app_id = sqlc.arg(app_id) AND (access_hash = sqlc.arg(hash) OR refresh_hash = sqlc.arg(hash));
+
 -- name: OAuthTokenRevokeByHash :one
 -- Revokes the app's token whose access or refresh token hashes to hash.
 -- No row: unknown, another app's, or already revoked.

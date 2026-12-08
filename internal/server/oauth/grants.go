@@ -44,6 +44,9 @@ func (s *Service) Grants(ctx context.Context, user uuid.UUID) ([]Grant, error) {
 // no active grant. Audited oauth.revoke.
 func (s *Service) RevokeGrant(ctx context.Context, user, appID uuid.UUID) error {
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		if err := lockAccount(ctx, q, user); err != nil {
+			return err
+		}
 		granted, n, err := revokeUserAccess(ctx, q, user, appID, s.now())
 		if err != nil {
 			return err
@@ -57,9 +60,21 @@ func (s *Service) RevokeGrant(ctx context.Context, user, appID uuid.UUID) error 
 	})
 }
 
+// lockAccount locks user against a ban until the transaction ends
+// (UserLockAgainstBan), for a transaction that revokes some of the user's
+// grants, codes or tokens, before it touches any of them (the package's
+// lock order).
+func lockAccount(ctx context.Context, q *db.Queries, user uuid.UUID) error {
+	if err := q.UserLockAgainstBan(ctx, user); err != nil {
+		return fmt.Errorf("locking user: %w", err)
+	}
+	return nil
+}
+
 // revokeUserAccess revokes user's grant to the app, burns their unused codes
 // and revokes their tokens. granted is false when there was no active grant;
-// tokens is how many tokens it revoked.
+// tokens is how many tokens it revoked. The caller has locked user
+// (lockAccount).
 //
 // Grant first (which waits for a refresh in flight: it holds the grant FOR
 // SHARE), then codes (which waits for an exchange in flight), then tokens,

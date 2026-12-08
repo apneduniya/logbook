@@ -227,3 +227,61 @@ func (e *env) count(sql string, args ...any) int {
 	}
 	return n
 }
+
+// gate holds every statement that reaches a row trigger point, such as
+// "AFTER UPDATE ON api_keys", until release, so a test can line up a
+// concurrent transaction behind one that holds a row.
+type gate struct {
+	e        *env
+	ctx      context.Context
+	release  func()
+	released bool
+}
+
+// gateAt installs a gate at when. Call release (also deferred) to let the
+// held statements through.
+func (e *env) gateAt(ctx context.Context, when string) *gate {
+	e.t.Helper()
+	const lock = 727021
+	hold, err := e.st.Pool.Acquire(ctx)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(hold.Release)
+	if _, err := hold.Exec(ctx, "SELECT pg_advisory_lock($1)", lock); err != nil {
+		e.t.Fatal(err)
+	}
+	g := &gate{e: e, ctx: ctx}
+	g.release = func() {
+		if !g.released {
+			g.released = true
+			if _, err := hold.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", lock); err != nil {
+				e.t.Errorf("unlocking: %v", err)
+			}
+		}
+	}
+	if _, err := e.st.Pool.Exec(ctx, `
+		CREATE FUNCTION test_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN PERFORM pg_advisory_xact_lock(727021); RETURN NEW; END $$;
+		CREATE TRIGGER test_gate `+when+` FOR EACH ROW EXECUTE FUNCTION test_gate();`); err != nil {
+		e.t.Fatal(err)
+	}
+	return g
+}
+
+// waiting returns once n of this database's backends are blocked on a lock.
+func (g *gate) waiting(n int) {
+	g.e.t.Helper()
+	for g.ctx.Err() == nil {
+		var got int
+		if err := g.e.st.Pool.QueryRow(g.ctx, `SELECT count(*)::int FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
+			g.e.t.Fatalf("counting blocked backends: %v", err)
+		}
+		if got >= n {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	g.e.t.Fatalf("timed out waiting for %d blocked backends", n)
+}

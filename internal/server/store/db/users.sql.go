@@ -280,6 +280,20 @@ func (q *Queries) UserIDByUsername(ctx context.Context, username string) (uuid.U
 	return id, err
 }
 
+const userLockAgainstBan = `-- name: UserLockAgainstBan :exec
+SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE
+`
+
+// Locks an account against a ban until the transaction ends, for a
+// revocation that then locks the account's API keys, grants, codes or
+// tokens and names the account in an audit row. FOR KEY SHARE, the lock
+// that row's foreign key takes anyway, conflicts only with FOR UPDATE: a
+// ban, which locks the account before those rows, commits first or waits.
+func (q *Queries) UserLockAgainstBan(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, userLockAgainstBan, id)
+	return err
+}
+
 const userLockForBan = `-- name: UserLockForBan :one
 SELECT id, username::text AS username, slack_id, role, banned_at, ban_reason
 FROM users WHERE id = $1 FOR UPDATE

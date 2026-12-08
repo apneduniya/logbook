@@ -221,9 +221,14 @@ func memberApp(ctx context.Context, q db.Querier, user, appID uuid.UUID) (db.OAu
 }
 
 // ownedApp is memberApp for writes: ErrNotOwner when user is a reviewer.
-// It locks the app for the rest of the transaction and returns the app as
-// read after taking the lock.
+// It locks user (lockAccount), then the app, for the rest of the
+// transaction, and returns the app as read after taking the locks. The
+// owner comes first because the write may revoke the owner's own grant and
+// tokens and names them in its audit row (the package's lock order).
 func ownedApp(ctx context.Context, q *db.Queries, user, appID uuid.UUID) (db.OAuthAppForMemberRow, error) {
+	if err := lockAccount(ctx, q, user); err != nil {
+		return db.OAuthAppForMemberRow{}, err
+	}
 	r, err := memberApp(ctx, q, user, appID)
 	if err != nil {
 		return r, err
@@ -472,16 +477,25 @@ func (s *Service) AddMember(ctx context.Context, user, appID uuid.UUID, username
 // through the app ends at once. Audited app.member_remove.
 func (s *Service) RemoveMember(ctx context.Context, user, appID uuid.UUID, username string) error {
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		// The member's account is locked before the app, as every account
+		// is (the package's lock order), so it is looked up first; an
+		// unknown one is reported only after the caller's ownership is.
+		target, err := q.GetUserByUsername(ctx, strings.TrimSpace(username))
+		known := err == nil
+		if err != nil && !store.IsNotFound(err) {
+			return fmt.Errorf("finding user: %w", err)
+		}
+		if known {
+			if err := lockAccount(ctx, q, target.ID); err != nil {
+				return err
+			}
+		}
 		app, err := ownedApp(ctx, q, user, appID)
 		if err != nil {
 			return err
 		}
-		target, err := q.GetUserByUsername(ctx, strings.TrimSpace(username))
-		if store.IsNotFound(err) {
+		if !known {
 			return ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("finding user: %w", err)
 		}
 		if target.ID == app.OwnerID {
 			return fmt.Errorf("%w: the owner can't be removed", ErrInvalid)

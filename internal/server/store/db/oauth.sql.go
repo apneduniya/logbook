@@ -2067,6 +2067,26 @@ func (q *Queries) OAuthTokenRevokeByHash(ctx context.Context, arg OAuthTokenRevo
 	return i, err
 }
 
+const oAuthTokenUserByHash = `-- name: OAuthTokenUserByHash :one
+SELECT user_id FROM oauth_tokens
+WHERE app_id = $1 AND (access_hash = $2 OR refresh_hash = $2)
+`
+
+type OAuthTokenUserByHashParams struct {
+	AppID uuid.UUID
+	Hash  []byte
+}
+
+// The user of the app's token whose access or refresh token hashes to hash
+// (null for a client-credentials token), read without a lock so the user
+// can be locked before the token. No row: unknown or another app's.
+func (q *Queries) OAuthTokenUserByHash(ctx context.Context, arg OAuthTokenUserByHashParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, oAuthTokenUserByHash, arg.AppID, arg.Hash)
+	var user_id pgtype.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
 const oAuthTokensRevokeApp = `-- name: OAuthTokensRevokeApp :execrows
 UPDATE oauth_tokens SET revoked_at = $1::timestamptz
 WHERE app_id = $2 AND revoked_at IS NULL
