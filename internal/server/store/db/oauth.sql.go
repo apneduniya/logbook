@@ -505,26 +505,42 @@ func (q *Queries) IntegrityReportDismiss(ctx context.Context, arg IntegrityRepor
 
 const integrityReportsForReview = `-- name: IntegrityReportsForReview :many
 SELECT r.id, r.submission_id, r.user_id, r.mismatch_minutes, r.finding, r.created_at,
-       s.project, u.username::text AS username, u.slack_id
+       s.project, to_char(s.from_day, 'YYYY-MM-DD') AS from_day, to_char(s.to_day, 'YYYY-MM-DD') AS to_day,
+       s.status AS submission_status, s.error AS failure,
+       (CASE WHEN jsonb_typeof(s.packet->'mismatches') = 'array' THEN s.packet->'mismatches'
+             ELSE '[]'::jsonb END)::jsonb AS mismatches,
+       coalesce(a.name, '')::text AS program,
+       u.username::text AS username, u.slack_id
 FROM integrity_reports r
 JOIN submissions s ON s.id = r.submission_id
 JOIN users u ON u.id = r.user_id
+LEFT JOIN oauth_apps a ON a.id = s.program_app_id
 WHERE r.status = 'open'
 ORDER BY r.created_at, r.id
 `
 
 type IntegrityReportsForReviewRow struct {
-	ID              uuid.UUID
-	SubmissionID    uuid.UUID
-	UserID          uuid.UUID
-	MismatchMinutes int32
-	Finding         string
-	CreatedAt       time.Time
-	Project         string
-	Username        string
-	SlackID         string
+	ID               uuid.UUID
+	SubmissionID     uuid.UUID
+	UserID           uuid.UUID
+	MismatchMinutes  int32
+	Finding          string
+	CreatedAt        time.Time
+	Project          string
+	FromDay          string
+	ToDay            string
+	SubmissionStatus string
+	Failure          string
+	Mismatches       []byte
+	Program          string
+	Username         string
+	SlackID          string
 }
 
+// The open reports, oldest first, with what a maker admin judges one by:
+// the submission (project, days, program, status), the plain reason a
+// failed check gave, and the mismatched minutes its packet lists, as the
+// review link shows them.
 func (q *Queries) IntegrityReportsForReview(ctx context.Context) ([]IntegrityReportsForReviewRow, error) {
 	rows, err := q.db.Query(ctx, integrityReportsForReview)
 	if err != nil {
@@ -542,6 +558,12 @@ func (q *Queries) IntegrityReportsForReview(ctx context.Context) ([]IntegrityRep
 			&i.Finding,
 			&i.CreatedAt,
 			&i.Project,
+			&i.FromDay,
+			&i.ToDay,
+			&i.SubmissionStatus,
+			&i.Failure,
+			&i.Mismatches,
+			&i.Program,
 			&i.Username,
 			&i.SlackID,
 		); err != nil {

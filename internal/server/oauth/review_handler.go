@@ -206,7 +206,7 @@ func (h *Handler) integrityReports(w http.ResponseWriter, r *http.Request) error
 	if _, err := h.adminPanelUser(r); err != nil {
 		return err
 	}
-	reports, err := h.svc.IntegrityReportQueue(r.Context())
+	reports, err := h.svc.IntegrityReportQueue(r.Context(), h.reviewLinks)
 	if err != nil {
 		return err
 	}

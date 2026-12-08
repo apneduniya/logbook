@@ -258,6 +258,10 @@ type Querier interface {
 	// as the note, and returns their ids: the inbox holds only reports a maker
 	// admin can act on.
 	IntegrityReportsCloseForBan(ctx context.Context, arg IntegrityReportsCloseForBanParams) ([]uuid.UUID, error)
+	// The open reports, oldest first, with what a maker admin judges one by:
+	// the submission (project, days, program, status), the plain reason a
+	// failed check gave, and the mismatched minutes its packet lists, as the
+	// review link shows them.
 	IntegrityReportsForReview(ctx context.Context) ([]IntegrityReportsForReviewRow, error)
 	LastHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
 	ListActiveAPIKeys(ctx context.Context, userID uuid.UUID) ([]ApiKey, error)
@@ -696,6 +700,9 @@ type Querier interface {
 	// One of the user's devices, revoked or not.
 	SubmissionUserDevice(ctx context.Context, arg SubmissionUserDeviceParams) (SubmissionUserDeviceRow, error)
 	SubmissionWithdraw(ctx context.Context, arg SubmissionWithdrawParams) error
+	// The submissions with these ids, for the review links of the maker Admin
+	// panel's integrity inbox.
+	SubmissionsByIDs(ctx context.Context, ids []uuid.UUID) ([]Submission, error)
 	// The submissions addressed to an app, newest first. A null status or
 	// decision is no filter; decision 'none' matches submissions without one.
 	SubmissionsOfProgram(ctx context.Context, arg SubmissionsOfProgramParams) ([]Submission, error)

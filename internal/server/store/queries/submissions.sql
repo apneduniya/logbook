@@ -328,6 +328,11 @@ ORDER BY d.submission_id, d.decided_at DESC, d.id DESC;
 -- decision or report sees the ban.
 SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR SHARE;
 
+-- name: SubmissionsByIDs :many
+-- The submissions with these ids, for the review links of the maker Admin
+-- panel's integrity inbox.
+SELECT * FROM submissions WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
 -- name: SubmissionSubmitterNames :one
 -- The submitter's username and linked Slack ID ('' when none), for a
 -- program's submitter check (ADR 0023). Never served to reviewers.

@@ -144,7 +144,7 @@ func TestReportAboutABannedAccountIsClosed(t *testing.T) {
 	if !ok || r.Status != "ban_applied" || r.MismatchMinutes != 1 || !strings.Contains(r.Note, "already banned") {
 		t.Fatalf("report = %+v, %v; want it closed", r, ok)
 	}
-	if reports, err := w.oauth.IntegrityReportQueue(context.Background()); err != nil || len(reports) != 0 {
+	if reports, err := w.oauth.IntegrityReportQueue(context.Background(), w.svc); err != nil || len(reports) != 0 {
 		t.Fatalf("inbox = %+v, %v; want it empty", reports, err)
 	}
 }
@@ -186,5 +186,23 @@ func TestBanWhileTheReCheckOpensAReport(t *testing.T) {
 	}
 	if r, _ := w.report(created.ID); r.Status != "ban_applied" || r.Note != "Modified client" {
 		t.Fatalf("report = %+v; want it closed by the ban", r)
+	}
+}
+
+// The maker Admin panel's integrity inbox links each report to its
+// submission's review link, the one the submitter and the program have;
+// a withdrawn submission has none (r2-integrity-panel-no-evidence).
+func TestReviewLinksForTheInbox(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	live, _ := w.submit("terra")
+	gone, _ := w.submit("terra")
+	w.expect(call{method: http.MethodDelete, target: "/api/v1/me/submissions/" + gone.ID.String(), user: w.alice}, http.StatusNoContent)
+	links, err := w.svc.ReviewLinks(context.Background(), []uuid.UUID{live.ID, gone.ID, uuid.New()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(links) != 1 || links[live.ID] != live.ReviewURL {
+		t.Fatalf("links = %v, want only %s's %s", links, live.ID, live.ReviewURL)
 	}
 }

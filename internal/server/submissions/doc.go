@@ -26,6 +26,8 @@
 //     with scope submissions);
 //   - the retention job that deletes stored parts one year after the latest
 //     decision (or the submission, with none);
+//   - the review links of the maker Admin panel's integrity inbox
+//     (ReviewLinks, which package oauth asks after checking panel access);
 //   - the audit entries submission.create, submission.withdraw,
 //     submission.decide and submission.submitter_check.
 //

@@ -432,11 +432,21 @@ UPDATE oauth_codes SET used_at = sqlc.arg(used_at)::timestamptz
 WHERE user_id = sqlc.arg(user_id) AND used_at IS NULL;
 
 -- name: IntegrityReportsForReview :many
+-- The open reports, oldest first, with what a maker admin judges one by:
+-- the submission (project, days, program, status), the plain reason a
+-- failed check gave, and the mismatched minutes its packet lists, as the
+-- review link shows them.
 SELECT r.id, r.submission_id, r.user_id, r.mismatch_minutes, r.finding, r.created_at,
-       s.project, u.username::text AS username, u.slack_id
+       s.project, to_char(s.from_day, 'YYYY-MM-DD') AS from_day, to_char(s.to_day, 'YYYY-MM-DD') AS to_day,
+       s.status AS submission_status, s.error AS failure,
+       (CASE WHEN jsonb_typeof(s.packet->'mismatches') = 'array' THEN s.packet->'mismatches'
+             ELSE '[]'::jsonb END)::jsonb AS mismatches,
+       coalesce(a.name, '')::text AS program,
+       u.username::text AS username, u.slack_id
 FROM integrity_reports r
 JOIN submissions s ON s.id = r.submission_id
 JOIN users u ON u.id = r.user_id
+LEFT JOIN oauth_apps a ON a.id = s.program_app_id
 WHERE r.status = 'open'
 ORDER BY r.created_at, r.id;
 

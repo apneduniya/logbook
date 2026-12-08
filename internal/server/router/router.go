@@ -105,8 +105,9 @@ func Mux(s Services, opts Options) *http.ServeMux {
 	live.NewHandler(s.Hub, s.Profiles, requireSession, publicLimit, liveCfg).Register(mux)
 
 	// OAuth provider: apps (programs), consent, tokens and grants (ADR 0021).
-	oauth.NewHandler(s.OAuth, requireSession, s.Auth.OptionalSession, publicLimit,
-		oauth.HandlerOptions{TrustProxy: opts.TrustProxy, AdminPanelSlackIDs: opts.AdminPanelSlackIDs}).Register(mux)
+	oauth.NewHandler(s.OAuth, requireSession, s.Auth.OptionalSession, publicLimit, oauth.HandlerOptions{
+		TrustProxy: opts.TrustProxy, AdminPanelSlackIDs: opts.AdminPanelSlackIDs, ReviewLinks: s.Submissions,
+	}).Register(mux)
 
 	// The Hackatime-shaped program API (ADR 0021). It reads OAuth access
 	// tokens and, where Hackatime takes its own key, user API keys.

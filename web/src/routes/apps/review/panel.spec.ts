@@ -8,6 +8,7 @@ import {
 	fraudAsk,
 	hasFraudAccess,
 	rejectedBefore,
+	reportSubmission,
 	revokeFraudAsk,
 	revokeVerificationAsk,
 	unbanAsk
@@ -27,6 +28,26 @@ describe('findingSummary', () => {
 		expect(findingSummary({ finding: 'signed_evidence_mismatch', mismatch_minutes: 0 })).toBe(
 			'The evidence sent didn’t match the device’s signed records'
 		);
+	});
+});
+
+describe('reportSubmission', () => {
+	it('says the days, the program and what became of the submission', () => {
+		const line = reportSubmission({
+			from: '2026-11-18',
+			to: '2026-11-20',
+			program: 'Terra',
+			submission_status: 'failed'
+		});
+		expect(line).toMatch(/, UTC days · sent to Terra · failed its check$/);
+		expect(
+			reportSubmission({
+				from: '2026-11-18',
+				to: '2026-11-18',
+				program: '',
+				submission_status: 'withdrawn'
+			})
+		).toMatch(/sent to no program · withdrawn by the submitter$/);
 	});
 });
 

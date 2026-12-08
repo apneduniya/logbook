@@ -152,3 +152,29 @@ func TestProgramChecksTheSubmitter(t *testing.T) {
 	check(request{browser: owner, body: `{"username": "orpheus"}`}, http.StatusUnauthorized)
 	check(request{body: `{"username": "orpheus"}`}, http.StatusUnauthorized)
 }
+
+// The maker Admin panel's integrity inbox carries each report's evidence
+// through the real wiring, its submission's review link included, so a
+// maker admin opens what program reviewers see before deciding
+// (r2-integrity-panel-no-evidence).
+func TestIntegrityInboxLinksTheReview(t *testing.T) {
+	s := newServer(t)
+	orpheus := s.signIn("orpheus")
+	terra := s.registerApp(s.signIn("fiona"), "terra")
+	sub := s.seedSubmission(orpheus.id, terra.ID)
+	if _, err := s.st.Pool.Exec(context.Background(), `INSERT INTO integrity_reports
+		(submission_id, user_id, parts_version, mismatch_minutes, finding, created_at)
+		VALUES ($1, $2, 1, 1, 'minute_mismatch', now())`, sub, orpheus.id); err != nil {
+		t.Fatal(err)
+	}
+	type report struct {
+		SubmissionID string  `json:"submission_id"`
+		Program      string  `json:"program"`
+		ReviewURL    *string `json:"review_url"`
+	}
+	reports := decode[map[string][]report](t, s.expect(request{target: "/api/v1/review/integrity-reports", browser: s.maker()}, http.StatusOK))["reports"]
+	if len(reports) != 1 || reports[0].SubmissionID != sub.String() || reports[0].Program != "Program terra" ||
+		reports[0].ReviewURL == nil || !strings.Contains(*reports[0].ReviewURL, "/r/e2e-token-") {
+		t.Fatalf("inbox = %+v", reports)
+	}
+}

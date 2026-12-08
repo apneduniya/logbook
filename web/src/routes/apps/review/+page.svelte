@@ -12,7 +12,7 @@
 	import { resolve } from '$app/paths';
 	import { app } from '#lib/app.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
-	import { accountQuery, type AccountKind } from '#lib/review.ts';
+	import { accountQuery, mismatchRows, type AccountKind } from '#lib/review.ts';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import ReasonConfirm from '#lib/components/ReasonConfirm.svelte';
@@ -27,6 +27,7 @@
 		fraudAsk,
 		hasFraudAccess,
 		rejectedBefore,
+		reportSubmission,
 		revokeFraudAsk,
 		revokeVerificationAsk,
 		unbanAsk
@@ -129,6 +130,7 @@
 		{:else}
 			<ul class="items">
 				{#each data.integrityReports as item (item.id)}
+					{@const rows = mismatchRows(item.mismatches)}
 					<li class="item">
 						<div class="itemhead">
 							<div>
@@ -140,6 +142,49 @@
 							<time class="lbl" datetime={item.created_at}>{day(item.created_at)}</time>
 						</div>
 						<p>{findingSummary(item)}.</p>
+						<div class="evidence">
+							<p class="hint">{reportSubmission(item)}</p>
+							{#if item.failure}
+								<p><span class="lbl">The check said</span> {item.failure}</p>
+							{/if}
+							{#if rows.length}
+								<table class="minutes">
+									<caption class="hint">
+										{rows.length < item.mismatch_minutes
+											? `The newest ${rows.length} of the minutes that differ`
+											: 'The minutes that differ'}
+									</caption>
+									<thead class="lbl">
+										<tr>
+											<th scope="col">Minute (UTC)</th>
+											<th scope="col">Device said</th>
+											<th scope="col">Server got</th>
+										</tr>
+									</thead>
+									<tbody>
+										{#each rows as m, i (i)}
+											<tr>
+												<td class="mono">{m.when}</td>
+												<td class="mono">{m.device}</td>
+												<td class="mono">{m.server}</td>
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+							{/if}
+							{#if item.review_url}
+								<a
+									class="link"
+									href={item.review_url}
+									target="_blank"
+									rel="external noopener noreferrer"
+								>
+									Open the review, as program reviewers see it →
+								</a>
+							{:else}
+								<p class="hint">Withdrawn by the submitter: there is no review to open.</p>
+							{/if}
+						</div>
 						<p class="hint">
 							A review flag, not a finding of misconduct: honest devices can disagree with the
 							server too. Ban only when the evidence shows a modified client.
@@ -461,6 +506,25 @@
 	}
 	.purpose {
 		white-space: pre-wrap;
+	}
+	.evidence {
+		display: grid;
+		gap: 8px;
+		justify-items: start;
+	}
+	.minutes {
+		border-collapse: collapse;
+		text-align: left;
+	}
+	.minutes caption {
+		text-align: left;
+		padding-bottom: 4px;
+	}
+	.minutes th,
+	.minutes td {
+		padding: 4px 14px 4px 0;
+		border-bottom: 1px solid var(--color-rule);
+		overflow-wrap: anywhere;
 	}
 	.actions {
 		display: flex;

@@ -516,6 +516,18 @@ export interface IntegrityReport {
 	mismatch_minutes: number;
 	finding: 'minute_mismatch' | 'signed_evidence_mismatch';
 	created_at: string;
+	/** The submission's first and last UTC day. */
+	from: string;
+	to: string;
+	/** The program it went to, '' for none. */
+	program: string;
+	submission_status: 'verifying' | 'ready' | 'failed' | 'withdrawn';
+	/** The reason a failed check gave, naming the device; '' unless failed. */
+	failure: string;
+	/** The newest mismatched minutes: what the device said and what the server got. */
+	mismatches: PacketMismatch[] | null;
+	/** The submission's review link, null once withdrawn. */
+	review_url: string | null;
 }
 
 /** The account a ban or unban names: one username, Slack ID or (ban only) open report. */

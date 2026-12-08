@@ -1473,6 +1473,56 @@ func (q *Queries) SubmissionWithdraw(ctx context.Context, arg SubmissionWithdraw
 	return err
 }
 
+const submissionsByIDs = `-- name: SubmissionsByIDs :many
+SELECT id, user_id, project, from_day, to_day, program_app_id, status, error, token_hash, token_enc, trust_at_submission, hackatime_user_id, packet, verified_minutes, mismatch_minutes, unbacked_minutes, counted_seconds, raw_seconds, parts_version, created_at, verified_at, decided_at, withdrawn_at FROM submissions WHERE id = ANY($1::uuid[])
+`
+
+// The submissions with these ids, for the review links of the maker Admin
+// panel's integrity inbox.
+func (q *Queries) SubmissionsByIDs(ctx context.Context, ids []uuid.UUID) ([]Submission, error) {
+	rows, err := q.db.Query(ctx, submissionsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Submission{}
+	for rows.Next() {
+		var i Submission
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Project,
+			&i.FromDay,
+			&i.ToDay,
+			&i.ProgramAppID,
+			&i.Status,
+			&i.Error,
+			&i.TokenHash,
+			&i.TokenEnc,
+			&i.TrustAtSubmission,
+			&i.HackatimeUserID,
+			&i.Packet,
+			&i.VerifiedMinutes,
+			&i.MismatchMinutes,
+			&i.UnbackedMinutes,
+			&i.CountedSeconds,
+			&i.RawSeconds,
+			&i.PartsVersion,
+			&i.CreatedAt,
+			&i.VerifiedAt,
+			&i.DecidedAt,
+			&i.WithdrawnAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const submissionsOfProgram = `-- name: SubmissionsOfProgram :many
 SELECT s.id, s.user_id, s.project, s.from_day, s.to_day, s.program_app_id, s.status, s.error, s.token_hash, s.token_enc, s.trust_at_submission, s.hackatime_user_id, s.packet, s.verified_minutes, s.mismatch_minutes, s.unbacked_minutes, s.counted_seconds, s.raw_seconds, s.parts_version, s.created_at, s.verified_at, s.decided_at, s.withdrawn_at FROM submissions s
 LEFT JOIN LATERAL (

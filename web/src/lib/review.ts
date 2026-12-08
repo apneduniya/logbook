@@ -20,6 +20,7 @@ import type {
 	Packet,
 	PacketCredit,
 	PacketDay,
+	PacketMismatch,
 	PacketTrust,
 	Review,
 	SubmitterQuery,
@@ -220,6 +221,20 @@ export function maskReviewLinks(text: string): string {
 	);
 }
 
+/**
+ * Mismatched minutes as the review page and the maker Admin panel print
+ * them: the minute, what the device said and what the server got.
+ */
+export function mismatchRows(
+	mismatches: PacketMismatch[] | null | undefined
+): { when: string; device: string; server: string }[] {
+	return (mismatches ?? []).map((m) => ({
+		when: utcRange(m.minute, new Date(Date.parse(m.minute) + 60_000).toISOString()),
+		device: creditText(m.device),
+		server: creditText(m.server)
+	}));
+}
+
 export function packetView(p: Packet): PacketView {
 	const devices = p.devices ?? [];
 	return {
@@ -263,11 +278,7 @@ export function packetView(p: Packet): PacketView {
 			counted: duration(s.counted_seconds),
 			alone: duration(s.agent_alone_seconds)
 		})),
-		mismatches: (p.mismatches ?? []).map((m) => ({
-			when: utcRange(m.minute, new Date(Date.parse(m.minute) + 60_000).toISOString()),
-			device: creditText(m.device),
-			server: creditText(m.server)
-		})),
+		mismatches: mismatchRows(p.mismatches),
 		trust: p.trust ? trustOf(p.trust) : { rows: [], warnings: [] },
 		justification: p.justification
 			? { copy: p.justification, display: maskReviewLinks(p.justification) }
