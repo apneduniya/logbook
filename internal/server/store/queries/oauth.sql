@@ -63,6 +63,16 @@ SELECT id, verification_status, scopes FROM oauth_apps
 WHERE id = $1 AND deleted_at IS NULL
 FOR NO KEY UPDATE;
 
+-- name: OAuthAppLockForClientToken :one
+-- A live app's secret and verification, locked FOR SHARE until the
+-- transaction ends, for issuing a client-credentials token. A maker admin's
+-- decision or revocation, an owner's edit and a deletion take the app FOR
+-- NO KEY UPDATE, so each either commits first, and the issue sees the app
+-- as it is now, or waits for the issue and then revokes its token.
+SELECT secret_hash, verification_status FROM oauth_apps
+WHERE id = $1 AND deleted_at IS NULL
+FOR SHARE;
+
 -- name: OAuthAppRevokeVerification :exec
 UPDATE oauth_apps
 SET verification_status = 'rejected', verification_note = sqlc.arg(note),
@@ -378,7 +388,9 @@ VALUES (sqlc.arg(access_hash), sqlc.narg(refresh_hash), sqlc.arg(app_id), sqlc.n
 RETURNING id;
 
 -- name: OAuthTokenByAccess :one
--- A usable access token: unrevoked, unexpired, of a live app. username and
+-- A usable access token: unrevoked, unexpired, of a live app. A user's
+-- token needs the user unbanned now, and a client-credentials token (no
+-- user) needs its app verified now, whatever was revoked when. username and
 -- role are null for client-credentials tokens.
 SELECT t.id, t.app_id, t.user_id, t.scopes, u.username, u.role
 FROM oauth_tokens t
@@ -386,7 +398,8 @@ JOIN oauth_apps a ON a.id = t.app_id AND a.deleted_at IS NULL
 LEFT JOIN users u ON u.id = t.user_id
 WHERE t.access_hash = sqlc.arg(access_hash) AND t.revoked_at IS NULL
   AND t.expires_at > sqlc.arg(now)::timestamptz
-  AND (t.user_id IS NULL OR u.banned_at IS NULL);
+  AND (t.user_id IS NULL OR u.banned_at IS NULL)
+  AND (t.user_id IS NOT NULL OR a.verification_status = 'verified');
 
 -- name: OAuthGrantsRevokeUser :execrows
 -- Every grant the user gave, for a ban: after an unban the user consents

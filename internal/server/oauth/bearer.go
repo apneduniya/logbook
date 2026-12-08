@@ -16,7 +16,8 @@ import (
 )
 
 // ErrInvalidToken means a bearer token is missing, malformed, unknown,
-// expired, revoked, or belongs to a deleted app.
+// expired, revoked, or belongs to a deleted app; a user's token whose user is
+// banned; or a client-credentials token whose app isn't verified now.
 var ErrInvalidToken = errors.New("invalid access token")
 
 // Authenticated is what an access token resolves to.
@@ -29,7 +30,9 @@ type Authenticated struct {
 
 // AuthenticateBearer resolves a raw access token. Only OAuth access tokens
 // are accepted: user API keys, refresh tokens and client secrets are all
-// ErrInvalidToken.
+// ErrInvalidToken. The app's verification is checked again on every call
+// for a client-credentials token, so one that outlived a revocation of the
+// app's verification, by however it came to be issued, doesn't work.
 func (s *Service) AuthenticateBearer(ctx context.Context, raw string) (Authenticated, error) {
 	if !wellFormed(raw, accessPrefix) {
 		return Authenticated{}, ErrInvalidToken

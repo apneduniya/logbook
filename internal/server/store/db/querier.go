@@ -297,6 +297,12 @@ type Querier interface {
 	OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) error
 	// Returns no row when the slug is taken (by any app, deleted ones included).
 	OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) (OauthApp, error)
+	// A live app's secret and verification, locked FOR SHARE until the
+	// transaction ends, for issuing a client-credentials token. A maker admin's
+	// decision or revocation, an owner's edit and a deletion take the app FOR
+	// NO KEY UPDATE, so each either commits first, and the issue sees the app
+	// as it is now, or waits for the issue and then revokes its token.
+	OAuthAppLockForClientToken(ctx context.Context, id uuid.UUID) (OAuthAppLockForClientTokenRow, error)
 	// Locks a live app for a maker admin's revocation until the transaction
 	// ends, as ownedApp locks it for its owner's writes (FOR NO KEY UPDATE, so
 	// token inserts can still check their foreign key).
@@ -382,7 +388,9 @@ type Querier interface {
 	OAuthRequestsDeleteForApp(ctx context.Context, appID uuid.UUID) error
 	// The app's pending consent requests that ask for fraud_review.
 	OAuthRequestsDeleteFraudReview(ctx context.Context, appID uuid.UUID) error
-	// A usable access token: unrevoked, unexpired, of a live app. username and
+	// A usable access token: unrevoked, unexpired, of a live app. A user's
+	// token needs the user unbanned now, and a client-credentials token (no
+	// user) needs its app verified now, whatever was revoked when. username and
 	// role are null for client-credentials tokens.
 	OAuthTokenByAccess(ctx context.Context, arg OAuthTokenByAccessParams) (OAuthTokenByAccessRow, error)
 	OAuthTokenByRefreshForUpdate(ctx context.Context, refreshHash []byte) (OauthToken, error)

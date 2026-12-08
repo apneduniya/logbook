@@ -793,6 +793,29 @@ func (q *Queries) OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) 
 	return i, err
 }
 
+const oAuthAppLockForClientToken = `-- name: OAuthAppLockForClientToken :one
+SELECT secret_hash, verification_status FROM oauth_apps
+WHERE id = $1 AND deleted_at IS NULL
+FOR SHARE
+`
+
+type OAuthAppLockForClientTokenRow struct {
+	SecretHash         []byte
+	VerificationStatus string
+}
+
+// A live app's secret and verification, locked FOR SHARE until the
+// transaction ends, for issuing a client-credentials token. A maker admin's
+// decision or revocation, an owner's edit and a deletion take the app FOR
+// NO KEY UPDATE, so each either commits first, and the issue sees the app
+// as it is now, or waits for the issue and then revokes its token.
+func (q *Queries) OAuthAppLockForClientToken(ctx context.Context, id uuid.UUID) (OAuthAppLockForClientTokenRow, error) {
+	row := q.db.QueryRow(ctx, oAuthAppLockForClientToken, id)
+	var i OAuthAppLockForClientTokenRow
+	err := row.Scan(&i.SecretHash, &i.VerificationStatus)
+	return i, err
+}
+
 const oAuthAppLockForReview = `-- name: OAuthAppLockForReview :one
 SELECT id, verification_status, scopes FROM oauth_apps
 WHERE id = $1 AND deleted_at IS NULL
@@ -1887,6 +1910,7 @@ LEFT JOIN users u ON u.id = t.user_id
 WHERE t.access_hash = $1 AND t.revoked_at IS NULL
   AND t.expires_at > $2::timestamptz
   AND (t.user_id IS NULL OR u.banned_at IS NULL)
+  AND (t.user_id IS NOT NULL OR a.verification_status = 'verified')
 `
 
 type OAuthTokenByAccessParams struct {
@@ -1903,7 +1927,9 @@ type OAuthTokenByAccessRow struct {
 	Role     pgtype.Text
 }
 
-// A usable access token: unrevoked, unexpired, of a live app. username and
+// A usable access token: unrevoked, unexpired, of a live app. A user's
+// token needs the user unbanned now, and a client-credentials token (no
+// user) needs its app verified now, whatever was revoked when. username and
 // role are null for client-credentials tokens.
 func (q *Queries) OAuthTokenByAccess(ctx context.Context, arg OAuthTokenByAccessParams) (OAuthTokenByAccessRow, error) {
 	row := q.db.QueryRow(ctx, oAuthTokenByAccess, arg.AccessHash, arg.Now)
