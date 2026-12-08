@@ -108,7 +108,7 @@ The app owner adds reviewers by Logbook username. Those reviewers see the progra
 
 Fraud Squad access is a separate organization application attached to an OAuth app:
 
-1. After registering the OAuth app, the owner opens its app page in **Apps** and fills in **Fraud Squad access** with the organization and why it needs investigation access.
+1. After registering the OAuth app, the owner opens its app page under **My OAuth Apps** and fills in **Fraud Squad access** with the organization and why it needs investigation access.
 2. The owner enters the investigators' Slack IDs, one per line or comma-separated. Logbook shows no member's Slack ID to the owner, so each person reads theirs in their Logbook Settings and passes it on. Add each person as an app reviewer first: every ID must belong to a current app member who linked Slack through Hack Club Auth. Only the app owner sees this roster form.
 3. The request appears in Logbook's **Admin** panel for maker admins. A maker admin approves or rejects it with an optional note, after checking that every ID belongs to a current member. Approval is allowed only after the OAuth app itself has been verified, and a maker admin can't decide an application for an app they belong to or one that names them.
 4. Approval adds the `fraud_review` OAuth scope to that app and makes the requested Slack IDs its current authorized roster. It does not mint an admin key.
