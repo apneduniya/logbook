@@ -23,7 +23,7 @@ We implement the authorization-code grant ourselves (RFC 6749 §4.1, PKCE per RF
 
 ### Apps are programs
 
-- Any signed-in user can register an app at `/settings/apps`, as on Hackatime. It has a name, a slug, one or more redirect URIs (exact match; `https://`, or `http://localhost` / `127.0.0.1` for development), and a homepage URL.
+- Any signed-in user can register an app at `/apps/new`, as on Hackatime. It has a name, a slug, one or more redirect URIs (exact match; `https://`, or `http://localhost` / `127.0.0.1` for development), and a homepage URL.
 - The client secret is shown once, then stored as a SHA-256 hash. It can be rotated.
 - **An app is also a program.** Its owner can add **reviewers** by Logbook username. Owner and reviewers are the program's members (ADR 0020 decisions). A user can't add themselves to someone else's program.
 - An app can be marked `public` by its owner, so users can pick it when submitting (`--program <slug>`), once a maker admin has verified it (below).
