@@ -310,7 +310,17 @@ func TestDraftIsTheExactBody(t *testing.T) {
 	var out bytes.Buffer
 	req := request()
 	req.Program = "terra"
+	// The system temp directory is dir while Build runs, so a file it
+	// wrote there (as the browser preview once did) would show.
 	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir)
+	t.Setenv("TEMP", dir)
+	got, err1 := os.Stat(os.TempDir())
+	want, err2 := os.Stat(dir)
+	if err1 != nil || err2 != nil || !os.SameFile(got, want) {
+		t.Fatalf("os.TempDir() = %q, want %q (%v, %v)", os.TempDir(), dir, err1, err2)
+	}
 	d, err := Build(context.Background(), req, env(f, srv, "", false, &out))
 	if err != nil {
 		t.Fatal(err)
@@ -318,8 +328,8 @@ func TestDraftIsTheExactBody(t *testing.T) {
 	if srv.uploads() != 0 || out.Len() != 0 {
 		t.Fatalf("Build uploaded %d times or printed %q", srv.uploads(), out.String())
 	}
-	if left, _ := os.ReadDir(dir); len(left) != 0 {
-		t.Fatalf("Build wrote %v", left)
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Fatalf("Build wrote %v (%v)", left, err)
 	}
 
 	toFile := req
