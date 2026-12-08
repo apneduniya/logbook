@@ -3,9 +3,11 @@ package submission
 import (
 	"cmp"
 	"crypto/ed25519"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/apneduniya/logbook/pkg/evidence"
@@ -41,6 +43,27 @@ const (
 // ErrBadChain is wrapped when a device's signed records don't verify or
 // don't form one chain.
 var ErrBadChain = fmt.Errorf("%w: evidence chain", ErrMalformed)
+
+// unknownRulesError is VerifyPart's error for a backed row whose rules
+// version this build can't replay, as when `logbook verify` from an older
+// release checks a bundle that a later agent's minutes are in. It is
+// ErrMalformed, so the server fails such a submission as it fails any row it
+// can't check, and replay.ErrUnknownRules. Its message is what `logbook
+// verify` prints, so it says what to do and doesn't read like tampering.
+type unknownRulesError struct {
+	rules string
+}
+
+func (e unknownRulesError) Error() string {
+	return fmt.Sprintf("can't replay rules version %q, which this build of Logbook doesn't know (it replays %s): "+
+		"check the bundle with a release that knows it; on its own, this says nothing about the evidence",
+		e.rules, strings.Join(struggle.RulesVersions(), ", "))
+}
+
+// Is reports whether target is ErrMalformed or replay.ErrUnknownRules.
+func (e unknownRulesError) Is(target error) bool {
+	return target == ErrMalformed || target == replay.ErrUnknownRules
+}
 
 // Credit is what a replay compares in a row: label, credit and cuts (the
 // project is the row's).
@@ -115,7 +138,9 @@ func Unbacked(rows []Minute, reason string) []RowResult {
 //
 // Any failure of 1 or 2, a frozen row of another device, or a rules
 // version this build can't run is an error wrapping ErrMalformed: the
-// submission fails rather than leaving minutes unbacked.
+// submission fails rather than leaving minutes unbacked. A backed row of a
+// rules version this build can't run is also replay.ErrUnknownRules, and
+// its message says to check the part with a release that knows the version.
 func VerifyPart(part Part, dev Device, frozen []Minute) (Checked, error) {
 	if err := part.Validate(); err != nil {
 		return Checked{}, err
@@ -183,6 +208,9 @@ func VerifyPart(part Part, dev Device, frozen []Minute) (Checked, error) {
 	})
 	for _, r := range order {
 		res, err := ev.replay(r.key, r.rules)
+		if errors.Is(err, replay.ErrUnknownRules) {
+			return Checked{}, unknownRulesError{rules: r.rules}
+		}
 		if err != nil {
 			return Checked{}, fmt.Errorf("%w: replaying %s at %d: %w", ErrMalformed,
 				r.key.T.Format(time.RFC3339), r.key.H, err)

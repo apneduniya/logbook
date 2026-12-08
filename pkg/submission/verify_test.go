@@ -155,6 +155,37 @@ func TestVerifyReplaysEachRowWithItsOwnRules(t *testing.T) {
 	}
 }
 
+// A backed row of a rules version this build can't replay, as a later
+// agent's minutes are to an older `logbook verify`, fails the part (the
+// server fails such a submission) with an error that says the build is too
+// old, not that the evidence is wrong.
+func TestVerifyUnknownRules(t *testing.T) {
+	f := newFixture(t)
+	rows := slices.Clone(f.frozen)
+	i := slices.IndexFunc(rows, func(r Minute) bool { return r.Minute.Equal(at(0, 15)) })
+	rows[i].RulesVersion = "v9"
+	_, err := VerifyPart(f.part(t, partOpts{rows: rows}), f.dev, rows)
+	if !errors.Is(err, ErrMalformed) || !errors.Is(err, replay.ErrUnknownRules) || errors.Is(err, ErrBadChain) {
+		t.Fatalf("VerifyPart = %v, want ErrMalformed and replay.ErrUnknownRules", err)
+	}
+	msg := err.Error()
+	known := "it replays " + strings.Join(struggle.RulesVersions(), ", ")
+	for _, want := range []string{`rules version "v9"`, known, "a release that knows it", "nothing about the evidence"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("%q doesn't say %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, ErrMalformed.Error()) {
+		t.Errorf("%q reads like a malformed submission", msg)
+	}
+
+	// The same row unbacked isn't replayed, so it fails nothing.
+	c, err := VerifyPart(f.part(t, partOpts{rows: slices.Delete(slices.Clone(rows), i, i+1)}), f.dev, rows)
+	if err != nil || c.Results[i].Result != ResultUnbacked {
+		t.Fatalf("an unbacked row of unknown rules: %v %+v", err, c.Results[i])
+	}
+}
+
 // Every tamper with the evidence itself fails the part: the submission is
 // failed, not shown as unbacked.
 func TestVerifyRejectsTamperedEvidence(t *testing.T) {

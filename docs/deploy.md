@@ -54,6 +54,8 @@ The release that ships agent v0.3.0 changes the server, the web app and the agen
    - `logbook status` shows `(can submit hours from the Logbook website)` after the version;
    - in Chrome against production, a project page's Preview submission, Confirm and submit, and Copy link.
 
+   Last, point the docs site's `fraud-squad/verify-a-bundle` page at v0.3.0 (its download links and `git checkout`): `logbook verify` from v0.2.0 fails every bundle that holds a v2 minute (`unknown rules version: "v2"`), so Fraud Squad members and reviewers need v0.3.0 or later ([submit.md](agent/submit.md#logbook-verify)).
+
 ## Rolling back
 
 Until agent v0.3.0 is out, the server can go back to the previous release: stop it, migrate the database down to 10 with this release's migration files (`goose -dir migrations postgres "$DATABASE_URL" down-to 10`), then start the previous server. That drops what this release added: Slack IDs, agent minutes' AI tool, app verification, Fraud Squad access, bans, integrity reports and grants. 00011's Down merges rollup rows that differ only by operating system, so the previous server's ingest works again. Once v0.3.0 agents exist, the previous server refuses their v2 minutes and evidence days, so fix forward instead.
