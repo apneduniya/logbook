@@ -62,6 +62,7 @@ Only `you` minutes earn credit, up to 60 seconds each. A person watching the age
 | `long_day` | More than 12 credited hours in one local day |
 | `low_signal` | Minutes credited without an OS input signal |
 | `multi_device` | Credited minutes overlap on two devices (checked on the server) |
+
 ## What gets uploaded
 
 - **Continuously:** labelled minutes per project, with credited seconds, cut and flag codes, and the rules version; an `agent` minute also names the AI tool (harness) whose turn worked in it. Minutes are final once they're 30 minutes old.
@@ -202,7 +203,7 @@ What agent v0.2.0 runs and signs. `struggle.ComputeV1` is kept only to re-check 
 
 **Changes to v1 after review (before its release)**
 
-These changed the meaning of rules v1, not only the code, and need the owner's sign-off: presence now follows the "idle < 60 s at a sample" wording (about one more credited minute after each pause); browser and unknown focus need the person's own signals, not an agent's; input with no project and no active session isn't credited; minutes are split by the person's own signals; the loop rule ignores short prompts and repeats with editing between them; turn cuts reach 25 minutes after the prompt and spare minutes with human editing; `otel_mismatch` compares against user + cli time; a file switch is no longer movement on low-signal devices.
+These changed the meaning of rules v1, not only the code. They shipped in agent v0.2.0, and on 2026-12-08 the owner accepted keeping v1 exactly as shipped, to replay those agents' minutes: presence now follows the "idle < 60 s at a sample" wording (about one more credited minute after each pause); browser and unknown focus need the person's own signals, not an agent's; input with no project and no active session isn't credited; minutes are split by the person's own signals; the loop rule ignores short prompts and repeats with editing between them; turn cuts reach 25 minutes after the prompt and spare minutes with human editing; `otel_mismatch` compares against user + cli time; a file switch is no longer movement on low-signal devices.
 
 Later fixes from a second review, also rules v1:
 - Project names are normalised as the server does before projects are counted. Before, `app` and ` app ` in one minute became two 30 s rows; the server merged them into one name, rejected the second as a duplicate and stored 30 s. `<<LAST_PROJECT>>` now means no project instead of a project of that name.
