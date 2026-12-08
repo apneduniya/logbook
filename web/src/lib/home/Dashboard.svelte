@@ -9,6 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { app } from '#lib/app.svelte.ts';
 	import { duration, rangeLabel } from '#lib/format.ts';
+	import { projectName } from '#lib/project/name.ts';
 	import type { Project, Range, Summary, Today } from '#lib/types.ts';
 	import {
 		editorTotals,
@@ -44,7 +45,8 @@
 	let categoryFilter = $state('');
 	let filtersOpen = $state(false);
 
-	// The language and editor pies are as tall as the project durations beside them.
+	// Beside the project durations, the language and editor pies are at least
+	// as tall (dashboard.css).
 	let projectDuration = $state<HTMLDivElement>();
 	let projectDurationHeight = $state(0);
 	$effect(() => {
@@ -109,7 +111,7 @@
 				<select bind:value={projectFilter}>
 					<option value="">All projects</option>
 					{#each summary.projects as p (p.name)}
-						<option value={p.name}>{p.name}</option>
+						<option value={p.name}>{projectName(p.name)}</option>
 					{/each}
 				</select>
 			</label>
@@ -163,7 +165,9 @@
 		</div>
 		<div
 			class="rd-language-editor-stack"
-			style:height={projectDurationHeight ? `${projectDurationHeight}px` : undefined}
+			style:--rd-project-durations-height={projectDurationHeight
+				? `${projectDurationHeight}px`
+				: undefined}
 		>
 			<PiePanel
 				title="Languages"

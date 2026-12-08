@@ -55,7 +55,10 @@ export type AgentState =
 	| { kind: 'unchecked' }
 	| { kind: 'checking' }
 	| { kind: 'ready'; version: string }
-	/** It answers but doesn't take submissions from this site: too old, or paired with another server. */
+	/**
+	 * It answers but doesn't take submissions from this site: older than
+	 * v0.3.0, not signed in, or paired with another server.
+	 */
 	| { kind: 'old' }
 	/** Nothing answered, or the browser blocked the request without saying so. */
 	| { kind: 'unreachable' }

@@ -89,6 +89,9 @@ type Options struct {
 	settingsEvery     time.Duration
 	creditingInterval time.Duration
 	noCrediting       bool
+	// websiteAddr is the address the Logbook website calls
+	// (config.DefaultLocalAddr).
+	websiteAddr string
 }
 
 // Job is periodic work cmd/ wires into the daemon.
@@ -155,16 +158,29 @@ func Run(ctx context.Context, o Options) error {
 	drained := make(chan struct{})
 	credit := newCrediting(o, db, client, set, repos, drained)
 	started := time.Now()
+	website := o.websiteAddr
+	if website == "" {
+		website = config.DefaultLocalAddr
+	}
+	listening := ln.Addr().String()
 	snapshot := func(ctx context.Context) (status.Snapshot, error) {
+		cfg := set.Get()
 		s, err := status.Collect(ctx, status.Input{
-			Store: db, Config: set.Get(), DataDir: o.DataDir, Version: o.Version,
+			Store: db, Config: cfg, DataDir: o.DataDir, Version: o.Version,
 			Harnesses: o.Harnesses, Now: time.Now(),
 		})
 		if err != nil {
 			return status.Snapshot{}, err
 		}
 		s.DaemonRunning, s.StartedAt = true, started.UTC()
-		s.Capabilities = []string{localapi.CapabilityBrowserSubmit}
+		// The website offers submitting from a project page only to an
+		// agent that lists browser_submit, so list it only when the
+		// website can really use this one; otherwise say why not.
+		if problem := status.BrowserSubmitProblem(listening, website, cfg); problem != "" {
+			s.BrowserSubmitProblem = problem
+		} else {
+			s.Capabilities = []string{localapi.CapabilityBrowserSubmit}
+		}
 		s.Logbook.Worker.NextAttempt = workers[0].State().NextAttempt
 		s.Hackatime.Worker.NextAttempt = workers[1].State().NextAttempt
 		s.Crediting.Minutes.NextAttempt = credit.NextAttempt()

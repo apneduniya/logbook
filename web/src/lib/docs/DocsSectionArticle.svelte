@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import DocsShell from './DocsShell.svelte';
 	import Panel from '#lib/components/Panel.svelte';
-	import { DOC_PAGES, type DocSection } from './pages.ts';
+	import { DOC_PAGES, linksSite, SITE_NOTE, type DocSection } from './pages.ts';
 
 	let { section = '' }: { section?: string } = $props();
 	const docPage = $derived(DOC_PAGES[section]);
@@ -28,9 +28,10 @@
 				.join('\n\n') ?? '';
 		return [paragraphs, bullets, links, subsections].filter(Boolean).join('\n\n');
 	}
+	const note = $derived(docPage && linksSite(docPage) ? SITE_NOTE : '');
 	const markdown = $derived(
 		docPage
-			? `# ${docPage.title}\n\n${docPage.intro}\n\n${docPage.sections.map((item) => `## ${item.title}\n\n${sectionMarkdown(item)}`).join('\n\n')}`
+			? `# ${docPage.title}\n\n${docPage.intro}\n\n${note ? `${note}\n\n` : ''}${docPage.sections.map((item) => `## ${item.title}\n\n${sectionMarkdown(item)}`).join('\n\n')}`
 			: ''
 	);
 	function slugify(label: string) {
@@ -54,6 +55,7 @@
 			<p class="eyebrow">{docPage.eyebrow}</p>
 			<h1>{docPage.title}</h1>
 			<p class="lede">{docPage.intro}</p>
+			{#if note}<p class="site-note">{note}</p>{/if}
 			{#each docPage.sections as item (item.title)}
 				<section id={item.id ?? slugify(item.title)} class="doc-section">
 					<h2>{item.title}</h2>
@@ -119,6 +121,13 @@
 		margin: 0 0 24px;
 		color: var(--color-ink-2);
 		font-size: 17px;
+		line-height: 1.6;
+	}
+	.site-note {
+		max-width: 70ch;
+		margin: -12px 0 20px;
+		color: var(--color-ink-2);
+		font-size: 14px;
 		line-height: 1.6;
 	}
 	.doc-section {

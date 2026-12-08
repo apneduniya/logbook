@@ -268,8 +268,8 @@ export interface TimelineWeek {
 }
 
 /**
- * The timeline's seven projects (largest over all the weeks first) and one
- * stacked bar per week.
+ * The timeline's seven projects (largest over all the weeks first, leaving
+ * out projects with no time) and one stacked bar per week.
  */
 export function timelineRows(weeks: Week[]): { names: string[]; rows: TimelineWeek[] } {
 	const totals = new Map<string, number>();
@@ -277,6 +277,7 @@ export function timelineRows(weeks: Week[]): { names: string[]; rows: TimelineWe
 		for (const p of week.projects)
 			totals.set(p.name, (totals.get(p.name) ?? 0) + timelineProjectSeconds(p));
 	const names = [...totals.entries()]
+		.filter(([, total]) => total > 0)
 		.sort((a, b) => b[1] - a[1])
 		.slice(0, 7)
 		.map(([name]) => name);

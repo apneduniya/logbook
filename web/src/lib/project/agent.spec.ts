@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
 	AGENT_ORIGIN,
@@ -6,6 +7,7 @@ import {
 	checkAgent,
 	confirmOnAgent,
 	loopbackPermission,
+	MIN_AGENT_VERSION,
 	previewOnAgent,
 	sentence
 } from './agent.ts';
@@ -169,5 +171,30 @@ describe('steps', () => {
 		const f = fakeFetch(new Response('oops', { status: 500 }));
 		const err = await previewOnAgent(f.fn, 'g', req).catch((e: unknown) => e);
 		expect(err).toMatchObject({ status: 500, message: 'The Logbook agent answered 500.' });
+	});
+});
+
+// The web deploys before agent v0.3.0 is released, and until then the
+// install command installs v0.2.0 again (docs/deploy.md, step 6).
+describe('the panel’s too-old state', () => {
+	const panel = readFileSync(new URL('./SubmitPanel.svelte', import.meta.url), 'utf8');
+	// What the user reads in that state: its markup, without comments, on one line.
+	const old = panel
+		.slice(
+			panel.indexOf("{:else if agent.kind === 'old'}"),
+			panel.indexOf("{:else if agent.kind === 'unreachable'}")
+		)
+		.replace(/<!--[\s\S]*?-->/g, '')
+		.replace(/\s+/g, ' ');
+
+	it('says which agent it needs and where to check', () => {
+		expect(MIN_AGENT_VERSION).toBe('v0.3.0');
+		expect(old).toContain('needs agent {MIN_AGENT_VERSION} or later');
+		expect(old).toContain('logbook status');
+		expect(old).toContain('Use the command above instead.');
+	});
+
+	it('doesn’t say reinstalling updates the agent', () => {
+		expect(old).not.toMatch(/install|update/i);
 	});
 });

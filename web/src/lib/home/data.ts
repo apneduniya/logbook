@@ -4,20 +4,30 @@
 // project list and the project timeline. Summaries that end before today,
 // and the project list, come from a PastCache for a few minutes, so a live
 // reload asks again only for what includes today: today, the summary
-// ending today and the current week.
+// ending today and the current week. Within a load, the same summary is
+// asked for once: on Last 7 days, the range is the current week.
+//
+// The timeline's 11 past weeks need their projects. The home asks for each
+// past week with time, or for each project active in those weeks over all
+// of them, whichever is fewer requests (weeks.ts). Which weeks have time
+// comes from the range's summary when it covers them (All Time, the last
+// year), and otherwise from one summary of the past weeks.
 
 import { addDays } from '#lib/format.ts';
 import type { Project, Range, Summary, Today } from '#lib/types.ts';
 import { allTimeRanges, mergeSummaries, type DateRange } from './alltime.ts';
-import type { PastCache } from './cache.ts';
+import { PastCache } from './cache.ts';
 import { withProjectDefaults, withSummaryDefaults } from './compat.ts';
 import type { Week } from './dashboard.ts';
-import { timelineRanges, weeksWithTime } from './weeks.ts';
+import { activeSince, projectWeek, timelineRanges, weeksWithTime } from './weeks.ts';
+
+/** A summary's dates, and the one project it counts; every project when unset. */
+export type SummaryQuery = DateRange & { project?: string };
 
 /** The API calls the home makes (Api has them). */
 export interface HomeApi {
 	today(): Promise<Today>;
-	summary(q: DateRange): Promise<Summary>;
+	summary(q: SummaryQuery): Promise<Summary>;
 	projects(): Promise<Project[]>;
 }
 
@@ -32,6 +42,8 @@ export interface HomeData {
 
 /** How many days each range other than All Time covers, today included. */
 const RANGE_DAYS: Record<Exclude<Range, 'all'>, number> = { '7d': 7, '30d': 30, year: 365 };
+
+type Ask = (q: SummaryQuery) => Promise<Summary>;
 
 /**
  * Loads the home for `user` (an id) and `range`. Answers that can't change
@@ -48,44 +60,64 @@ export async function loadHome(
 	const today = withSummaryDefaults(await api.today());
 	const end = today.end;
 	const scope = `${user} ${today.timezone} ${today.credited_seconds === null ? 'raw' : 'counted'}`;
-	const summary = (r: DateRange): Promise<Summary> => {
-		const ask = async () => withSummaryDefaults(await api.summary({ start: r.start, end: r.end }));
-		return r.end < end ? cache.get(`${scope} summary ${r.start} ${r.end}`, ask) : ask();
+	const thisLoad = new PastCache(Infinity);
+	const summary: Ask = (q) => {
+		const project = q.project === undefined ? '' : ` project ${JSON.stringify(q.project)}`;
+		const key = `${scope} summary ${q.start} ${q.end}${project}`;
+		const ask = async () => withSummaryDefaults(await api.summary(q));
+		return (q.end < end ? cache : thisLoad).get(key, ask);
 	};
-	const [rangeSummary, projects, projectTimeline] = await Promise.all([
+	const years = allTimeRanges(end);
+	const first = range === 'all' ? years[0].start : addDays(end, -(RANGE_DAYS[range] - 1));
+	const rangeSummary =
 		range === 'all'
-			? allTime(end, today.timezone, summary)
-			: summary({ start: addDays(end, -(RANGE_DAYS[range] - 1)), end }),
-		cache.get(`${scope} projects`, async () => (await api.projects()).map(withProjectDefaults)),
-		timeline(end, summary)
+			? Promise.all(years.map(summary)).then((parts) => mergeSummaries(parts, end, today.timezone))
+			: summary({ start: first, end });
+	const projects = cache.get(`${scope} projects`, async () =>
+		(await api.projects()).map(withProjectDefaults)
+	);
+	const weeks = timelineRanges(end);
+	const [s, list, projectTimeline] = await Promise.all([
+		rangeSummary,
+		projects,
+		timeline(weeks, summary, projects, first <= weeks[0].start ? rangeSummary : null)
 	]);
-	return { range, today, summary: rangeSummary, projects, projectTimeline };
-}
-
-/** All Time: a summary per year since Logbook's history starts, merged. */
-async function allTime(
-	end: string,
-	timezone: string,
-	summary: (r: DateRange) => Promise<Summary>
-): Promise<Summary> {
-	const parts = await Promise.all(allTimeRanges(end).map(summary));
-	return mergeSummaries(parts, end, timezone);
+	return { range, today, summary: s, projects: list, projectTimeline };
 }
 
 /**
- * The timeline's weeks with their projects. One summary of the 11 past
- * weeks says which have time; only those, and the current week, are asked
- * for their projects.
+ * The timeline's weeks with their projects. `covering` is the range's
+ * summary when its days cover the past weeks, else null.
  */
-async function timeline(end: string, summary: (r: DateRange) => Promise<Summary>): Promise<Week[]> {
-	const weeks = timelineRanges(end);
+async function timeline(
+	weeks: DateRange[],
+	summary: Ask,
+	projects: Promise<Project[]>,
+	covering: Promise<Summary> | null
+): Promise<Week[]> {
 	const past = weeks.slice(0, -1);
-	const window = await summary({ start: past[0].start, end: past[past.length - 1].end });
-	const busy = [...weeksWithTime(window.days, past), true];
-	return Promise.all(
-		weeks.map(async (week, i) => ({
+	const current = weeks[weeks.length - 1];
+	const pastDates = { start: past[0].start, end: past[past.length - 1].end };
+	const [busy, active, thisWeek] = await Promise.all([
+		(covering ?? summary(pastDates)).then((s) => weeksWithTime(s.days, past)),
+		projects.then((list) => activeSince(list, pastDates.start)),
+		summary(current)
+	]);
+	let pastWeeks: Week[];
+	if (active.length < busy.filter(Boolean).length) {
+		// One summary of the past weeks per active project, split into weeks.
+		const parts = await Promise.all(active.map((project) => summary({ ...pastDates, project })));
+		pastWeeks = past.map((week) => ({
 			...week,
-			projects: busy[i] ? (await summary(week)).projects : []
-		}))
-	);
+			projects: parts.flatMap((part, i) => projectWeek(active[i], part.days, week) ?? [])
+		}));
+	} else {
+		pastWeeks = await Promise.all(
+			past.map(async (week, i) => ({
+				...week,
+				projects: busy[i] ? (await summary(week)).projects : []
+			}))
+		);
+	}
+	return [...pastWeeks, { ...current, projects: thisWeek.projects }];
 }

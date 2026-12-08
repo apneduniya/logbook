@@ -274,9 +274,14 @@ export const THEMES: ThemeOption[] = [
 export const DEFAULT_APPEARANCE: AppearancePreference = { theme: 't3-code', mode: 'dark' };
 export const APPEARANCE_STORAGE_KEY = 'logbook.appearance.v2';
 
+/**
+ * The preference saved in this browser, or the default when there is none,
+ * it doesn't parse, or the browser refuses storage. Reading `localStorage`
+ * itself throws when site data is blocked, so that is inside the try too.
+ */
 export function readAppearance(): AppearancePreference {
-	if (typeof localStorage === 'undefined') return DEFAULT_APPEARANCE;
 	try {
+		if (typeof localStorage === 'undefined') return DEFAULT_APPEARANCE;
 		const value = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) ?? 'null') as {
 			theme?: string;
 			mode?: string;
@@ -295,9 +300,18 @@ export function readAppearance(): AppearancePreference {
 	}
 }
 
-export function saveAppearance(preference: AppearancePreference): void {
-	if (typeof localStorage === 'undefined') return;
-	localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(preference));
+/**
+ * Saves the preference in this browser. False when the browser refused it:
+ * site data blocked, or storage full.
+ */
+export function saveAppearance(preference: AppearancePreference): boolean {
+	try {
+		if (typeof localStorage === 'undefined') return false;
+		localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(preference));
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /** Whether the page is light or dark. */

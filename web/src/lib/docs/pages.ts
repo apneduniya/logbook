@@ -21,6 +21,14 @@ export type DocSection = {
 export type DocPage = { title: string; eyebrow: string; intro: string; sections: DocSection[] };
 
 export const DOCS_SITE = 'https://docs.logbook.boogles.dev';
+
+/**
+ * What a page that links the docs site says about it. The site is updated
+ * after each release (docs/deploy.md, step 7), so for a while its pages can
+ * describe the previous one.
+ */
+export const SITE_NOTE =
+	'Pages on the docs site are updated after each release, so for a while they can describe the previous one. Where they differ from this page, this page is current.';
 const REPO = 'https://github.com/apneduniya/logbook/blob/main';
 /** The full crediting rules (docs/STRUGGLE-RULES.md). */
 export const RULES_DOC = `${REPO}/docs/STRUGGLE-RULES.md`;
@@ -33,6 +41,13 @@ const repo = (label: string, path: string): DocLink => ({
 	label,
 	href: `${REPO}${path}` as `https://${string}`
 });
+
+/** Whether any section of `page` links the docs site. */
+export function linksSite(page: DocPage): boolean {
+	const links = (sections: DocSection[]): DocLink[] =>
+		sections.flatMap((s) => [...(s.links ?? []), ...links(s.subsections ?? [])]);
+	return links(page.sections).some((link) => link.href.startsWith(DOCS_SITE));
+}
 
 export const DOC_PAGES: Record<string, DocPage> = {
 	'getting-started': {
@@ -116,7 +131,8 @@ export const DOC_PAGES: Record<string, DocPage> = {
 				title: 'Privacy',
 				paragraphs: [
 					'The agent sends Logbook your editor heartbeats (time, project, file path, language, editor, branch and computer name), your minutes with their labels and the AI tool that worked in agent minutes, and one signed fingerprint per computer per day. It never records prompt text, the AI’s answers, your code, keystrokes or the screen. More leaves your computer only when you submit hours, and only after you confirm.',
-					'The sidebar shows your Slack profile photo. It loads from Cachet (cachet.dunkirk.sh), a Hack Club community service, by your Slack ID, so Cachet sees your Slack ID and your IP address. Without a Slack ID you get a pixel pattern instead.'
+					'The sidebar shows your Slack profile photo. It loads from Cachet (cachet.dunkirk.sh), a Hack Club community service, by your Slack ID, so Cachet sees your Slack ID and your IP address. Without a Slack ID you get a pixel pattern instead.',
+					'To look into cheating, two groups can read any account’s activity: investigators on a Fraud Squad roster that a maker admin approved, through their organization’s app, and Logbook’s server admins. They see your email, your heartbeats with their file paths, your projects, computers, Hackatime trust history, evidence and submissions. They can’t change anything, and every read is recorded with who read whose data.'
 				],
 				links: [site('Privacy', '/users/privacy/')]
 			}
