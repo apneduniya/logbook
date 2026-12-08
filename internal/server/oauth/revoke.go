@@ -88,20 +88,25 @@ func lockForReview(ctx context.Context, q *db.Queries, appID uuid.UUID) (db.OAut
 	return app, nil
 }
 
-// revokeAllAccess ends all access through the app: its Fraud Squad access
-// (endFraudAccess, with reviewer and note), then every pending consent
+// revokeAllAccess ends all access through the app: its Fraud Squad approval
+// (endFraudApproval, with reviewer and note), then every pending consent
 // request, grant, unused code and token, client-credentials tokens
-// included. It returns how many tokens it revoked. The caller holds the
-// app's row lock.
+// included, in the package's lock order. It returns how many tokens it
+// revoked. The caller holds the app's row lock.
+//
+// The requests go before the grants: consent (Decide) deletes its request
+// and then locks the user's grant, so a transaction that locked a grant
+// first and then waited for that request deadlocked with it.
 func revokeAllAccess(ctx context.Context, q *db.Queries, appID, reviewer uuid.UUID, note string, now time.Time) (int64, error) {
-	fraudTokens, err := endFraudAccess(ctx, q, appID, reviewer, note, now)
-	if err != nil {
+	if err := endFraudApproval(ctx, q, appID, reviewer, note, now); err != nil {
 		return 0, err
 	}
 	if err := q.OAuthRequestsDeleteForApp(ctx, appID); err != nil {
 		return 0, fmt.Errorf("deleting pending requests: %w", err)
 	}
 	// Grants, then codes, then tokens: the order RevokeGrant takes them in.
+	// A revoked grant's scopes, fraud_review included, are never used again:
+	// consent after a revocation starts the grant over (recordGrant).
 	if err := q.OAuthGrantsRevokeApp(ctx, db.OAuthGrantsRevokeAppParams{RevokedAt: now, AppID: appID}); err != nil {
 		return 0, fmt.Errorf("revoking grants: %w", err)
 	}
@@ -112,27 +117,38 @@ func revokeAllAccess(ctx context.Context, q *db.Queries, appID, reviewer uuid.UU
 	if err != nil {
 		return 0, fmt.Errorf("revoking tokens: %w", err)
 	}
-	return fraudTokens + n, nil
+	return n, nil
 }
 
-// endFraudAccess takes away the app's Fraud Squad access: its roster, its
-// fraud_review scope, fraud_review in its grants (users consent again if it
-// comes back), and every pending consent request, unused code and token
-// carrying fraud_review. The approved application is marked revoked with
-// note; reviewer is the maker admin, or uuid.Nil when the owner's edit of
-// the app ended it. It returns how many tokens it revoked. The caller holds
-// the app's row lock.
-func endFraudAccess(ctx context.Context, q *db.Queries, appID, reviewer uuid.UUID, note string, now time.Time) (int64, error) {
-	if err := q.FraudMembersDeleteApp(ctx, appID); err != nil {
-		return 0, fmt.Errorf("removing the Fraud Squad roster: %w", err)
-	}
+// endFraudApproval takes the fraud_review scope off the app, marks its
+// approved Fraud Squad application revoked with note and deletes its
+// roster: the part of ending its Fraud Squad access that comes before
+// requests, grants, codes and tokens in the package's lock order. reviewer
+// is the maker admin, or uuid.Nil when the owner's edit of the app ended
+// it. The caller holds the app's row lock.
+func endFraudApproval(ctx context.Context, q *db.Queries, appID, reviewer uuid.UUID, note string, now time.Time) error {
 	if err := q.OAuthAppRevokeFraudReview(ctx, db.OAuthAppRevokeFraudReviewParams{UpdatedAt: now, ID: appID}); err != nil {
-		return 0, fmt.Errorf("removing the fraud_review scope: %w", err)
+		return fmt.Errorf("removing the fraud_review scope: %w", err)
 	}
 	if err := q.FraudApplicationsRevokeApproved(ctx, db.FraudApplicationsRevokeApprovedParams{
 		Note: note, ReviewerID: pgUUID(reviewer), RevokedAt: &now, AppID: appID,
 	}); err != nil {
-		return 0, fmt.Errorf("marking the Fraud Squad application revoked: %w", err)
+		return fmt.Errorf("marking the Fraud Squad application revoked: %w", err)
+	}
+	if err := q.FraudMembersDeleteApp(ctx, appID); err != nil {
+		return fmt.Errorf("removing the Fraud Squad roster: %w", err)
+	}
+	return nil
+}
+
+// endFraudAccess takes away the app's Fraud Squad access: its approval
+// (endFraudApproval), fraud_review in its grants (users consent again if it
+// comes back), and every pending consent request, unused code and token
+// carrying fraud_review. It returns how many tokens it revoked. The caller
+// holds the app's row lock.
+func endFraudAccess(ctx context.Context, q *db.Queries, appID, reviewer uuid.UUID, note string, now time.Time) (int64, error) {
+	if err := endFraudApproval(ctx, q, appID, reviewer, note, now); err != nil {
+		return 0, err
 	}
 	if err := q.OAuthRequestsDeleteFraudReview(ctx, appID); err != nil {
 		return 0, fmt.Errorf("deleting fraud_review consent requests: %w", err)
