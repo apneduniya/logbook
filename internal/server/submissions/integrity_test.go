@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/apneduniya/logbook/internal/server/oauth"
 	"github.com/apneduniya/logbook/pkg/submission"
 )
 
@@ -120,5 +122,69 @@ func TestRecountFailureIsTheServers(t *testing.T) {
 	logs := w.logs.String()
 	if !strings.Contains(logs, "level=ERROR") || !strings.Contains(logs, "recount failed") || !strings.Contains(logs, created.ID.String()) {
 		t.Fatalf("the recount failure wasn't logged for operators:\n%s", logs)
+	}
+}
+
+// A submission still being checked when its submitter is banned opens its
+// report after the ban. The report used to wait in the inbox, where banning
+// from it could only answer "already banned" and dismissing it recorded a
+// dismissal for a banned account. It is now stored closed, as the ban
+// closed the account's other reports (r2-integrity-report-after-ban).
+func TestReportAboutABannedAccountIsClosed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.exec(`UPDATE credited_minutes SET credited = 1 WHERE device_id = $1 AND minute = $2 AND project = 'app' AND credited > 1`,
+		w.a.id, at(9, 15))
+	created, _ := w.submit("terra")
+	if _, err := w.oauth.BanUser(context.Background(), w.fiona, oauth.BanTarget{Username: "alice"}, "Modified client", nil); err != nil {
+		t.Fatal(err)
+	}
+	w.verify(created.ID)
+	r, ok := w.report(created.ID)
+	if !ok || r.Status != "ban_applied" || r.MismatchMinutes != 1 || !strings.Contains(r.Note, "already banned") {
+		t.Fatalf("report = %+v, %v; want it closed", r, ok)
+	}
+	if reports, err := w.oauth.IntegrityReportQueue(context.Background()); err != nil || len(reports) != 0 {
+		t.Fatalf("inbox = %+v, %v; want it empty", reports, err)
+	}
+}
+
+// The re-check is about to store its report when a maker admin bans the
+// submitter. The report is written under the account's lock, which the ban
+// takes too, so the ban waits for it and then closes it with the others;
+// before, the ban closed what was open, the report landed after it, and it
+// stayed open.
+func TestBanWhileTheReCheckOpensAReport(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.exec(`UPDATE credited_minutes SET credited = 1 WHERE device_id = $1 AND minute = $2 AND project = 'app' AND credited > 1`,
+		w.a.id, at(9, 15))
+	created, _ := w.submit("terra")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	g := w.gateAt(ctx, "BEFORE INSERT ON integrity_reports")
+	defer g.release()
+	checked := make(chan error, 1)
+	go func() { checked <- w.checker.Verify(ctx, created.ID) }()
+	g.waiting(1) // the re-check, about to store its report
+	banned := make(chan error, 1)
+	go func() {
+		_, err := w.oauth.BanUser(ctx, w.fiona, oauth.BanTarget{Username: "alice"}, "Modified client", nil)
+		banned <- err
+	}()
+	if err := behind(g, 2, banned); err != nil {
+		t.Fatalf("the ban didn't wait for the report: %v", *err)
+	}
+	g.release()
+
+	if err := <-checked; err != nil {
+		t.Fatalf("re-check: %v", err)
+	}
+	if err := <-banned; err != nil {
+		t.Fatalf("ban: %v", err)
+	}
+	if r, _ := w.report(created.ID); r.Status != "ban_applied" || r.Note != "Modified client" {
+		t.Fatalf("report = %+v; want it closed by the ban", r)
 	}
 }

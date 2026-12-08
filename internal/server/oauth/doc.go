@@ -92,6 +92,7 @@
 // The one exception is the acting maker admin, whose account their audit
 // row names last even if their own grant was revoked before it: a maker
 // admin can't be banned, so nothing that holds their account FOR UPDATE
-// waits for anything else. Package auth's API key revocation locks the
-// account first for the same reason.
+// waits for anything else. Package auth's API key revocation and the
+// re-check's integrity reports (package submissions) lock the account
+// first for the same reason.
 package oauth

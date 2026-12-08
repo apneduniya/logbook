@@ -515,14 +515,19 @@ func (q *Queries) SubmissionInsert(ctx context.Context, arg SubmissionInsertPara
 }
 
 const submissionIntegrityReportCreate = `-- name: SubmissionIntegrityReportCreate :exec
-INSERT INTO integrity_reports (submission_id, user_id, parts_version, mismatch_minutes, finding, created_at)
+INSERT INTO integrity_reports (submission_id, user_id, parts_version, mismatch_minutes, finding, created_at,
+                               status, reviewer_note, reviewed_at)
 VALUES ($1, $2, $3,
-        $4, $5, $6::timestamptz)
+        $4, $5, $6::timestamptz,
+        CASE WHEN $7::boolean THEN 'ban_applied' ELSE 'open' END,
+        CASE WHEN $7::boolean THEN 'The account was already banned when this report was opened.' ELSE '' END,
+        CASE WHEN $7::boolean THEN $6::timestamptz END)
 ON CONFLICT (submission_id) DO UPDATE
 SET parts_version = EXCLUDED.parts_version,
     mismatch_minutes = EXCLUDED.mismatch_minutes,
     finding = EXCLUDED.finding,
-    status = 'open', reviewer_note = '', reviewed_by = NULL, reviewed_at = NULL,
+    status = EXCLUDED.status, reviewer_note = EXCLUDED.reviewer_note, reviewed_by = NULL,
+    reviewed_at = EXCLUDED.reviewed_at,
     created_at = EXCLUDED.created_at
 WHERE integrity_reports.parts_version < EXCLUDED.parts_version
 `
@@ -534,10 +539,14 @@ type SubmissionIntegrityReportCreateParams struct {
 	MismatchMinutes int32
 	Finding         string
 	CreatedAt       time.Time
+	Banned          bool
 }
 
 // One report per submission. A newer packet version reopens a dismissed
-// report; checking the same packet never creates repeat inbox noise.
+// report; checking the same packet never creates repeat inbox noise. A
+// report about an account that is banned already is stored closed
+// (ban_applied): the inbox holds only reports a maker admin can act on.
+// The caller read banned under the account's lock (SubmissionSubmitterBanned).
 func (q *Queries) SubmissionIntegrityReportCreate(ctx context.Context, arg SubmissionIntegrityReportCreateParams) error {
 	_, err := q.db.Exec(ctx, submissionIntegrityReportCreate,
 		arg.SubmissionID,
@@ -546,6 +555,7 @@ func (q *Queries) SubmissionIntegrityReportCreate(ctx context.Context, arg Submi
 		arg.MismatchMinutes,
 		arg.Finding,
 		arg.CreatedAt,
+		arg.Banned,
 	)
 	return err
 }
@@ -1388,7 +1398,8 @@ SELECT (banned_at IS NOT NULL)::boolean AS banned FROM users WHERE id = $1 FOR S
 
 // Whether a submitter has a Logbook ban, read with the account's row
 // locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
-// waits for a decision being recorded, or the decision sees the ban.
+// waits for a decision or an integrity report being recorded, or the
+// decision or report sees the ban.
 func (q *Queries) SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, submissionSubmitterBanned, id)
 	var banned bool

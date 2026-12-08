@@ -622,7 +622,10 @@ type Querier interface {
 	SubmissionGet(ctx context.Context, id uuid.UUID) (Submission, error)
 	SubmissionInsert(ctx context.Context, arg SubmissionInsertParams) error
 	// One report per submission. A newer packet version reopens a dismissed
-	// report; checking the same packet never creates repeat inbox noise.
+	// report; checking the same packet never creates repeat inbox noise. A
+	// report about an account that is banned already is stored closed
+	// (ban_applied): the inbox holds only reports a maker admin can act on.
+	// The caller read banned under the account's lock (SubmissionSubmitterBanned).
 	SubmissionIntegrityReportCreate(ctx context.Context, arg SubmissionIntegrityReportCreateParams) error
 	// The newest decision of each submission, with the decider's username
 	// ("" once their account is gone).
@@ -684,7 +687,8 @@ type Querier interface {
 	SubmissionSetResults(ctx context.Context, arg SubmissionSetResultsParams) error
 	// Whether a submitter has a Logbook ban, read with the account's row
 	// locked FOR SHARE until the transaction ends: a ban (UserLockForBan)
-	// waits for a decision being recorded, or the decision sees the ban.
+	// waits for a decision or an integrity report being recorded, or the
+	// decision or report sees the ban.
 	SubmissionSubmitterBanned(ctx context.Context, id uuid.UUID) (bool, error)
 	// The submitter's username and linked Slack ID ('' when none), for a
 	// program's submitter check (ADR 0023). Never served to reviewers.
