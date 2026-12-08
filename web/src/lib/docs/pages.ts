@@ -21,6 +21,14 @@ export type DocSection = {
 export type DocPage = { title: string; eyebrow: string; intro: string; sections: DocSection[] };
 
 export const DOCS_SITE = 'https://docs.logbook.boogles.dev';
+
+/**
+ * What a page that links the docs site says about it. The site is updated
+ * after each release (docs/deploy.md, step 7), so for a while its pages can
+ * describe the previous one.
+ */
+export const SITE_NOTE =
+	'Pages on the docs site are updated after each release, so for a while they can describe the previous one. Where they differ from this page, this page is current.';
 const REPO = 'https://github.com/apneduniya/logbook/blob/main';
 /** The full crediting rules (docs/STRUGGLE-RULES.md). */
 export const RULES_DOC = `${REPO}/docs/STRUGGLE-RULES.md`;
@@ -33,6 +41,13 @@ const repo = (label: string, path: string): DocLink => ({
 	label,
 	href: `${REPO}${path}` as `https://${string}`
 });
+
+/** Whether any section of `page` links the docs site. */
+export function linksSite(page: DocPage): boolean {
+	const links = (sections: DocSection[]): DocLink[] =>
+		sections.flatMap((s) => [...(s.links ?? []), ...links(s.subsections ?? [])]);
+	return links(page.sections).some((link) => link.href.startsWith(DOCS_SITE));
+}
 
 export const DOC_PAGES: Record<string, DocPage> = {
 	'getting-started': {

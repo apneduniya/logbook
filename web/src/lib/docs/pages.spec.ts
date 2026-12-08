@@ -1,14 +1,23 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { DOC_PAGES, DOCS_SITE, type DocSection } from './pages.ts';
+import {
+	DOC_PAGES,
+	DOCS_SITE,
+	linksSite,
+	SITE_NOTE,
+	type DocLink,
+	type DocPage,
+	type DocSection
+} from './pages.ts';
 
 // Docs site pages the in-app docs may link. The site (the docs/site branch)
 // still describes the previous release, these pages included, until it is
-// updated: docs/deploy.md (step 7) lists what changed on each. Pages left
-// out describe more of it (the review page's TRUST panel and submitter, the
-// inbox's submitter column, admin-key-only Fraud Squad access, bans staying
-// in Hackatime, rules v1 as the current rules).
+// updated: docs/deploy.md (step 7) lists what changed on each, and the
+// pages that link it say so (SITE_NOTE). Pages left out describe more of
+// it (the review page's TRUST panel and submitter, the inbox's submitter
+// column, admin-key-only Fraud Squad access, bans staying in Hackatime,
+// rules v1 as the current rules).
 const CHECKED_SITE_PAGES = [
 	'/users/install/',
 	'/users/coming-from-hackatime/',
@@ -65,6 +74,32 @@ describe('in-app docs pages', () => {
 			}
 		}
 	);
+
+	// Until the site is updated (docs/deploy.md, step 7) a linked page can
+	// still describe the previous release, so a page that links one says so.
+	it('finds the docs site links of a page, subsections included', () => {
+		const page = (links: DocLink[]): DocPage => ({
+			title: 'T',
+			eyebrow: 'T',
+			intro: 'T',
+			sections: [{ title: 'A', subsections: [{ title: 'B', links }] }]
+		});
+		expect(linksSite(page([{ label: 'Privacy', href: `${DOCS_SITE}/users/privacy/` }]))).toBe(true);
+		expect(linksSite(page([{ label: 'Rules', href: `${REPO_DOCS}docs/STRUGGLE-RULES.md` }]))).toBe(
+			false
+		);
+		expect(Object.keys(DOC_PAGES).filter((id) => linksSite(DOC_PAGES[id]))).toEqual([
+			'getting-started',
+			'configuration',
+			'oauth',
+			'troubleshooting'
+		]);
+	});
+
+	it('says what the docs site can describe and which page is current', () => {
+		expect(SITE_NOTE).toMatch(/can describe the previous one/);
+		expect(SITE_NOTE).toMatch(/this page is current/);
+	});
 
 	// Fraud Squad investigators can read any account (docs/THREAT-MODEL.md).
 	it('says who else can read your activity', () => {
