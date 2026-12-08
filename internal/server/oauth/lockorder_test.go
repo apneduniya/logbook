@@ -137,3 +137,125 @@ func TestConsentDuringAppEdit(t *testing.T) {
 		t.Fatalf("%d grants live after the edit", n)
 	}
 }
+
+// squad is a verified app with two reviewers who linked Slack, ivan and jo,
+// for Fraud Squad tests.
+type squad struct {
+	e            *env
+	owner, maker uuid.UUID
+	app          appJSON
+	appID        uuid.UUID
+}
+
+func newSquad(t *testing.T) squad {
+	t.Helper()
+	e := newEnv(t)
+	s := squad{e: e, owner: e.user("fiona"), maker: e.maker()}
+	s.app = e.createApp(s.owner, "terra")
+	s.appID = uuid.MustParse(s.app.ID)
+	for name, slackID := range map[string]string{"ivan": "U0IVAN00001", "jo": "U0JO0000001"} {
+		e.exec(`UPDATE users SET slack_id = $2 WHERE id = $1`, e.user(name), slackID)
+		if _, err := e.svc.AddMember(context.Background(), s.owner, s.appID, name); err != nil {
+			t.Fatalf("adding %s: %v", name, err)
+		}
+	}
+	return s
+}
+
+// apply sends a Fraud Squad application naming ivan and jo and returns its id.
+func (s squad) apply(t *testing.T) uuid.UUID {
+	t.Helper()
+	r, err := s.e.svc.SubmitFraudApplication(context.Background(), s.owner, s.appID,
+		"Fraud Squad", "Checking hours", []string{"U0IVAN00001", "U0JO0000001"})
+	if err != nil {
+		t.Fatalf("applying: %v", err)
+	}
+	return r.ID
+}
+
+// A maker admin approves a Fraud Squad application while, at the same time,
+// the app's verification is revoked, the owner edits the app, or the owner
+// removes a member named on the roster. The approval locked only the
+// application and wrote the roster and the scope from an unlocked read of
+// the app, so the other change could commit in between and be undone: a
+// rejected app kept fraud_review, a roster and an approved application, or
+// a removed member was put back on the roster; with a roster already there,
+// the two deadlocked (r2-oauth-3). The approval now locks the app first, so
+// the other change waits for it and then ends what it approved.
+func TestFraudApprovalDuringAppChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// existing approves a first application before the one raced.
+		existing bool
+		change   func(ctx context.Context, s squad) error
+		// status is the app's verification status afterwards and roster its
+		// Fraud Squad roster.
+		status string
+		roster int
+	}{
+		{"its verification is revoked", false, func(ctx context.Context, s squad) error {
+			return s.e.svc.RevokeOAuthAppVerification(ctx, s.maker, s.appID, "Impersonates Terra")
+		}, "rejected", 0},
+		{"the owner edits the app", false, func(ctx context.Context, s squad) error {
+			name := "Terra, renamed"
+			_, err := s.e.svc.UpdateApp(ctx, s.owner, s.appID, oauth.AppPatch{Name: &name})
+			return err
+		}, "unverified", 0},
+		{"the owner removes a member on the roster", true, func(ctx context.Context, s squad) error {
+			return s.e.svc.RemoveMember(ctx, s.owner, s.appID, "jo")
+		}, "verified", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSquad(t)
+			e := s.e
+			if tc.existing {
+				if err := e.svc.ReviewFraudApplication(context.Background(), s.maker, s.apply(t), "approved", ""); err != nil {
+					t.Fatalf("approving the first application: %v", err)
+				}
+			}
+			application := s.apply(t)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			g := e.gateAt(ctx, "AFTER UPDATE ON fraud_squad_applications")
+			defer g.release()
+			approved := make(chan error, 1)
+			go func() { approved <- e.svc.ReviewFraudApplication(ctx, s.maker, application, "approved", "") }()
+			g.waiting(1) // the approval recorded its decision
+			changed := make(chan error, 1)
+			go func() { changed <- tc.change(ctx, s) }()
+			g.waiting(2) // the change, blocked behind it
+			g.release()
+
+			if err := <-approved; err != nil {
+				t.Fatalf("approval: %v", err)
+			}
+			if err := <-changed; err != nil {
+				t.Fatalf("change: %v", err)
+			}
+			var status string
+			var fraudReview bool
+			if err := e.st.Pool.QueryRow(context.Background(), `SELECT verification_status, 'fraud_review' = ANY(scopes)
+				FROM oauth_apps WHERE id = $1`, s.appID).Scan(&status, &fraudReview); err != nil {
+				t.Fatal(err)
+			}
+			verified := tc.status == "verified"
+			if status != tc.status || fraudReview != verified {
+				t.Fatalf("app is %s with fraud_review %v, want %s with fraud_review %v", status, fraudReview, tc.status, verified)
+			}
+			if n := e.count(`SELECT count(*)::int FROM fraud_squad_members WHERE app_id = $1`, s.appID); n != tc.roster {
+				t.Fatalf("roster has %d people, want %d", n, tc.roster)
+			}
+			if n := e.count(`SELECT count(*)::int FROM fraud_squad_members WHERE app_id = $1 AND slack_id = 'U0JO0000001'`, s.appID); n != 0 && tc.existing {
+				t.Fatal("the removed member is back on the roster")
+			}
+			want := "approved"
+			if !verified {
+				want = "revoked"
+			}
+			if n := e.count(`SELECT count(*)::int FROM fraud_squad_applications WHERE id = $1 AND status = $2`, application, want); n != 1 {
+				t.Fatalf("the application isn't %s", want)
+			}
+		})
+	}
+}

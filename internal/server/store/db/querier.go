@@ -206,8 +206,11 @@ type Querier interface {
 	// The user's earliest heartbeat, or NULL. Reads one row from the oldest
 	// non-empty partition via the (user_id, time) primary key.
 	FirstHeartbeatTime(ctx context.Context, userID uuid.UUID) (time.Time, error)
+	// The app an application is for, read without a lock so the app can be
+	// locked before the application.
+	FraudApplicationAppID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// A pending application, locked until the transaction ends so its decision
-	// is made on what was read.
+	// is made on what was read. The caller has locked its app first.
 	FraudApplicationForDecision(ctx context.Context, id uuid.UUID) (FraudSquadApplication, error)
 	FraudApplicationForOwner(ctx context.Context, arg FraudApplicationForOwnerParams) (FraudSquadApplication, error)
 	FraudApplicationInsert(ctx context.Context, arg FraudApplicationInsertParams) (FraudSquadApplication, error)
@@ -294,7 +297,8 @@ type Querier interface {
 	// A live app as one of its members sees it. No row: no such app, deleted,
 	// or the user isn't a member.
 	OAuthAppForMember(ctx context.Context, arg OAuthAppForMemberParams) (OAuthAppForMemberRow, error)
-	OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) error
+	// Adds fraud_review to a live verified app. 0 rows: deleted or not verified.
+	OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) (int64, error)
 	// Returns no row when the slug is taken (by any app, deleted ones included).
 	OAuthAppInsert(ctx context.Context, arg OAuthAppInsertParams) (OauthApp, error)
 	// A live app's secret and verification, locked FOR SHARE until the

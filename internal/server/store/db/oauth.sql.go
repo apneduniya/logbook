@@ -119,12 +119,25 @@ func (q *Queries) AppReviewerDelete(ctx context.Context, arg AppReviewerDeletePa
 	return user_id, err
 }
 
+const fraudApplicationAppID = `-- name: FraudApplicationAppID :one
+SELECT app_id FROM fraud_squad_applications WHERE id = $1
+`
+
+// The app an application is for, read without a lock so the app can be
+// locked before the application.
+func (q *Queries) FraudApplicationAppID(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, fraudApplicationAppID, id)
+	var app_id uuid.UUID
+	err := row.Scan(&app_id)
+	return app_id, err
+}
+
 const fraudApplicationForDecision = `-- name: FraudApplicationForDecision :one
 SELECT id, app_id, organization, purpose, requested_slack_ids, submitted_by, status, decision_note, reviewed_by, created_at, reviewed_at FROM fraud_squad_applications WHERE id = $1 AND status = 'pending' FOR UPDATE
 `
 
 // A pending application, locked until the transaction ends so its decision
-// is made on what was read.
+// is made on what was read. The caller has locked its app first.
 func (q *Queries) FraudApplicationForDecision(ctx context.Context, id uuid.UUID) (FraudSquadApplication, error) {
 	row := q.db.QueryRow(ctx, fraudApplicationForDecision, id)
 	var i FraudSquadApplication
@@ -715,12 +728,12 @@ func (q *Queries) OAuthAppForMember(ctx context.Context, arg OAuthAppForMemberPa
 	return i, err
 }
 
-const oAuthAppGrantFraudReview = `-- name: OAuthAppGrantFraudReview :exec
+const oAuthAppGrantFraudReview = `-- name: OAuthAppGrantFraudReview :execrows
 UPDATE oauth_apps
 SET scopes = CASE WHEN scopes @> ARRAY['fraud_review']::text[] THEN scopes
                   ELSE array_append(scopes, 'fraud_review') END,
     updated_at = $1::timestamptz
-WHERE id = $2 AND deleted_at IS NULL
+WHERE id = $2 AND deleted_at IS NULL AND verification_status = 'verified'
 `
 
 type OAuthAppGrantFraudReviewParams struct {
@@ -728,9 +741,13 @@ type OAuthAppGrantFraudReviewParams struct {
 	ID        uuid.UUID
 }
 
-func (q *Queries) OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) error {
-	_, err := q.db.Exec(ctx, oAuthAppGrantFraudReview, arg.UpdatedAt, arg.ID)
-	return err
+// Adds fraud_review to a live verified app. 0 rows: deleted or not verified.
+func (q *Queries) OAuthAppGrantFraudReview(ctx context.Context, arg OAuthAppGrantFraudReviewParams) (int64, error) {
+	result, err := q.db.Exec(ctx, oAuthAppGrantFraudReview, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const oAuthAppInsert = `-- name: OAuthAppInsert :one

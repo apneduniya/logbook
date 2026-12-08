@@ -97,12 +97,13 @@ WHERE id = sqlc.arg(id) AND owner_id = sqlc.arg(owner_id) AND deleted_at IS NULL
   AND verification_status IN ('unverified', 'rejected')
 RETURNING *;
 
--- name: OAuthAppGrantFraudReview :exec
+-- name: OAuthAppGrantFraudReview :execrows
+-- Adds fraud_review to a live verified app. 0 rows: deleted or not verified.
 UPDATE oauth_apps
 SET scopes = CASE WHEN scopes @> ARRAY['fraud_review']::text[] THEN scopes
                   ELSE array_append(scopes, 'fraud_review') END,
     updated_at = sqlc.arg(updated_at)::timestamptz
-WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL AND verification_status = 'verified';
 
 -- name: OAuthAppRevokeFraudReview :exec
 UPDATE oauth_apps
@@ -131,9 +132,14 @@ JOIN app_members m ON m.app_id = a.id AND m.user_id = sqlc.arg(user_id) AND m.ro
 WHERE f.app_id = sqlc.arg(app_id) AND a.deleted_at IS NULL
 ORDER BY f.created_at DESC LIMIT 1;
 
+-- name: FraudApplicationAppID :one
+-- The app an application is for, read without a lock so the app can be
+-- locked before the application.
+SELECT app_id FROM fraud_squad_applications WHERE id = $1;
+
 -- name: FraudApplicationForDecision :one
 -- A pending application, locked until the transaction ends so its decision
--- is made on what was read.
+-- is made on what was read. The caller has locked its app first.
 SELECT * FROM fraud_squad_applications WHERE id = $1 AND status = 'pending' FOR UPDATE;
 
 -- name: FraudApplicationSetDecision :one

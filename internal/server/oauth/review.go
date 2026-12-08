@@ -234,6 +234,12 @@ func (s *Service) FraudApplicationQueue(ctx context.Context) ([]FraudRequest, er
 // grants the app's fraud_review scope and replaces its Slack-ID membership.
 // A maker admin can't decide on an application they sent, for an app they
 // belong to, or naming their own Slack ID (ErrOwnDecision).
+//
+// The app is locked first (lockForReview), then the application, then the
+// roster, the package's lock order: every revocation, edit and member
+// removal locks the app before the roster too, so none of them can commit
+// between this check that the app is verified and the roster it writes,
+// nor deadlock with it.
 func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestID uuid.UUID, status, note string) error {
 	status, note, err := reviewDecision(status, note)
 	if err != nil {
@@ -244,6 +250,17 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 	}
 	now := s.now()
 	return s.st.InTx(ctx, func(q *db.Queries) error {
+		appID, err := q.FraudApplicationAppID(ctx, requestID)
+		if store.IsNotFound(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("reading Fraud Squad application: %w", err)
+		}
+		app, err := lockForReview(ctx, q, appID)
+		if err != nil {
+			return err
+		}
 		pending, err := q.FraudApplicationForDecision(ctx, requestID)
 		if store.IsNotFound(err) {
 			return ErrNotFound
@@ -273,16 +290,10 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 		if err != nil {
 			return fmt.Errorf("recording Fraud Squad decision: %w", err)
 		}
-		app, err := q.OAuthAppByID(ctx, r.AppID)
-		if store.IsNotFound(err) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("reading app for Fraud Squad decision: %w", err)
-		}
+		errNotVerified := fmt.Errorf("%w: verify the OAuth app before approving Fraud Squad access", ErrInvalid)
 		if status == "approved" {
 			if app.VerificationStatus != "verified" {
-				return fmt.Errorf("%w: verify the OAuth app before approving Fraud Squad access", ErrInvalid)
+				return errNotVerified
 			}
 			members, err := q.AppMembers(ctx, app.ID)
 			if err != nil {
@@ -309,8 +320,14 @@ func (s *Service) ReviewFraudApplication(ctx context.Context, reviewer, requestI
 					return fmt.Errorf("adding approved Fraud Squad member: %w", err)
 				}
 			}
-			if err := q.OAuthAppGrantFraudReview(ctx, db.OAuthAppGrantFraudReviewParams{ID: app.ID, UpdatedAt: now}); err != nil {
+			granted, err := q.OAuthAppGrantFraudReview(ctx, db.OAuthAppGrantFraudReviewParams{ID: app.ID, UpdatedAt: now})
+			if err != nil {
 				return fmt.Errorf("granting Fraud Squad OAuth scope: %w", err)
+			}
+			if granted == 0 {
+				// The app's lock keeps it as checked above; this only makes
+				// sure fraud_review never goes to an app that isn't verified.
+				return errNotVerified
 			}
 		}
 		return audit(ctx, q, reviewer, "fraud_squad.review", app.ID, map[string]any{
